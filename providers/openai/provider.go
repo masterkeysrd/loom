@@ -113,7 +113,9 @@ func modelPrefersResponsesAPI(modelName string, hasTools bool) bool {
 		strings.HasPrefix(lower, "computer-use") ||
 		strings.Contains(lower, "cyber") ||
 		strings.Contains(lower, "rosalind") ||
-		strings.Contains(lower, "healthcare") {
+		strings.Contains(lower, "healthcare") ||
+		strings.HasSuffix(lower, "-law") ||
+		strings.Contains(lower, "-law-") {
 		return true
 	}
 	if strings.HasPrefix(lower, "gpt-6") && hasTools {

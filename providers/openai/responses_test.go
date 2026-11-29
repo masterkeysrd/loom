@@ -96,11 +96,26 @@ func TestShouldUseResponsesAPI(t *testing.T) {
 		"gpt-6.1-sol-healthcare",
 		"gpt-6.2-astra-healthcare",
 		"gpt-6.2-sol-healthcare",
+		"gpt-6.2-astra-law",
+		"gpt-6.2-astra-law-2026-11-01",
 	} {
 		reqModel := &llm.Request{Model: m}
 		use, _ := defaultProv.shouldUseResponsesAPI(reqModel)
 		if !use {
 			t.Errorf("expected model %q to auto-route to Responses API", m)
+		}
+	}
+
+	// 7b. Non-law models with similar substrings must not falsely auto-route to Responses API
+	for _, m := range []string{
+		"gpt-4o-claw",
+		"gpt-5-flaw",
+		"gpt-6-outlaw",
+	} {
+		reqModel := &llm.Request{Model: m}
+		use, _ := defaultProv.shouldUseResponsesAPI(reqModel)
+		if use {
+			t.Errorf("expected non-law model %q to not auto-route to Responses API", m)
 		}
 	}
 
@@ -552,6 +567,7 @@ func TestModelSupportsToolSearch(t *testing.T) {
 		"gpt-6.1-sol-healthcare",
 		"gpt-6.2-astra-healthcare",
 		"gpt-6.2-sol-healthcare",
+		"gpt-6.2-astra-law",
 	}
 	for _, m := range supported {
 		if !modelSupportsToolSearch(m) {

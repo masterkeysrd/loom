@@ -1,2 +1,3 @@
-// Package loomgenai provides an [llm.Provider] implementation backed by the Google GenAI API.
+// Package loomgenai provides [llm.Provider], [embedding.Provider], and [decision.Provider]
+// implementations backed by the Google GenAI API.
 package loomgenai

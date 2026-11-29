@@ -388,3 +388,95 @@ func TestProviderEmbed_ProfileModalitiesAndCapabilities(t *testing.T) {
 		}
 	})
 }
+
+func TestToEmbeddingResponse_UsageMetadata(t *testing.T) {
+	req := &embedding.Request{Model: "gemini-embedding-001"}
+
+	t.Run("usage_metadata_alone", func(t *testing.T) {
+		resp := toEmbeddingResponse(req, &genai.EmbedContentResponse{
+			Embeddings: []*genai.ContentEmbedding{
+				{Values: []float32{0.1, 0.2}},
+				{Values: []float32{0.3, 0.4}},
+			},
+			UsageMetadata: &genai.UsageMetadata{
+				PromptTokenCount: 14,
+				TotalTokenCount:  14,
+			},
+		})
+		if resp.Metrics == nil {
+			t.Fatal("expected non-nil metrics from UsageMetadata")
+		}
+		if resp.Metrics.TotalTokens != 14 || resp.Metrics.Tokens.Input != 14 {
+			t.Errorf("unexpected metrics: %+v", resp.Metrics)
+		}
+	})
+
+	t.Run("usage_metadata_prompt_only_fallback", func(t *testing.T) {
+		resp := toEmbeddingResponse(req, &genai.EmbedContentResponse{
+			Embeddings: []*genai.ContentEmbedding{
+				{Values: []float32{0.1, 0.2}},
+			},
+			UsageMetadata: &genai.UsageMetadata{
+				PromptTokenCount: 9,
+			},
+		})
+		if resp.Metrics == nil {
+			t.Fatal("expected non-nil metrics from UsageMetadata.PromptTokenCount")
+		}
+		if resp.Metrics.TotalTokens != 9 || resp.Metrics.Tokens.Input != 9 {
+			t.Errorf("unexpected metrics: %+v", resp.Metrics)
+		}
+	})
+
+	t.Run("statistics_alone", func(t *testing.T) {
+		resp := toEmbeddingResponse(req, &genai.EmbedContentResponse{
+			Embeddings: []*genai.ContentEmbedding{
+				{Values: []float32{0.1}, Statistics: &genai.ContentEmbeddingStatistics{TokenCount: 5}},
+				{Values: []float32{0.2}, Statistics: &genai.ContentEmbeddingStatistics{TokenCount: 7}},
+			},
+		})
+		if resp.Metrics == nil {
+			t.Fatal("expected non-nil metrics from Statistics")
+		}
+		if resp.Metrics.TotalTokens != 12 || resp.Metrics.Tokens.Input != 12 {
+			t.Errorf("unexpected metrics: %+v", resp.Metrics)
+		}
+	})
+
+	t.Run("both_populated_no_double_counting", func(t *testing.T) {
+		resp := toEmbeddingResponse(req, &genai.EmbedContentResponse{
+			Embeddings: []*genai.ContentEmbedding{
+				{Values: []float32{0.1}, Statistics: &genai.ContentEmbeddingStatistics{TokenCount: 5}},
+				{Values: []float32{0.2}, Statistics: &genai.ContentEmbeddingStatistics{TokenCount: 7}},
+			},
+			UsageMetadata: &genai.UsageMetadata{
+				PromptTokenCount: 12,
+				TotalTokenCount:  12,
+			},
+		})
+		if resp.Metrics == nil {
+			t.Fatal("expected non-nil metrics")
+		}
+		if resp.Metrics.TotalTokens != 12 || resp.Metrics.Tokens.Input != 12 {
+			t.Errorf("expected TotalTokens=12 and Input=12 without double-counting, got %+v", resp.Metrics)
+		}
+	})
+
+	t.Run("zero_statistics_falls_back_to_usage_metadata", func(t *testing.T) {
+		resp := toEmbeddingResponse(req, &genai.EmbedContentResponse{
+			Embeddings: []*genai.ContentEmbedding{
+				{Values: []float32{0.1}, Statistics: &genai.ContentEmbeddingStatistics{TokenCount: 0}},
+			},
+			UsageMetadata: &genai.UsageMetadata{
+				PromptTokenCount: 6,
+				TotalTokenCount:  6,
+			},
+		})
+		if resp.Metrics == nil {
+			t.Fatal("expected non-nil metrics from UsageMetadata fallback")
+		}
+		if resp.Metrics.TotalTokens != 6 || resp.Metrics.Tokens.Input != 6 {
+			t.Errorf("unexpected metrics: %+v", resp.Metrics)
+		}
+	})
+}

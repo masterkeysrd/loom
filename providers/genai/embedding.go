@@ -182,6 +182,25 @@ func toEmbeddingResponse(req *embedding.Request, resp *genai.EmbedContentRespons
 				Input: totalTokens,
 			},
 		}
+	} else if resp.UsageMetadata != nil {
+		inputTokens := int(resp.UsageMetadata.PromptTokenCount)
+		total := int(resp.UsageMetadata.TotalTokenCount)
+		if total == 0 {
+			total = inputTokens
+		}
+		if inputTokens == 0 {
+			inputTokens = total
+		}
+		if total > 0 || inputTokens > 0 {
+			metrics = &message.TokenMetrics{
+				TotalTokens: total,
+				Tokens: message.TokenDetails{
+					Input:     inputTokens,
+					Output:    int(resp.UsageMetadata.ResponseTokenCount),
+					CacheRead: int(resp.UsageMetadata.CachedContentTokenCount),
+				},
+			}
+		}
 	}
 
 	model := ""

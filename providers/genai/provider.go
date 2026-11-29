@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -67,25 +69,62 @@ func NewDefaultProvider(ctx context.Context) (*Provider, error) {
 // NewProvider creates a Google GenAI provider with the given configuration. The config can be used to customize credentials,
 // timeouts, and other client options.
 //
-// Unless the config specifies an API version, requests are pinned to the v1beta
-// API. The SDK defaults API-key clients to v1 from v1.78.0 onward, which drops
-// support for "-latest" model aliases; pinning v1beta preserves that behavior.
-// Vertex AI clients keep the SDK default when no version is set.
+// Unless the config or GOOGLE_GENAI_API_VERSION specifies an API version,
+// Gemini Developer API requests are pinned to the v1beta API. The SDK defaults
+// API-key clients to v1 from v1.78.0 onward, which drops support for "-latest"
+// model aliases; pinning v1beta preserves that behavior. Vertex AI / Enterprise
+// clients (explicit or via GOOGLE_GENAI_USE_VERTEXAI / GOOGLE_GENAI_USE_ENTERPRISE)
+// keep the SDK default when no version is set.
 func NewProvider(ctx context.Context, config *genai.ClientConfig) (*Provider, error) {
-	if config.HTTPClient == nil {
-		config.HTTPClient = &http.Client{
+	var cfg genai.ClientConfig
+	if config != nil {
+		cfg = *config
+	}
+	if cfg.HTTPClient == nil {
+		cfg.HTTPClient = &http.Client{
 			Transport: otelhttp.NewTransport(http.DefaultTransport),
 		}
 	}
-	if config.HTTPOptions.APIVersion == "" && config.Backend != genai.BackendVertexAI {
-		config.HTTPOptions.APIVersion = "v1beta"
+	if shouldPinGeminiV1Beta(&cfg) {
+		cfg.HTTPOptions.APIVersion = "v1beta"
 	}
-	client, err := genai.NewClient(ctx, config)
+	client, err := genai.NewClient(ctx, &cfg)
 	if err != nil {
 		return nil, fmt.Errorf("genai: create client: %w", err)
 	}
 
 	return &Provider{client: client}, nil
+}
+
+func shouldPinGeminiV1Beta(cfg *genai.ClientConfig) bool {
+	if cfg.HTTPOptions.APIVersion != "" {
+		return false
+	}
+	if os.Getenv("GOOGLE_GENAI_API_VERSION") != "" {
+		return false
+	}
+	return !isVertexBackend(cfg.Backend)
+}
+
+func isVertexBackend(backend genai.Backend) bool {
+	switch backend {
+	case genai.BackendVertexAI, genai.BackendEnterprise:
+		return true
+	case genai.BackendGeminiAPI:
+		return false
+	default:
+		if v, ok := os.LookupEnv("GOOGLE_GENAI_USE_ENTERPRISE"); ok {
+			return isEnvTruthy(v)
+		}
+		if v, ok := os.LookupEnv("GOOGLE_GENAI_USE_VERTEXAI"); ok {
+			return isEnvTruthy(v)
+		}
+		return false
+	}
+}
+
+func isEnvTruthy(v string) bool {
+	return strings.EqualFold(v, "true") || v == "1"
 }
 
 // Name returns "google-genai", uniquely identifying this provider in a [llm.Registry].

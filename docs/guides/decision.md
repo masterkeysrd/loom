@@ -24,7 +24,7 @@ Decision models evaluate structured questions against an input context (arbitrar
 
 ## 1. Core Abstractions
 
-- **`Provider`**: The backend implementation that executes decision evaluations. Native backends include OpenAI Decisions, Ollama SystemOne, and TypeSafe AI; any LLM can also be adapted.
+- **`Provider`**: The backend implementation that executes decision evaluations. Native backends include OpenAI Decisions, Google GenAI Decisions, Ollama SystemOne, and TypeSafe AI; any LLM can also be adapted.
 - **`Model`**: The high-level wrapper configured with a provider and model name. Supports single-question shortcuts, batch evaluations, and middleware chains.
 - **`Question`**: The question definition:
   - **`Predicate`**: Binary true/false question with probability and criteria descriptions.
@@ -56,6 +56,30 @@ if err != nil {
 
 // Pass provider directly to decision.NewModel
 model, err := decision.NewModel(provider, "gpt-6-luna", nil)
+```
+
+### Google GenAI Native Decisions API
+Google GenAI exposes a native Decisions endpoint (`/{api_version}/decisions`, served on `v1beta`) supporting binary predicates (`NoulQuestion` with criteria), categorical choices (`ChoiceQuestion`), and ordinal scores (`ScoreQuestion`) over text, structured JSON state, and multimodal images.
+
+Loom's `loomgenai.Provider` implements `decision.Provider` out of the box:
+
+```go
+import (
+    "context"
+    "log"
+
+    "github.com/masterkeysrd/loom/decision"
+    loomgenai "github.com/masterkeysrd/loom/providers/genai"
+)
+
+// Uses GOOGLE_API_KEY or GEMINI_API_KEY from environment
+provider, err := loomgenai.NewDefaultProvider(context.Background())
+if err != nil {
+    log.Fatal(err)
+}
+
+// Pass provider directly to decision.NewModel
+model, err := decision.NewModel(provider, "gemini-2.5-flash", nil)
 ```
 
 ### Ollama Native SystemOne API
@@ -108,7 +132,7 @@ Features:
 - **Modality**: Text and structured JSON state (multimodal images not supported).
 
 ### LLM Fallback Adapter
-If your preferred provider does not offer a native decision endpoint (e.g., Anthropic Claude or Google Gemini), you can adapt any standard `llm.Model` into a decision model using `decision.NewFromLLM`.
+If your preferred provider does not offer a native decision endpoint (e.g., Anthropic Claude), you can adapt any standard `llm.Model` into a decision model using `decision.NewFromLLM`.
 
 The adapter leverages constrained structured outputs (`WithStructuredOutput`) and automatically computes calibrated confidence scores using normalized Shannon entropy:
 

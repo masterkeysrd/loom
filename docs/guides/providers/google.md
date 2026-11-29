@@ -33,11 +33,14 @@ if err != nil {
 }
 ```
 
-> **Note.** Providers created through `NewProvider`/`NewDefaultProvider` pin requests to the
-> `v1beta` API unless `HTTPOptions.APIVersion` is set explicitly. This keeps
-> `-latest` model aliases (such as `gemini-flash-lite-latest`) working, since the
-> Google GenAI SDK defaults API-key clients to `v1` from v1.78.0 onward. Vertex AI
-> clients keep the SDK default when no version is set.
+> **Note.** Providers created through `NewProvider`/`NewDefaultProvider` pin Gemini
+> Developer API requests to `v1beta` unless `HTTPOptions.APIVersion` or the
+> `GOOGLE_GENAI_API_VERSION` environment variable is set explicitly. This keeps
+> `-latest` model aliases (such as `gemini-flash-lite-latest`), context caching, and
+> the Decisions API working, since the Google GenAI SDK defaults API-key clients to
+> `v1` from v1.78.0 onward. Vertex AI / Enterprise clients (configured explicitly or
+> via `GOOGLE_GENAI_USE_VERTEXAI` / `GOOGLE_GENAI_USE_ENTERPRISE`) keep the SDK
+> default (`v1beta1`) when no version is set.
 
 ## 3. Advanced Features
 
@@ -125,5 +128,40 @@ if err != nil {
     log.Fatal(err)
 }
 fmt.Printf("Vector dimensions: %d\n", vec.Dimension())
+```
+
+## 6. Decision Models
+
+`loomgenai.Provider` implements the [`decision.Provider`](../decision.md) interface via the Google GenAI Decisions API (`client.Decisions.Create`), supporting `Predicate`, `Choice`, and `Score` questions over text, structured JSON state, and multimodal images:
+
+```go
+import (
+    "context"
+    "fmt"
+    "log"
+
+    "github.com/masterkeysrd/loom/decision"
+    loomgenai "github.com/masterkeysrd/loom/providers/genai"
+)
+
+ctx := context.Background()
+provider, err := loomgenai.NewDefaultProvider(ctx)
+if err != nil {
+    log.Fatal(err)
+}
+
+decModel, err := decision.NewModel(provider, "gemini-2.5-flash", nil)
+if err != nil {
+    log.Fatal(err)
+}
+
+ans, err := decModel.Predicate(ctx, decision.Text("Can I cancel my order?"),
+    decision.Predicate("is_cancellation", "Is the user asking to cancel an order?").
+        WithCriteria("Explicitly requests cancellation", "Any other request"),
+)
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Printf("is_cancellation probability: %.2f\n", ans.Probability)
 ```
 

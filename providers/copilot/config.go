@@ -137,6 +137,10 @@ type Session struct {
 	// ReasoningSummary overrides the reasoning summary mode ("none", etc.)
 	// when supported by the model.
 	ReasoningSummary copilot.ReasoningSummary
+
+	// SkipLargeOutputProcessing opts out of Copilot CLI spilling large Loom
+	// tool results to temporary files on disk for this request.
+	SkipLargeOutputProcessing bool
 }
 
 // ExtensionID returns [SessionExtensionID].

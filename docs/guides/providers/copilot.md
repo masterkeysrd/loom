@@ -83,9 +83,10 @@ provider, err := loomcopilot.NewDefaultProvider(
 
 ```go
 model = model.WithExtension(loomcopilot.Session{
-    WorkingDir:  "/path/to/workspace",
-    NativeTools: []string{"view", "grep"},
-    ForceFresh:  false,
+    WorkingDir:                "/path/to/workspace",
+    NativeTools:               []string{"view", "grep"},
+    ForceFresh:                false,
+    SkipLargeOutputProcessing: true, // keep large Loom tool results inline instead of spilling to disk
 })
 
 // Trigger Copilot's native `session.history.compact` RPC for a single turn:

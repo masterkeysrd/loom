@@ -542,10 +542,10 @@ func mapThinkingToReasoningEffort(t *llm.ThinkingConfig) string {
 	return ""
 }
 
-func prepareToolResults(model string, toolMsgs []*message.Tool) ([]copilot.ToolResult, error) {
+func prepareToolResults(model string, toolMsgs []*message.Tool, skipLargeOutput bool) ([]copilot.ToolResult, error) {
 	out := make([]copilot.ToolResult, len(toolMsgs))
 	for i, tm := range toolMsgs {
-		res, err := toToolResult(tm, model)
+		res, err := toToolResult(tm, model, skipLargeOutput)
 		if err != nil {
 			return nil, err
 		}
@@ -554,12 +554,17 @@ func prepareToolResults(model string, toolMsgs []*message.Tool) ([]copilot.ToolR
 	return out, nil
 }
 
-func toToolResult(tm *message.Tool, model string) (copilot.ToolResult, error) {
+func toToolResult(tm *message.Tool, model string, skipLargeOutput bool) (copilot.ToolResult, error) {
+	var skipLargeOutputPtr *bool
+	if skipLargeOutput {
+		skipLargeOutputPtr = copilot.Bool(true)
+	}
 	if tm == nil {
 		return copilot.ToolResult{
-			TextResultForLLM: "missing tool result from caller",
-			ResultType:       "failure",
-			Error:            "missing tool result from caller",
+			TextResultForLLM:          "missing tool result from caller",
+			ResultType:                "failure",
+			Error:                     "missing tool result from caller",
+			SkipLargeOutputProcessing: skipLargeOutputPtr,
 		}, nil
 	}
 	var sb strings.Builder
@@ -632,16 +637,18 @@ func toToolResult(tm *message.Tool, model string) (copilot.ToolResult, error) {
 			errMsg = "tool execution failed"
 		}
 		return copilot.ToolResult{
-			TextResultForLLM:    text,
-			BinaryResultsForLLM: binaryResults,
-			ResultType:          "failure",
-			Error:               errMsg,
+			TextResultForLLM:          text,
+			BinaryResultsForLLM:       binaryResults,
+			ResultType:                "failure",
+			Error:                     errMsg,
+			SkipLargeOutputProcessing: skipLargeOutputPtr,
 		}, nil
 	}
 	return copilot.ToolResult{
-		TextResultForLLM:    text,
-		BinaryResultsForLLM: binaryResults,
-		ResultType:          "success",
+		TextResultForLLM:          text,
+		BinaryResultsForLLM:       binaryResults,
+		ResultType:                "success",
+		SkipLargeOutputProcessing: skipLargeOutputPtr,
 	}, nil
 }
 

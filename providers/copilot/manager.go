@@ -327,7 +327,7 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 			}
 			if sess != nil {
 				if toolMsgs, ok := areAllToolResults(deltaMsgs); ok && sess.hasParkedCalls() {
-					preparedResults, err := prepareToolResults(req.Model, toolMsgs)
+					preparedResults, err := prepareToolResults(req.Model, toolMsgs, ext.SkipLargeOutputProcessing)
 					if err != nil {
 						m.retireSession(sess)
 						return nil, err
@@ -344,7 +344,7 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 						compact:       idleCS,
 						sendFn: func() (compactState, error) {
 							sess.tracef("[tool.deliver] session=%s count=%d", sess.id, len(toolMsgs))
-							return idleCS, sess.sendToolResults(toolMsgs, preparedResults)
+							return idleCS, sess.sendToolResults(toolMsgs, preparedResults, ext.SkipLargeOutputProcessing)
 						},
 					}, nil
 				}

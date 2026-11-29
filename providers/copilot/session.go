@@ -297,7 +297,7 @@ func (s *copilotSession) makeToolHandler() copilot.ToolHandler {
 	}
 }
 
-func (s *copilotSession) sendToolResults(toolMsgs []*message.Tool, prepared []copilot.ToolResult) error {
+func (s *copilotSession) sendToolResults(toolMsgs []*message.Tool, prepared []copilot.ToolResult, skipLargeOutput bool) error {
 	s.mu.Lock()
 	pending := slices.Clone(s.parkedCalls)
 	s.parkedCalls = nil
@@ -321,7 +321,7 @@ func (s *copilotSession) sendToolResults(toolMsgs []*message.Tool, prepared []co
 		if i < len(prepared) {
 			deliveries[idx] = prepared[i]
 		} else {
-			res, err := toToolResult(tm, s.model)
+			res, err := toToolResult(tm, s.model, skipLargeOutput)
 			if err != nil {
 				return err
 			}
@@ -331,7 +331,7 @@ func (s *copilotSession) sendToolResults(toolMsgs []*message.Tool, prepared []co
 
 	for i := range pending {
 		if !delivered[i] {
-			fallback, _ := toToolResult(nil, s.model)
+			fallback, _ := toToolResult(nil, s.model, skipLargeOutput)
 			deliveries[i] = fallback
 		}
 		select {

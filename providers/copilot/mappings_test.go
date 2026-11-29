@@ -2,8 +2,10 @@ package loomcopilot
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -564,7 +566,7 @@ func TestWireModalityValidationAndAttachments(t *testing.T) {
 				&message.TextBlock{Text: "ok"},
 				&message.ImageBlock{Data: pngBytes, MIMEType: "image/png"},
 			},
-		}, "gpt-5")
+		}, "gpt-5", false)
 		if err != nil {
 			t.Fatalf("toToolResult inline image: %v", err)
 		}
@@ -583,7 +585,7 @@ func TestWireModalityValidationAndAttachments(t *testing.T) {
 				&message.TextBlock{Text: "done"},
 				&message.DocumentBlock{Data: pdfBytes, MIMEType: "application/pdf"},
 			},
-		}, "gpt-5")
+		}, "gpt-5", false)
 		if err != nil {
 			t.Fatalf("toToolResult inline pdf: %v", err)
 		}
@@ -606,10 +608,86 @@ func TestWireModalityValidationAndAttachments(t *testing.T) {
 				ToolCallID: "c1",
 				Name:       "t",
 				Content:    message.Content{blk},
-			}, "gpt-5")
+			}, "gpt-5", false)
 			if !errors.Is(err, profile.ErrUnsupportedModality) {
 				t.Fatalf("expected ErrUnsupportedModality for %T, got %v", blk, err)
 			}
+		}
+	})
+}
+
+func TestToToolResultSkipLargeOutputProcessing(t *testing.T) {
+	toolMsgs := []*message.Tool{
+		{
+			ToolCallID: "c1",
+			Name:       "read_file",
+			Content:    message.Content{&message.TextBlock{Text: "large output"}},
+		},
+		{
+			ToolCallID: "c2",
+			Name:       "run_cmd",
+			IsError:    true,
+			Content:    message.Content{&message.TextBlock{Text: "boom"}},
+		},
+	}
+
+	t.Run("false leaves SkipLargeOutputProcessing nil and omitted from JSON", func(t *testing.T) {
+		results, err := prepareToolResults("gpt-5", toolMsgs, false)
+		if err != nil {
+			t.Fatalf("prepareToolResults: %v", err)
+		}
+		if len(results) != 2 {
+			t.Fatalf("expected 2 results, got %d", len(results))
+		}
+		for i, res := range results {
+			if res.SkipLargeOutputProcessing != nil {
+				t.Fatalf("result %d: expected nil SkipLargeOutputProcessing, got %v", i, *res.SkipLargeOutputProcessing)
+			}
+			raw, err := json.Marshal(res)
+			if err != nil {
+				t.Fatalf("marshal result %d: %v", i, err)
+			}
+			if strings.Contains(string(raw), "skipLargeOutputProcessing") {
+				t.Fatalf("result %d: expected skipLargeOutputProcessing omitted from JSON, got %s", i, string(raw))
+			}
+		}
+
+		fallback, err := toToolResult(nil, "gpt-5", false)
+		if err != nil {
+			t.Fatalf("toToolResult(nil): %v", err)
+		}
+		if fallback.SkipLargeOutputProcessing != nil {
+			t.Fatalf("fallback: expected nil SkipLargeOutputProcessing, got %v", *fallback.SkipLargeOutputProcessing)
+		}
+	})
+
+	t.Run("true sets SkipLargeOutputProcessing to *true and serializes it", func(t *testing.T) {
+		results, err := prepareToolResults("gpt-5", toolMsgs, true)
+		if err != nil {
+			t.Fatalf("prepareToolResults: %v", err)
+		}
+		if len(results) != 2 {
+			t.Fatalf("expected 2 results, got %d", len(results))
+		}
+		for i, res := range results {
+			if res.SkipLargeOutputProcessing == nil || !*res.SkipLargeOutputProcessing {
+				t.Fatalf("result %d: expected SkipLargeOutputProcessing=*true, got %v", i, res.SkipLargeOutputProcessing)
+			}
+			raw, err := json.Marshal(res)
+			if err != nil {
+				t.Fatalf("marshal result %d: %v", i, err)
+			}
+			if !strings.Contains(string(raw), `"skipLargeOutputProcessing":true`) {
+				t.Fatalf("result %d: expected skipLargeOutputProcessing:true in JSON, got %s", i, string(raw))
+			}
+		}
+
+		fallback, err := toToolResult(nil, "gpt-5", true)
+		if err != nil {
+			t.Fatalf("toToolResult(nil): %v", err)
+		}
+		if fallback.SkipLargeOutputProcessing == nil || !*fallback.SkipLargeOutputProcessing {
+			t.Fatalf("fallback: expected SkipLargeOutputProcessing=*true, got %v", fallback.SkipLargeOutputProcessing)
 		}
 	})
 }

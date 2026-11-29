@@ -297,3 +297,79 @@ func TestOllamaChatModalityAndCapabilityValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestToAPITool_PreservesExtraSchemaKeywords(t *testing.T) {
+	minVal := 1.0
+	maxVal := 100.0
+	minLen := 3
+	schema := &jsonschema.Schema{
+		Type:                 "object",
+		AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}},
+		Required:             []string{"count", "code"},
+		Properties: map[string]*jsonschema.Schema{
+			"count": {
+				Type:        "integer",
+				Description: "item count",
+				Minimum:     &minVal,
+				Maximum:     &maxVal,
+			},
+			"code": {
+				Type:        "string",
+				Description: "alphanumeric code",
+				Pattern:     "^[A-Z0-9]+$",
+				MinLength:   &minLen,
+				Format:      "identifier",
+			},
+		},
+	}
+
+	apiTool, err := toAPITool(tool.Definition{
+		Name:        "validate_items",
+		Description: "validates items",
+		InputSchema: schema,
+	})
+	if err != nil {
+		t.Fatalf("toAPITool failed: %v", err)
+	}
+
+	raw, err := json.Marshal(apiTool.Function.Parameters)
+	if err != nil {
+		t.Fatalf("marshal apiTool parameters: %v", err)
+	}
+
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("unmarshal marshaled parameters: %v", err)
+	}
+
+	if addProps, ok := got["additionalProperties"].(bool); !ok || addProps != false {
+		t.Fatalf("expected additionalProperties=false, got %#v (raw=%s)", got["additionalProperties"], string(raw))
+	}
+
+	props, ok := got["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected properties map, got %#v", got["properties"])
+	}
+
+	countProp, ok := props["count"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected count property map, got %#v", props["count"])
+	}
+	if countProp["minimum"] != 1.0 || countProp["maximum"] != 100.0 {
+		t.Fatalf("expected count minimum=1 and maximum=100, got %#v", countProp)
+	}
+
+	codeProp, ok := props["code"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected code property map, got %#v", props["code"])
+	}
+	if codeProp["pattern"] != "^[A-Z0-9]+$" {
+		t.Fatalf("expected code pattern preserved, got %#v", codeProp["pattern"])
+	}
+	if codeProp["minLength"] != float64(3) {
+		t.Fatalf("expected code minLength=3, got %#v", codeProp["minLength"])
+	}
+	if codeProp["format"] != "identifier" {
+		t.Fatalf("expected code format=identifier, got %#v", codeProp["format"])
+	}
+}

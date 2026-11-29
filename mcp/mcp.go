@@ -813,6 +813,17 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 					return
 				}
 			case r := <-resChan:
+				for {
+					select {
+					case chunk := <-progressChan:
+						if !yield(chunk, nil) {
+							return
+						}
+					default:
+						goto emitResult
+					}
+				}
+			emitResult:
 				telemetry.RecordRPCDuration(ctx, time.Since(startTime), rpcconv.SystemNameJSONRPC, "tools/call")
 				if r.err != nil {
 					span.RecordError(r.err)

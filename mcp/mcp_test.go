@@ -351,6 +351,9 @@ func TestMCPv2StatelessHTTP(t *testing.T) {
 		Version: "1.0.0",
 	}, nil)
 
+	progressAck := make(chan struct{}, 2)
+	progressMsgs := make(chan string, 2)
+
 	destructive := false
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "echo",
@@ -369,6 +372,10 @@ func TestMCPv2StatelessHTTP(t *testing.T) {
 				Total:         100,
 				Message:       "processing echo",
 			})
+			select {
+			case <-progressAck:
+			case <-ctx.Done():
+			}
 		}
 		return nil, EchoOutput{Response: "echo: " + input.Text}, nil
 	})
@@ -381,14 +388,12 @@ func TestMCPv2StatelessHTTP(t *testing.T) {
 	srv := httptest.NewServer(handler)
 	defer srv.Close()
 
-	var onProgressCalled bool
-	var onProgressMsg string
 	client := NewClient(Config{
 		Transport: "http",
 		URL:       srv.URL,
 		OnProgress: func(ctx context.Context, token any, progress, total float64, message string) {
-			onProgressCalled = true
-			onProgressMsg = message
+			progressMsgs <- message
+			progressAck <- struct{}{}
 		},
 	})
 	defer client.Close()
@@ -472,8 +477,13 @@ func TestMCPv2StatelessHTTP(t *testing.T) {
 	if !hasProgressChunk {
 		t.Errorf("expected to receive progress chunk via progressRegistry")
 	}
-	if !onProgressCalled || onProgressMsg != "processing echo" {
-		t.Errorf("expected OnProgress callback to be called with 'processing echo', got called=%v, msg=%q", onProgressCalled, onProgressMsg)
+	select {
+	case msg := <-progressMsgs:
+		if msg != "processing echo" {
+			t.Errorf("expected OnProgress callback message 'processing echo', got %q", msg)
+		}
+	case <-time.After(2 * time.Second):
+		t.Errorf("expected OnProgress callback to be called with 'processing echo'")
 	}
 
 	// Also verify executing via the adapted tool's Handler

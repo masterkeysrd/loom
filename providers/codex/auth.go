@@ -131,7 +131,7 @@ func authorize(ctx context.Context, opts LoginOptions, authIssuer, clientID stri
 	cfg := &oauth2.Config{
 		ClientID:    clientID,
 		RedirectURL: "http://127.0.0.1:0/auth/callback",
-		Scopes:      []string{"openid", "profile", "email", "offline_access", "resource.invoke", directScope},
+		Scopes:      []string{oidc.ScopeOpenID, oidc.ScopeProfile, oidc.ScopeEmail, "offline_access", "resource.invoke", directScope},
 		Endpoint:    oauth2.Endpoint{AuthURL: authIssuer + "/api/accounts/authorize"},
 	}
 	params := []oauth2.AuthCodeOption{

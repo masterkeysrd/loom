@@ -13,7 +13,7 @@ export default defineConfig({
     social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/masterkeysrd/loom' }],
     customCss: ['./src/theme.css'],
     sidebar: [
-      { label: 'Get started', items: ['installation', 'guides/quickstart'] },
+      { label: 'Get started', items: ['installation', 'guides/quickstart', 'comparison'] },
       { label: 'Language models', items: [
         'guides/llm-package', 'guides/conversations', 'guides/llm/generation',
         'guides/llm/middleware', 'guides/llm/sessions', 'guides/llm/discovery',

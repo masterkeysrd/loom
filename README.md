@@ -2,7 +2,7 @@
 
 Loom is a Go library for building AI workflows as graphs. Connect functions and model calls, branch on their results, and add a checkpointer to pause work and resume it across processes.
 
-[Run your first graph](https://masterkeysrd.github.io/loom/guides/quickstart/) · [Documentation](https://masterkeysrd.github.io/loom/) · [Go API reference](https://pkg.go.dev/github.com/masterkeysrd/loom#section-directories)
+[Run your first graph](https://masterkeysrd.github.io/loom/guides/quickstart/) · [Documentation](https://masterkeysrd.github.io/loom/) · [Compare Loom](./docs/comparison.md) · [Go API reference](https://pkg.go.dev/github.com/masterkeysrd/loom#section-directories)
 
 ## Key Features
 
@@ -165,6 +165,18 @@ Explore runnable end-to-end examples in the [`examples/`](./examples/) directory
 | TypeSafe AI | `github.com/masterkeysrd/loom/providers/typesafe` |
 | Claude Code | `github.com/masterkeysrd/loom/providers/claudecode` |
 | GitHub Copilot | `github.com/masterkeysrd/loom/providers/copilot` |
+
+## How Loom Compares
+
+| Library | Language | Orchestration | Checkpoints & HITL | RAG & GraphRAG | Local UI |
+| --- | --- | --- | --- | --- | --- |
+| **Loom** | Go | Typed `Graph[State]` | Built-in (SQLite, PG) | Built-in + GraphRAG | `loom studio` |
+| **Google ADK** | Go, Py, TS, Java | Agent hierarchy + A2A | Sessions + approvals | Vertex / custom | ADK Web |
+| **CloudWeGo Eino** | Go | `Graph` & `Chain` | Built-in hooks | `eino-ext` plugins | OTel / Coze Loop |
+| **LangChainGo** | Go | Chains & agents | Memory only | Vector connectors | None |
+| **LangGraph** | Python, TS | Cyclic `StateGraph` | Built-in + `interrupt()` | External packages | LangGraph Studio |
+
+See **[Compare Loom](./docs/comparison.md)** ([docs site](https://masterkeysrd.github.io/loom/comparison/)) for head-to-head breakdowns (including Firebase Genkit) and guidance on when each library fits best.
 
 ## License
 

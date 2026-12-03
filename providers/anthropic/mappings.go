@@ -136,7 +136,7 @@ func toMessageNewParams(request *llm.Request) (anthropic.MessageNewParams, error
 					}
 				}
 				flushPending()
-				content, err := toContentBlocksParams(request.Model, msg.Content, cache)
+				content, err := toContentBlocksParams(request.Model, msg, cache)
 				if err != nil {
 					return anthropic.MessageNewParams{}, err
 				}
@@ -147,7 +147,7 @@ func toMessageNewParams(request *llm.Request) (anthropic.MessageNewParams, error
 			}
 		case *message.Assistant:
 			flushPending()
-			content, err := toContentBlocksParams(request.Model, msg.Content, cache)
+			content, err := toContentBlocksParams(request.Model, msg, cache)
 			if err != nil {
 				return anthropic.MessageNewParams{}, err
 			}
@@ -160,7 +160,7 @@ func toMessageNewParams(request *llm.Request) (anthropic.MessageNewParams, error
 			}
 		case *message.User:
 			flushPending()
-			content, err := toContentBlocksParams(request.Model, msg.Content, cache)
+			content, err := toContentBlocksParams(request.Model, msg, cache)
 			if err != nil {
 				return anthropic.MessageNewParams{}, err
 			}
@@ -346,13 +346,28 @@ func unsupportedSystemModalityError(model string, block message.Block) error {
 	return profile.NewUnsupportedModalityError("anthropic", model, mod, "system prompt only supports text blocks")
 }
 
-func toContentBlocksParams(model string, content message.Content, cache bool) ([]anthropic.ContentBlockParamUnion, error) {
+func toContentBlocksParams(
+	model string,
+	msg message.Message,
+	cache bool,
+) ([]anthropic.ContentBlockParamUnion, error) {
+	content := msg.GetContent()
 	blocks := make([]anthropic.ContentBlockParamUnion, 0, len(content))
 	for i, block := range content {
 		isLast := cache && i == len(content)-1
 		var b anthropic.ContentBlockParamUnion
 		var set bool
 		switch block := block.(type) {
+		case *message.ThinkingBlock:
+			if msg.Role() != message.RoleAssistant || block == nil {
+				continue
+			}
+			signature, _ := block.Extras[thinkingSignatureKey].(string)
+			if signature == "" {
+				continue
+			}
+			b = anthropic.NewThinkingBlock(signature, block.Thinking)
+			set = true
 		case *message.TextBlock:
 			if block == nil {
 				continue
@@ -560,6 +575,19 @@ func toToolParam(def tool.Definition, cache bool) (anthropic.ToolParam, error) {
 	return param, nil
 }
 
+const thinkingSignatureKey = "anthropic.signature"
+
+func thinkingBlock(index int64, text, signature string) *message.ThinkingBlock {
+	block := &message.ThinkingBlock{
+		ID:       fmt.Sprintf("anthropic:%d", index),
+		Thinking: text,
+	}
+	if signature != "" {
+		block.Extras = map[string]any{thinkingSignatureKey: signature}
+	}
+	return block
+}
+
 func toAssistantChunk(event anthropic.MessageStreamEventUnion) (message.AssistantChunk, error) {
 	chunk := message.AssistantChunk{}
 	switch e := event.AsAny().(type) {
@@ -572,15 +600,12 @@ func toAssistantChunk(event anthropic.MessageStreamEventUnion) (message.Assistan
 				Text: delta.Text,
 			})
 		case anthropic.ThinkingDelta:
-			chunk.Content = append(chunk.Content, &message.ThinkingBlock{
-				Thinking: delta.Thinking,
-			})
+			chunk.Content = append(chunk.Content, thinkingBlock(e.Index, delta.Thinking, ""))
+		case anthropic.SignatureDelta:
+			chunk.Content = append(chunk.Content, thinkingBlock(e.Index, "", delta.Signature))
 		case anthropic.InputJSONDelta:
-			// Not action needed
 		default:
-			deltaJSON, _ := json.Marshal(delta)
-			fmt.Printf("Received unsupported content block delta type: %T, content: %s\n", delta, string(deltaJSON))
-			return message.AssistantChunk{}, fmt.Errorf("unsupported content block delta type: %T", delta)
+			return message.AssistantChunk{}, fmt.Errorf("unsupported content block delta type: %q", e.Delta.Type)
 		}
 	case anthropic.MessageDeltaEvent:
 		inputTokens := int(e.Usage.InputTokens)
@@ -600,10 +625,7 @@ func toAssistantChunk(event anthropic.MessageStreamEventUnion) (message.Assistan
 				Reasoning:  int(e.Usage.OutputTokensDetails.ThinkingTokens),
 			},
 		}
-	case anthropic.MessageStopEvent:
-	case anthropic.ContentBlockStartEvent:
-	case anthropic.ContentBlockStopEvent:
-		// No action needed for block start events in this implementation, but we could use this to set up state if needed.
+	case anthropic.ContentBlockStartEvent, anthropic.ContentBlockStopEvent, anthropic.MessageStopEvent:
 	default:
 		return message.AssistantChunk{}, fmt.Errorf("unsupported event type: %T", e)
 	}

@@ -161,7 +161,7 @@ func TestToContentBlocksParamsMultimodal(t *testing.T) {
 		},
 	}
 
-	blocks, err := toContentBlocksParams("claude-sonnet-4-6", content, false)
+	blocks, err := toContentBlocksParams("claude-sonnet-4-6", &message.User{Content: content}, false)
 	if err != nil {
 		t.Fatalf("toContentBlocksParams failed: %v", err)
 	}
@@ -760,8 +760,330 @@ func TestToMessageNewParams_ServerToolCallAndResultInAssistant(t *testing.T) {
 	}
 }
 
+func blockStart(index int, block string) string {
+	return fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":%s}`, index, block)
+}
+
+func blockDelta(index int, delta string) string {
+	return fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":%s}`, index, delta)
+}
+
+func blockStop(index int) string {
+	return fmt.Sprintf(`{"type":"content_block_stop","index":%d}`, index)
+}
+
+func decodeStreamEvent(t *testing.T, raw string) anthropic.MessageStreamEventUnion {
+	t.Helper()
+	var event anthropic.MessageStreamEventUnion
+	if err := json.Unmarshal([]byte(raw), &event); err != nil {
+		t.Fatalf("decode event %s: %v", raw, err)
+	}
+	return event
+}
+
+func TestStreamUnsupportedDeltaErrorOmitsPayload(t *testing.T) {
+	const delta = `{
+		"type": "future_delta",
+		"private_field": "private-payload-marker"
+	}`
+	event := decodeStreamEvent(t, blockDelta(0, delta))
+	var state streamState
+
+	_, yield, err := state.handleStreamEvent(event)
+
+	if err == nil || !strings.Contains(err.Error(), "future_delta") {
+		t.Fatalf("want an error naming future_delta, got %v", err)
+	}
+	for _, private := range []string{"private_field", "private-payload-marker"} {
+		if strings.Contains(err.Error(), private) {
+			t.Errorf("unsupported delta error exposed %q", private)
+		}
+	}
+	if yield {
+		t.Error("unsupported delta yielded a chunk")
+	}
+}
+
+func aggregateStream(t *testing.T, events ...string) *message.Assistant {
+	t.Helper()
+	var state streamState
+	agg := message.NewAssistantAggregator()
+
+	for _, raw := range events {
+		event := decodeStreamEvent(t, raw)
+		chunk, yield, err := state.handleStreamEvent(event)
+		if err != nil {
+			t.Fatalf("handle event %s: %v", raw, err)
+		}
+		if yield {
+			agg.Add(&chunk)
+		}
+	}
+	msg, err := agg.Build()
+	if err != nil {
+		t.Fatalf("build streamed assistant: %v", err)
+	}
+	return msg
+}
+
+func TestStreamSignedThinkingRoundTrip(t *testing.T) {
+	const thinking = `{"type":"thinking","thinking":"","signature":""}`
+	const secondThinking = `{
+		"type": "thinking",
+		"thinking": "second ",
+		"signature": "sig-"
+	}`
+
+	msg := aggregateStream(t,
+		blockStart(0, thinking),
+		blockDelta(0, `{"type":"thinking_delta","thinking":"first "}`),
+		blockDelta(0, `{"type":"thinking_delta","thinking":"thought"}`),
+		blockDelta(0, `{"type":"signature_delta","signature":"sig-"}`),
+
+		blockStart(1, secondThinking),
+		blockDelta(1, `{"type":"thinking_delta","thinking":"thought"}`),
+		blockDelta(0, `{"type":"signature_delta","signature":"one"}`),
+		blockStop(0),
+		blockDelta(1, `{"type":"signature_delta","signature":"two"}`),
+		blockStop(1),
+		blockStart(2, `{"type":"text","text":""}`),
+		blockDelta(2, `{"type":"text_delta","text":"answer"}`),
+		blockStop(2),
+	)
+
+	if len(msg.Content) != 3 {
+		t.Fatalf("want two thinking blocks and one answer; got %d blocks", len(msg.Content))
+	}
+
+	params, err := toMessageNewParams(&llm.Request{Messages: message.MessageList{msg}})
+	if err != nil {
+		t.Fatalf("replay assistant: %v", err)
+	}
+
+	if len(params.Messages) != 1 {
+		t.Fatalf("want one replayed assistant, got %d messages", len(params.Messages))
+	}
+	replayed := params.Messages[0].Content
+	if len(replayed) != 3 {
+		t.Fatalf("want three replayed blocks, got %d", len(replayed))
+	}
+
+	wantThinking := []struct {
+		text      string
+		signature string
+	}{
+		{text: "first thought", signature: "sig-one"},
+		{text: "second thought", signature: "sig-two"},
+	}
+	for i, want := range wantThinking {
+		block, ok := msg.Content[i].(*message.ThinkingBlock)
+		if !ok {
+			t.Fatalf("aggregate block %d: want thinking, got %T", i, msg.Content[i])
+		}
+		if block.Thinking != want.text {
+			t.Errorf("aggregate block %d: got thinking %q, want %q", i, block.Thinking, want.text)
+		}
+		if sig := block.Extras["anthropic.signature"]; sig != want.signature {
+			t.Errorf("aggregate block %d: got signature %v, want %q", i, sig, want.signature)
+		}
+
+		wire := replayed[i].OfThinking
+		if wire == nil {
+			t.Fatalf("replay block %d: want thinking, got %+v", i, replayed[i])
+		}
+		if wire.Thinking != want.text {
+			t.Errorf("replay block %d: got thinking %q, want %q", i, wire.Thinking, want.text)
+		}
+		if wire.Signature != want.signature {
+			t.Errorf("replay block %d: got signature %q, want %q", i, wire.Signature, want.signature)
+		}
+	}
+	if text := replayed[2].OfText; text == nil || text.Text != "answer" {
+		t.Errorf("want answer text after signed thinking, got %+v", replayed[2])
+	}
+}
+
+func TestReplaySkipsNonAnthropicThinkingAndUserThinking(t *testing.T) {
+	user := &message.User{Content: message.Content{
+		&message.ThinkingBlock{
+			Thinking: "user thought",
+			Extras:   map[string]any{"anthropic.signature": "sig"},
+		},
+		&message.TextBlock{Text: "question"},
+	}}
+	assistant := &message.Assistant{Content: message.Content{
+		&message.ThinkingBlock{Thinking: "unsigned"},
+		&message.ThinkingBlock{
+			Thinking: "foreign",
+			Extras:   map[string]any{"other.signature": "sig"},
+		},
+		&message.TextBlock{Text: "answer"},
+	}}
+
+	params, err := toMessageNewParams(&llm.Request{Messages: message.MessageList{user, assistant}})
+	if err != nil {
+		t.Fatalf("replay conversation: %v", err)
+	}
+
+	if len(params.Messages) != 2 {
+		t.Fatalf("want user and assistant messages, got %d", len(params.Messages))
+	}
+	for i, want := range []string{"question", "answer"} {
+		blocks := params.Messages[i].Content
+		if len(blocks) != 1 {
+			t.Fatalf("message %d: want one visible text block, got %d blocks", i, len(blocks))
+		}
+		if text := blocks[0].OfText; text == nil || text.Text != want {
+			t.Errorf("message %d: want text %q, got %+v", i, want, blocks[0])
+		}
+	}
+}
+
+const webCitationDelta = `{
+	"type": "citations_delta",
+	"citation": {
+		"type": "web_search_result_location",
+		"url": "https://example.test/source",
+		"title": "Source",
+		"cited_text": "excerpt",
+		"encrypted_index": "opaque"
+	}
+}`
+
+const textBlockStart = `{"type":"text","text":""}`
+
+func TestStreamWebCitationTargetsAnswerText(t *testing.T) {
+	text := blockDelta(4, `{"type":"text_delta","text":"answer"}`)
+	citation := blockDelta(4, webCitationDelta)
+	cases := []struct {
+		name   string
+		first  string
+		second string
+	}{
+		{name: "citation before text", first: citation, second: text},
+		{name: "citation after text", first: text, second: citation},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := aggregateStream(t,
+				blockStart(0, textBlockStart),
+				blockDelta(0, `{"type":"text_delta","text":"intro"}`),
+				blockStop(0),
+				blockStart(1, `{"type":"thinking","thinking":""}`),
+				blockDelta(1, `{"type":"thinking_delta","thinking":"checking"}`),
+				blockStop(1),
+				blockStart(2, `{"type":"redacted_thinking","data":"opaque"}`),
+				blockStop(2),
+				blockStart(3, textBlockStart),
+				blockDelta(3, `{"type":"text_delta","text":"The "}`),
+				blockStop(3),
+				blockStart(4, textBlockStart),
+				tc.first,
+				tc.second,
+				blockStop(4),
+			)
+
+			if len(msg.Content) != 3 {
+				t.Fatalf("want intro, thinking, and merged answer text; got %+v", msg.Content)
+			}
+			intro, ok := msg.Content[0].(*message.TextBlock)
+			if !ok || intro.Text != "intro" || len(intro.Annotations) != 0 {
+				t.Errorf("want unannotated intro, got %+v", msg.Content[0])
+			}
+
+			answer, ok := msg.Content[2].(*message.TextBlock)
+			if !ok || answer.Text != "The answer" || len(answer.Annotations) != 1 {
+				t.Fatalf("want merged answer with one citation, got %+v", msg.Content[2])
+			}
+			web, ok := answer.Annotations[0].(*message.Citation)
+			if !ok {
+				t.Fatalf("want a web citation on answer, got %T", answer.Annotations[0])
+			}
+			if web.URL != "https://example.test/source" || web.Title != "Source" {
+				t.Errorf("unexpected web citation URL %q or title %q", web.URL, web.Title)
+			}
+			if web.Span != nil {
+				t.Errorf("source excerpt must not become an answer span, got %+v", web.Span)
+			}
+		})
+	}
+}
+
+func TestStreamDocumentCitationPreservesSourceLocation(t *testing.T) {
+	const documentDelta = `{
+		"type": "citations_delta",
+		"citation": {
+			"type": "page_location",
+			"document_index": 2,
+			"document_title": "Guide",
+			"start_page_number": 3,
+			"end_page_number": 4,
+			"cited_text": "excerpt"
+		}
+	}`
+
+	msg := aggregateStream(t,
+		blockStart(0, textBlockStart),
+		blockDelta(0, `{"type":"text_delta","text":"summary"}`),
+		blockDelta(0, documentDelta),
+		blockStop(0),
+	)
+
+	if len(msg.Content) != 1 {
+		t.Fatalf("want one text block with document citation, got %+v", msg.Content)
+	}
+	text, ok := msg.Content[0].(*message.TextBlock)
+	if !ok || text.Text != "summary" || len(text.Annotations) != 1 {
+		t.Fatalf("want one citation on summary text, got %+v", msg.Content[0])
+	}
+	doc, ok := text.Annotations[0].(*message.GenericAnnotation)
+	if !ok || doc.Kind() != "page_location" {
+		t.Fatalf("want a generic page_location annotation, got %+v", text.Annotations[0])
+	}
+	for field, want := range map[string]any{
+		"document_index":    json.Number("2"),
+		"document_title":    "Guide",
+		"cited_text":        "excerpt",
+		"start_page_number": json.Number("3"),
+		"end_page_number":   json.Number("4"),
+	} {
+		if got := doc.Fields[field]; got != want {
+			t.Errorf("page_location field %s: got %#v (%T), want %#v (%T)", field, got, got, want, want)
+		}
+	}
+}
+
+func TestStreamCitationWithoutTextDoesNotCreateContent(t *testing.T) {
+	citationOnly := []string{
+		blockStart(0, textBlockStart),
+		blockDelta(0, webCitationDelta),
+		blockStop(0),
+	}
+
+	empty := aggregateStream(t, citationOnly...)
+	if len(empty.Content) != 0 {
+		t.Fatalf("citation-only block produced content: %+v", empty.Content)
+	}
+
+	withLaterText := append(citationOnly,
+		blockStart(1, textBlockStart),
+		blockDelta(1, `{"type":"text_delta","text":"unrelated"}`),
+		blockStop(1),
+	)
+	msg := aggregateStream(t, withLaterText...)
+
+	if len(msg.Content) != 1 {
+		t.Fatalf("want only the later text block, got %+v", msg.Content)
+	}
+	text, ok := msg.Content[0].(*message.TextBlock)
+	if !ok || text.Text != "unrelated" || len(text.Annotations) != 0 {
+		t.Errorf("citation-only block affected later text: %+v", msg.Content[0])
+	}
+}
+
 func TestHandleStreamEvent_ServerToolAggregation(t *testing.T) {
-	serverToolIndices := make(map[int]bool)
+	var state streamState
 	agg := message.NewAssistantAggregator()
 
 	// 1. ContentBlockStart: ServerToolUseBlock
@@ -770,7 +1092,7 @@ func TestHandleStreamEvent_ServerToolAggregation(t *testing.T) {
 	if err := json.Unmarshal([]byte(rawStart), &startEvent); err != nil {
 		t.Fatalf("unmarshal startEvent: %v", err)
 	}
-	chunk1, shouldYield1, err := handleStreamEvent(startEvent, serverToolIndices)
+	chunk1, shouldYield1, err := state.handleStreamEvent(startEvent)
 	if err != nil {
 		t.Fatalf("handleStreamEvent start: %v", err)
 	}
@@ -785,7 +1107,7 @@ func TestHandleStreamEvent_ServerToolAggregation(t *testing.T) {
 	if err := json.Unmarshal([]byte(rawDelta), &deltaEvent); err != nil {
 		t.Fatalf("unmarshal deltaEvent: %v", err)
 	}
-	chunk2, shouldYield2, err := handleStreamEvent(deltaEvent, serverToolIndices)
+	chunk2, shouldYield2, err := state.handleStreamEvent(deltaEvent)
 	if err != nil {
 		t.Fatalf("handleStreamEvent delta: %v", err)
 	}
@@ -800,7 +1122,7 @@ func TestHandleStreamEvent_ServerToolAggregation(t *testing.T) {
 	if err := json.Unmarshal([]byte(rawResult), &resultEvent); err != nil {
 		t.Fatalf("unmarshal resultEvent: %v", err)
 	}
-	chunk3, shouldYield3, err := handleStreamEvent(resultEvent, serverToolIndices)
+	chunk3, shouldYield3, err := state.handleStreamEvent(resultEvent)
 	if err != nil {
 		t.Fatalf("handleStreamEvent result: %v", err)
 	}

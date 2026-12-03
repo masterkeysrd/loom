@@ -2,7 +2,6 @@ package message
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 
 	"github.com/masterkeysrd/loom/internal/collection"
@@ -89,7 +88,7 @@ func (a *AssistantAggregator) GetBlocks() ([]Block, error) {
 	blocks := make([]Block, len(a.blocks))
 	for i, b := range a.blocks {
 		switch block := b.(type) {
-		case *TextBlock:
+		case *TextBlock, *ThinkingBlock:
 			blocks[i] = CloneBlock(block)
 		case *ToolCallChunk:
 			tc, err := block.ToToolCall()
@@ -151,24 +150,18 @@ func (a *AssistantAggregator) upsert(incoming Block) {
 			a.annotationErr = a.annotateText(incoming)
 		}
 	case *ThinkingBlock:
-		if len(a.blocks) > 0 {
-			last := a.blocks[len(a.blocks)-1]
-			if last.Kind() == BlockKindThinking {
-				tb := last.(*ThinkingBlock)
-				if tb.ID == incoming.ID {
-					tb.Thinking += incoming.Thinking
-					tb.Extras = collection.MergeMap(tb.Extras, incoming.Extras)
-					return
-				}
+		for _, existing := range slices.Backward(a.blocks) {
+			thinking, ok := existing.(*ThinkingBlock)
+			if ok && thinking.ID == incoming.ID {
+				thinking.Thinking += incoming.Thinking
+				thinking.Extras = collection.MergeMap(thinking.Extras, incoming.Extras)
+				return
+			}
+			if incoming.ID == "" {
+				break
 			}
 		}
-		// Same defensive copy as TextBlock above.
-		tb := &ThinkingBlock{
-			ID:       incoming.ID,
-			Thinking: incoming.Thinking,
-			Extras:   maps.Clone(incoming.Extras),
-		}
-		a.blocks = append(a.blocks, tb)
+		a.blocks = append(a.blocks, CloneBlock(incoming))
 	case *ToolCallChunk:
 		for _, v := range slices.Backward(a.blocks) {
 			if pt, ok := v.(*ToolCallChunk); ok && pt.Index == incoming.Index {

@@ -2,6 +2,7 @@ package loomanthropic
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sync"
@@ -159,14 +160,14 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 	_ = trace.SpanFromContext(ctx)
 
 	return func(yield func(message.AssistantChunk, error) bool) {
-		serverToolIndices := make(map[int]bool)
+		var state streamState
 
 		// Create the streaming request
 		stream := p.client.Messages.NewStreaming(ctx, body, reqOpts...)
 
 		for stream.Next() {
 			event := stream.Current()
-			chunk, shouldYield, err := handleStreamEvent(event, serverToolIndices)
+			chunk, shouldYield, err := state.handleStreamEvent(event)
 			if err != nil {
 				yield(message.AssistantChunk{}, err)
 				return
@@ -186,68 +187,135 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 	}, nil
 }
 
-func handleStreamEvent(
-	event anthropic.MessageStreamEventUnion,
-	serverToolIndices map[int]bool,
-) (message.AssistantChunk, bool, error) {
+type streamState struct {
+	blockCount  int
+	lastKind    message.BlockKind
+	signatures  map[int]string
+	tools       map[int]message.BlockKind
+	textIndices map[int]int
+	pending     map[int]message.Annotations
+}
+
+func (s *streamState) accumulateSignature(index int, block *message.ThinkingBlock) bool {
+	if s.signatures == nil {
+		s.signatures = make(map[int]string)
+	}
+	signature, seen := s.signatures[index]
+	if fragment, ok := block.Extras[thinkingSignatureKey].(string); ok {
+		signature += fragment
+		block.Extras[thinkingSignatureKey] = signature
+	}
+	s.signatures[index] = signature
+	return !seen
+}
+
+func (s *streamState) emit(index int, block message.Block) (message.AssistantChunk, bool, error) {
+	appendBlock := true
+	switch b := block.(type) {
+	case *message.TextBlock:
+		if b.Text == "" {
+			return message.AssistantChunk{}, false, nil
+		}
+		appendBlock = s.lastKind != b.Kind()
+		b.Annotations = append(b.Annotations, s.pending[index]...)
+		delete(s.pending, index)
+		if s.textIndices == nil {
+			s.textIndices = make(map[int]int)
+		}
+		target := s.blockCount
+		if !appendBlock {
+			target--
+		}
+		s.textIndices[index] = target
+	case *message.ThinkingBlock:
+		appendBlock = s.accumulateSignature(index, b)
+	case *message.ToolCallChunk, *message.ServerToolCallChunk:
+		if s.tools == nil {
+			s.tools = make(map[int]message.BlockKind)
+		}
+		appendBlock = s.tools[index] != block.Kind()
+		s.tools[index] = block.Kind()
+	case *message.TextAnnotationChunk:
+		appendBlock = false
+	}
+	if appendBlock {
+		s.lastKind = block.Kind()
+		s.blockCount++
+	}
+	return message.AssistantChunk{Content: message.Content{block}}, true, nil
+}
+
+func (s *streamState) citation(index int, citation anthropic.CitationsDeltaCitationUnion) (message.AssistantChunk, bool, error) {
+	var annotation message.Annotation
+	if citation.Type == "web_search_result_location" && citation.URL != "" {
+		annotation = &message.Citation{URL: citation.URL, Title: citation.Title}
+	} else {
+		var generic message.GenericAnnotation
+		if err := json.Unmarshal([]byte(citation.RawJSON()), &generic); err != nil {
+			return message.AssistantChunk{}, false, fmt.Errorf("invalid Anthropic citation: %w", err)
+		}
+		annotation = &generic
+	}
+	if target, ok := s.textIndices[index]; ok {
+		return s.emit(index, &message.TextAnnotationChunk{BlockIndex: target, Annotations: message.Annotations{annotation}})
+	}
+	if s.pending == nil {
+		s.pending = make(map[int]message.Annotations)
+	}
+	s.pending[index] = append(s.pending[index], annotation)
+	return message.AssistantChunk{}, false, nil
+}
+
+func (s *streamState) handleStreamEvent(event anthropic.MessageStreamEventUnion) (message.AssistantChunk, bool, error) {
+	index := int(event.Index)
 	switch e := event.AsAny().(type) {
 	case anthropic.ContentBlockStartEvent:
-		// Emit the tool call identity chunk so the aggregator can open a pending entry.
-		if cb, ok := e.ContentBlock.AsAny().(anthropic.ToolUseBlock); ok {
-			return message.AssistantChunk{
-				Content: []message.Block{&message.ToolCallChunk{
-					Index: int(e.Index),
-					ID:    cb.ID,
-					Name:  cb.Name,
-				}},
-			}, true, nil
-		} else if cb, ok := e.ContentBlock.AsAny().(anthropic.ServerToolUseBlock); ok {
-			serverToolIndices[int(e.Index)] = true
-			return message.AssistantChunk{
-				Content: []message.Block{&message.ServerToolCallChunk{
-					Index: int(e.Index),
-					ID:    cb.ID,
-					Name:  string(cb.Name),
-				}},
-			}, true, nil
-		} else if cb, ok := e.ContentBlock.AsAny().(anthropic.ToolSearchToolResultBlock); ok {
-			res := fromToolSearchToolResultBlock(cb)
-			return message.AssistantChunk{
-				Content: []message.Block{res},
-			}, true, nil
-		}
-		return message.AssistantChunk{}, false, nil
-
-	case anthropic.ContentBlockDeltaEvent:
-		if delta, ok := e.Delta.AsAny().(anthropic.InputJSONDelta); ok {
-			if serverToolIndices[int(e.Index)] {
-				return message.AssistantChunk{
-					Content: []message.Block{&message.ServerToolCallChunk{
-						Index:     int(e.Index),
-						ArgsChunk: delta.PartialJSON,
-					}},
-				}, true, nil
+		switch cb := e.ContentBlock.AsAny().(type) {
+		case anthropic.ToolUseBlock:
+			tool := &message.ToolCallChunk{
+				Index: index,
+				ID:    cb.ID,
+				Name:  cb.Name,
 			}
-			return message.AssistantChunk{
-				Content: []message.Block{&message.ToolCallChunk{
-					Index:     int(e.Index),
-					ArgsChunk: delta.PartialJSON,
-				}},
-			}, true, nil
+			return s.emit(index, tool)
+		case anthropic.ServerToolUseBlock:
+			tool := &message.ServerToolCallChunk{
+				Index: index,
+				ID:    cb.ID,
+				Name:  string(cb.Name),
+			}
+			return s.emit(index, tool)
+		case anthropic.ToolSearchToolResultBlock:
+			return s.emit(index, fromToolSearchToolResultBlock(cb))
+		case anthropic.ThinkingBlock:
+			return s.emit(index, thinkingBlock(e.Index, cb.Thinking, cb.Signature))
+		case anthropic.TextBlock:
+			return s.emit(index, &message.TextBlock{Text: cb.Text})
+		default:
+			return message.AssistantChunk{}, false, nil
 		}
-		chunk, err := toAssistantChunk(event)
-		if err != nil {
-			return message.AssistantChunk{}, false, fmt.Errorf("failed to convert event to chunk: %w", err)
+	case anthropic.ContentBlockDeltaEvent:
+		switch delta := e.Delta.AsAny().(type) {
+		case anthropic.CitationsDelta:
+			return s.citation(index, delta.Citation)
+		case anthropic.InputJSONDelta:
+			if s.tools[index] == message.BlockKindServerToolCallChunk {
+				return s.emit(index, &message.ServerToolCallChunk{Index: index, ArgsChunk: delta.PartialJSON})
+			}
+			return s.emit(index, &message.ToolCallChunk{Index: index, ArgsChunk: delta.PartialJSON})
 		}
-		return chunk, true, nil
-
-	default:
-		chunk, err := toAssistantChunk(event)
-		if err != nil {
-			return message.AssistantChunk{}, false, fmt.Errorf("failed to convert event to chunk: %w", err)
-		}
-		return chunk, true, nil
+	case anthropic.ContentBlockStopEvent:
+		delete(s.signatures, index)
+		delete(s.pending, index)
 	}
+	chunk, err := toAssistantChunk(event)
+	if err != nil {
+		return message.AssistantChunk{}, false, fmt.Errorf("failed to convert event to chunk: %w", err)
+	}
+	if len(chunk.Content) == 1 {
+		return s.emit(index, chunk.Content[0])
+	}
+	return chunk, true, nil
 }
 
 // ListProfiles returns all known Anthropic model profiles, with runtime

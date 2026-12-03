@@ -41,6 +41,12 @@ Anthropic models support a dedicated "thinking" budget for extended reasoning.
 model = model.WithThinking(4000) // 4000 tokens for internal reasoning
 ```
 
+Claude can send a thinking block's signature after its text. Keep the returned assistant message intact in conversation history: Loom retains the opaque signature and sends the signed block back on the next Anthropic turn. Unsigned thinking and signatures from other providers are not replayed.
+
+### Citations
+
+Streamed citations are attached to the text they describe. Web search citations expose a URL and title through `message.Citation`. Document locations use `message.GenericAnnotation` to retain provider fields such as page or character indices. Those indices refer to the source document, not to bytes in the answer. Handling citations does not enable web search.
+
 ### Adaptive Thinking
 
 Enable the model to dynamically adjust its thinking process.

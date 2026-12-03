@@ -161,9 +161,48 @@ type GenerateContentResponse struct {
 
 // Candidate represents a single generated output candidate.
 type Candidate struct {
-	Content       *Content `json:"content,omitempty"`
-	FinishReason  string   `json:"finishReason,omitempty"`
-	FinishMessage string   `json:"finishMessage,omitempty"`
+	Index             *int               `json:"index,omitempty"`
+	GroundingMetadata *GroundingMetadata `json:"groundingMetadata,omitempty"`
+	Content           *Content           `json:"content,omitempty"`
+	FinishReason      string             `json:"finishReason,omitempty"`
+	FinishMessage     string             `json:"finishMessage,omitempty"`
+}
+
+type GroundingMetadata struct {
+	Raw               json.RawMessage    `json:"-"`
+	GroundingChunks   []GroundingChunk   `json:"groundingChunks,omitempty"`
+	GroundingSupports []GroundingSupport `json:"groundingSupports,omitempty"`
+}
+
+func (m *GroundingMetadata) UnmarshalJSON(data []byte) error {
+	type fields GroundingMetadata
+	var parsed fields
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return err
+	}
+	*m = GroundingMetadata(parsed)
+	return m.Raw.UnmarshalJSON(data)
+}
+
+type GroundingChunk struct {
+	Web *GroundingWeb `json:"web,omitempty"`
+}
+
+type GroundingWeb struct {
+	URI   string `json:"uri,omitempty"`
+	Title string `json:"title,omitempty"`
+}
+
+type GroundingSupport struct {
+	Segment               GroundingSegment `json:"segment,omitempty"`
+	GroundingChunkIndices []*int           `json:"groundingChunkIndices,omitempty"`
+}
+
+type GroundingSegment struct {
+	PartIndex  *int   `json:"partIndex,omitempty"`
+	StartIndex *int   `json:"startIndex,omitempty"`
+	EndIndex   *int   `json:"endIndex,omitempty"`
+	Text       string `json:"text,omitempty"`
 }
 
 // UsageMetadata contains token usage metrics for the prompt and response.

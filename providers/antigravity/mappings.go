@@ -469,11 +469,26 @@ func prepareToolSchemas(model string, tools []sdk.Tool) error {
 
 // toAssistantChunk converts a stream chunk response into an AssistantChunk.
 func toAssistantChunk(resp *sdk.GenerateContentResponse, model string) (message.AssistantChunk, error) {
+	var grounding groundingState
+	return grounding.toAssistantChunk(resp, model)
+}
+
+func (g *groundingState) toAssistantChunk(resp *sdk.GenerateContentResponse, model string) (message.AssistantChunk, error) {
 	chunk := message.AssistantChunk{
 		Model: model,
 	}
 
-	for _, cand := range resp.Candidates {
+	var metadataChanged bool
+	for position, cand := range resp.Candidates {
+		if cand == nil {
+			continue
+		}
+		index := position
+		if cand.Index != nil {
+			index = *cand.Index
+		}
+		history := g.history(index)
+		first := len(history.parts)
 		if cand.FinishReason != "" {
 			chunk.Done = true
 			chunk.DoneReason = cand.FinishReason
@@ -514,9 +529,27 @@ func toAssistantChunk(resp *sdk.GenerateContentResponse, model string) (message.
 						}
 					}
 					chunk.Content = append(chunk.Content, txt)
+				default:
+					history.parts = append(history.parts, groundingPart{block: -1})
+					continue
 				}
+				history.parts = append(history.parts, g.record(chunk.Content[len(chunk.Content)-1], len(history.parts) == first))
 			}
 		}
+		if len(history.parts) != first {
+			history.lastChunk = first
+		}
+		meta := cand.GroundingMetadata
+		if meta == nil {
+			continue
+		}
+		chunk.Content = append(chunk.Content, g.citationUpdates(meta, history)...)
+		if history.recordPayload(meta.Raw) {
+			metadataChanged = true
+		}
+	}
+	if metadataChanged {
+		chunk.Metadata = map[string]any{"grounding_metadata": g.metadataSnapshot()}
 	}
 
 	if resp.UsageMetadata != nil {

@@ -305,6 +305,7 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 	}
 
 	return func(yield func(message.AssistantChunk, error) bool) {
+		var grounding groundingState
 		for env, err := range rawStream {
 			if err != nil {
 				if !yield(message.AssistantChunk{}, err) {
@@ -316,7 +317,7 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 			if result == nil {
 				continue
 			}
-			chunk, err := toAssistantChunk(result, targetModel)
+			chunk, err := grounding.toAssistantChunk(result, targetModel)
 			if err != nil {
 				if !yield(message.AssistantChunk{}, fmt.Errorf("antigravity: convert chunk: %w", err)) {
 					return

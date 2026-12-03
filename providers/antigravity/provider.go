@@ -261,6 +261,9 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 
 	p.ensureAvailableModels(ctx)
 	targetModel, resolvedReq := p.resolveModel(request.Model, wireReq)
+	if err := prepareToolSchemas(targetModel, resolvedReq.Tools); err != nil {
+		return nil, fmt.Errorf("antigravity: build request: %w", err)
+	}
 
 	var userPromptID string
 	if sess, ok := extractSession(request); ok {

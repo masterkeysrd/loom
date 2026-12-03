@@ -431,21 +431,40 @@ func toTools(defs []tool.Definition) (sdk.Tool, error) {
 		if d.DeferLoading {
 			return sdk.Tool{}, fmt.Errorf("antigravity provider does not support deferred tool loading (tool %q)", d.Name)
 		}
-		var params any
+		decl := sdk.FunctionDeclaration{Name: d.Name, Description: d.Description}
 		if d.InputSchema != nil {
-			sanitized, err := sanitizeSchema(d.InputSchema)
-			if err != nil {
-				return sdk.Tool{}, fmt.Errorf("tool %q: sanitize input schema: %w", d.Name, err)
-			}
-			params = sanitized
+			decl.ParametersJSONSchema = d.InputSchema
 		}
-		decls = append(decls, sdk.FunctionDeclaration{
-			Name:        d.Name,
-			Description: d.Description,
-			Parameters:  params,
-		})
+		decls = append(decls, decl)
 	}
 	return sdk.Tool{FunctionDeclarations: decls}, nil
+}
+
+func prepareToolSchemas(model string, tools []sdk.Tool) error {
+	claude := strings.HasPrefix(strings.ToLower(model), "claude-")
+	for _, t := range tools {
+		for i := range t.FunctionDeclarations {
+			d := &t.FunctionDeclarations[i]
+			if d.Parameters != nil {
+				d.ParametersJSONSchema = nil
+				continue
+			}
+			if claude {
+				if d.ParametersJSONSchema == nil {
+					d.ParametersJSONSchema = map[string]any{"type": "object", "properties": map[string]any{}}
+				}
+				continue
+			}
+			if d.ParametersJSONSchema != nil {
+				params, err := sanitizeSchema(d.ParametersJSONSchema)
+				if err != nil {
+					return fmt.Errorf("tool %q: sanitize input schema: %w", d.Name, err)
+				}
+				d.Parameters, d.ParametersJSONSchema = params, nil
+			}
+		}
+	}
+	return nil
 }
 
 // toAssistantChunk converts a stream chunk response into an AssistantChunk.

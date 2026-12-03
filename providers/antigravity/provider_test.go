@@ -815,6 +815,9 @@ func TestToTools_NullableFieldSanitization(t *testing.T) {
 		t.Fatalf("expected 1 function declaration")
 	}
 
+	if err := prepareToolSchemas("gemini-2.5-flash", []sdk.Tool{converted}); err != nil {
+		t.Fatal(err)
+	}
 	decl := converted.FunctionDeclarations[0]
 	params, ok := decl.Parameters.(map[string]any)
 	if !ok {

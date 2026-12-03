@@ -111,9 +111,10 @@ type Tool struct {
 
 // FunctionDeclaration defines a callable function's name, description, and input schema.
 type FunctionDeclaration struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Parameters  any    `json:"parameters,omitempty"`
+	Name                 string `json:"name"`
+	Description          string `json:"description,omitempty"`
+	Parameters           any    `json:"parameters,omitempty"`
+	ParametersJSONSchema any    `json:"parametersJsonSchema,omitempty"`
 }
 
 // ToolConfig specifies runtime constraints on tool usage.

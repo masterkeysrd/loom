@@ -125,6 +125,10 @@ func main() {
 
 ## 3. Advanced Features
 
+### Tool input schemas
+
+Use standard JSON Schema for tool inputs. When the resolved model is Claude, Loom sends the schema unchanged, including local references (`$ref` and `$defs`) and nullable types. Gemini requests continue to use Google's schema format. Model aliases do not change this behavior.
+
 ### Thinking & Reasoning Effort
 
 Antigravity models support configurable thinking budgets and levels (`low`, `medium`, `high`):

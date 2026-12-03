@@ -66,9 +66,10 @@ func (c Content) MarshalJSON() ([]byte, error) {
 
 		buf := make([]byte, 0, len(data)+len(block.Kind())+20) // extra space for kind and JSON overhead
 		buf = append(buf, '{')
-		buf = append(buf, fmt.Sprintf(`"kind":"%s",`, block.Kind())...)
-		if len(data) > 2 { // if the marshaled block is not an empty JSON object
-			buf = append(buf, data[1:len(data)-1]...) // strip the outer braces
+		buf = append(buf, fmt.Sprintf(`"kind":"%s"`, block.Kind())...)
+		if len(data) > 2 {
+			buf = append(buf, ',')
+			buf = append(buf, data[1:len(data)-1]...)
 		}
 		buf = append(buf, '}')
 
@@ -100,6 +101,8 @@ func (c *Content) UnmarshalJSON(data []byte) error {
 		switch header.Kind {
 		case BlockKindText:
 			block = &TextBlock{}
+		case BlockKindTextAnnotationChunk:
+			block = &TextAnnotationChunk{}
 		case BlockKindToolCall:
 			block = &ToolCall{}
 		case BlockKindToolCallChunk:
@@ -152,6 +155,7 @@ type BlockKind string
 
 const (
 	BlockKindText                BlockKind = "text"
+	BlockKindTextAnnotationChunk BlockKind = "text_annotation_chunk"
 	BlockKindToolCall            BlockKind = "tool_call"
 	BlockKindToolCallChunk       BlockKind = "tool_call_chunk"
 	BlockKindThinking            BlockKind = "thinking"
@@ -169,8 +173,9 @@ const (
 // TextBlock is a plain-text content block. It is the most common block type,
 // used for human messages, system prompts, and LLM text responses.
 type TextBlock struct {
-	Text   string         `json:"text"`
-	Extras map[string]any `json:"extras,omitempty"`
+	Text        string         `json:"text"`
+	Annotations Annotations    `json:"annotations,omitempty"`
+	Extras      map[string]any `json:"extras,omitempty"`
 }
 
 // Kind returns [BlockKindText], identifying this block in serialised content.

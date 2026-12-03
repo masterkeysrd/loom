@@ -31,8 +31,14 @@ func CloneBlock(block Block) Block {
 	switch current := block.(type) {
 	case *TextBlock:
 		return &TextBlock{
-			Text:   current.Text,
-			Extras: maps.Clone(current.Extras),
+			Text:        current.Text,
+			Annotations: current.Annotations.Clone(),
+			Extras:      maps.Clone(current.Extras),
+		}
+	case *TextAnnotationChunk:
+		return &TextAnnotationChunk{
+			BlockIndex:  current.BlockIndex,
+			Annotations: current.Annotations.Clone(),
 		}
 	case *ThinkingBlock:
 		return &ThinkingBlock{

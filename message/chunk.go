@@ -20,7 +20,7 @@ type AssistantChunk struct {
 	BaseChunk `json:",inline"`
 
 	Model    string         `json:"model,omitempty"`
-	Content  []Block        `json:"content"`
+	Content  Content        `json:"content"`
 	Metrics  *TokenMetrics  `json:"metrics,omitempty"`
 	Metadata map[string]any `json:"metadata,omitempty"`
 
@@ -30,6 +30,14 @@ type AssistantChunk struct {
 
 // isChunk marks AssistantChunk as a [Chunk].
 func (c *AssistantChunk) isChunk() {}
+
+type TextAnnotationChunk struct {
+	BlockIndex  int         `json:"block_index"`
+	Annotations Annotations `json:"annotations"`
+}
+
+func (*TextAnnotationChunk) Kind() BlockKind { return BlockKindTextAnnotationChunk }
+func (*TextAnnotationChunk) isBlock()        {}
 
 // ToolChunk is a single streaming fragment produced by a tool execution.
 // It can carry progress updates for the UI and/or content blocks for the LLM result.

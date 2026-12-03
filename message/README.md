@@ -7,6 +7,7 @@ The `message` package provides the fundamental data structures for conversation 
 - **Polymorphic Content**: Messages can contain multiple blocks of different types (Text, Image, Audio, Video, Document, Tool Calls, Thinking/Chain-of-Thought).
 - **Flattened JSON**: Serializes to a clean, industry-standard flat structure compatible with standard LLM APIs and SQL JSONB columns.
 - **Type Safety**: Explicit types for `User`, `Assistant`, `System`, and `Tool` messages.
+- **Text annotations**: `TextBlock.Annotations` holds typed citations and provider-specific annotations. Citation byte offsets refer to the block's own text.
 - **Memory Management**: Built-in utilities for message trimming and token counting.
 
 ## Usage

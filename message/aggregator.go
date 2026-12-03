@@ -15,12 +15,13 @@ import (
 // assembled after streaming. ToolCallChunk and ServerToolCallChunk fragments
 // are merged by index into complete [ToolCall] and [ServerToolCall] blocks in place.
 type AssistantAggregator struct {
-	id         string
-	metadata   map[string]any
-	blocks     []Block
-	metrics    *TokenMetrics
-	done       bool
-	doneReason string
+	id            string
+	metadata      map[string]any
+	blocks        []Block
+	annotationErr error
+	metrics       *TokenMetrics
+	done          bool
+	doneReason    string
 }
 
 // NewAssistantAggregator returns an empty [AssistantAggregator] ready to accept chunks.
@@ -82,9 +83,14 @@ func (a *AssistantAggregator) ID() string {
 // GetBlocks flushes any pending tool call chunks and server tool call chunks into
 // complete blocks in place, and returns the fully merged slice of content blocks.
 func (a *AssistantAggregator) GetBlocks() ([]Block, error) {
+	if a.annotationErr != nil {
+		return nil, a.annotationErr
+	}
 	blocks := make([]Block, len(a.blocks))
 	for i, b := range a.blocks {
 		switch block := b.(type) {
+		case *TextBlock:
+			blocks[i] = CloneBlock(block)
 		case *ToolCallChunk:
 			tc, err := block.ToToolCall()
 			if err != nil {
@@ -110,26 +116,40 @@ func (a *AssistantAggregator) GetMetrics() *TokenMetrics {
 	return a.metrics
 }
 
+func (a *AssistantAggregator) addText(fragment *TextBlock) {
+	if n := len(a.blocks); n > 0 {
+		if text, ok := a.blocks[n-1].(*TextBlock); ok {
+			annotations := fragment.Annotations.cloneAt(len(text.Text))
+			text.Annotations = append(text.Annotations, annotations...)
+			text.Text += fragment.Text
+			text.Extras = collection.MergeMap(text.Extras, fragment.Extras)
+			return
+		}
+	}
+	a.blocks = append(a.blocks, CloneBlock(fragment))
+}
+
+func (a *AssistantAggregator) annotateText(update *TextAnnotationChunk) error {
+	index := update.BlockIndex
+	if index < 0 || index >= len(a.blocks) {
+		return fmt.Errorf("text annotation targets missing block %d", index)
+	}
+	text, ok := a.blocks[index].(*TextBlock)
+	if !ok {
+		return fmt.Errorf("text annotation targets %s block %d", a.blocks[index].Kind(), index)
+	}
+	text.Annotations = append(text.Annotations, update.Annotations.Clone()...)
+	return nil
+}
+
 func (a *AssistantAggregator) upsert(incoming Block) {
 	switch incoming := incoming.(type) {
 	case *TextBlock:
-		if len(a.blocks) > 0 {
-			last := a.blocks[len(a.blocks)-1]
-			if last.Kind() == BlockKindText {
-				txt := last.(*TextBlock)
-				txt.Text += incoming.Text
-				txt.Extras = collection.MergeMap(txt.Extras, incoming.Extras)
-				return
-			}
+		a.addText(incoming)
+	case *TextAnnotationChunk:
+		if a.annotationErr == nil {
+			a.annotationErr = a.annotateText(incoming)
 		}
-		// Store an independent copy so that mutations to a.blocks[n].Text
-		// (e.g. by a sibling aggregator sharing the same *TextBlock pointer)
-		// do not affect the block owned by this aggregator, and vice-versa.
-		txt := &TextBlock{
-			Text:   incoming.Text,
-			Extras: maps.Clone(incoming.Extras),
-		}
-		a.blocks = append(a.blocks, txt)
 	case *ThinkingBlock:
 		if len(a.blocks) > 0 {
 			last := a.blocks[len(a.blocks)-1]

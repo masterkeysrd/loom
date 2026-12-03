@@ -341,6 +341,31 @@ func TestTrimFirst_AllowPartial_SplitsTextBlock(t *testing.T) {
 	}
 }
 
+func TestTrimPartialAssistantDropsStaleAnnotations(t *testing.T) {
+	answer := NewAssistantText("hello\nworld")
+	original := answer.Content[0].(*TextBlock)
+	original.Annotations = Annotations{
+		&Citation{URL: "source", Span: &CitationSpan{StartByte: 6, EndByte: 11}},
+	}
+	got, err := TrimMessages(t.Context(), MessageList{answer}, 6, &TrimConfig{
+		Strategy:     TrimStrategyFirst,
+		AllowPartial: true,
+		CountTokens:  countByChars,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].GetContent().Text() != "hello\n" {
+		t.Fatalf("expected trimmed prefix, got %v", got)
+	}
+	if annotations := got[0].GetContent()[0].(*TextBlock).Annotations; len(annotations) != 0 {
+		t.Errorf("rewritten block retained annotations: %v", annotations)
+	}
+	if len(original.Annotations) != 1 || original.Text != "hello\nworld" {
+		t.Errorf("trimming changed original block: %#v", original)
+	}
+}
+
 func TestTrimFirst_NoAllowPartial_DoesNotSplit(t *testing.T) {
 	msgs := MessageList{NewUserText("hi"), NewUserText("hello\nworld")}
 	got, err := TrimMessages(context.Background(), msgs, 8, &TrimConfig{
@@ -384,9 +409,11 @@ func TestTrimLast_AllowPartial_KeepsTailOfText(t *testing.T) {
 
 func TestTrimFirst_AllowPartial_MultipleBlocks_ReducesBlocks(t *testing.T) {
 	// Message with two text blocks; partial should strip the second one.
-	bigMsg := &User{Content: Content{
-		&TextBlock{Text: "aaaa"}, // 4 chars
-		&TextBlock{Text: "bbbb"}, // 4 chars
+	bigMsg := &Assistant{Content: Content{
+		&TextBlock{Text: "aaaa", Annotations: Annotations{
+			&Citation{URL: "first", Span: &CitationSpan{StartByte: 1, EndByte: 4}},
+		}},
+		&TextBlock{Text: "bbbb"},
 	}}
 	msgs := MessageList{NewUserText("xx"), bigMsg} // NewUserText("xx")=2, bigMsg=8 total→10; budget=6
 	got, err := TrimMessages(context.Background(), msgs, 6, &TrimConfig{
@@ -403,6 +430,15 @@ func TestTrimFirst_AllowPartial_MultipleBlocks_ReducesBlocks(t *testing.T) {
 	// partial bigMsg should have only one block
 	if len(got[1].GetContent()) != 1 {
 		t.Fatalf("expected 1 block in partial message, got %d", len(got[1].GetContent()))
+	}
+	retained := got[1].GetContent()[0].(*TextBlock)
+	if retained.Text != "aaaa" || len(retained.Annotations) != 1 {
+		t.Fatalf("expected annotated first block, got %+v", retained)
+	}
+	citation := retained.Annotations[0].(*Citation)
+	want := CitationSpan{StartByte: 1, EndByte: 4}
+	if citation.URL != "first" || citation.Span == nil || *citation.Span != want {
+		t.Errorf("retained citation changed: URL %q, span %+v", citation.URL, citation.Span)
 	}
 }
 

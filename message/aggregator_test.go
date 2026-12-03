@@ -5,6 +5,255 @@ import (
 	"testing"
 )
 
+func TestAggregatorMergesTextAndShiftsCitationByPrefixBytes(t *testing.T) {
+	prefix := &TextBlock{
+		Text:        "café",
+		Annotations: Annotations{&Citation{URL: "first"}},
+	}
+	coffeeCitation := &Citation{
+		URL: "coffee",
+		Span: &CitationSpan{
+			StartByte: len(" "),
+			EndByte:   len(" ☕"),
+		},
+	}
+	suffix := &TextBlock{
+		Text:        " ☕",
+		Annotations: Annotations{coffeeCitation},
+	}
+
+	agg := NewAssistantAggregator()
+	agg.Add(&AssistantChunk{Content: Content{prefix}})
+	agg.Add(&AssistantChunk{Content: Content{suffix}})
+	answer := builtAssistant(t, agg)
+
+	if got := len(answer.Content); got != 1 {
+		t.Fatalf("merged block count = %d, want 1", got)
+	}
+	merged := textBlockAt(t, answer.Content, 0)
+	if merged.Text != "café ☕" {
+		t.Errorf("merged text = %q, want %q", merged.Text, "café ☕")
+	}
+	if got := len(merged.Annotations); got != 2 {
+		t.Fatalf("merged annotation count = %d, want 2", got)
+	}
+
+	first := citationAt(t, merged.Annotations, 0)
+	if first.URL != "first" {
+		t.Errorf("first citation URL = %q, want first", first.URL)
+	}
+	if first.Span != nil {
+		t.Errorf("first citation acquired a span: %+v", first.Span)
+	}
+
+	coffee := citationAt(t, merged.Annotations, 1)
+	if coffee.URL != "coffee" {
+		t.Errorf("second citation URL = %q, want coffee", coffee.URL)
+	}
+	checkCitationSpan(t, coffee.Span, CitationSpan{
+		StartByte: len("café "),
+		EndByte:   len("café ☕"),
+	})
+}
+
+func TestAggregatorMergeDoesNotModifyOrRetainIncomingCitation(t *testing.T) {
+	originalSpan := CitationSpan{StartByte: 0, EndByte: len("second")}
+	citation := &Citation{URL: "source", Span: &originalSpan}
+	fragment := &TextBlock{Text: "second", Annotations: Annotations{citation}}
+
+	agg := NewAssistantAggregator()
+	agg.Add(&AssistantChunk{Content: Content{&TextBlock{Text: "first "}}})
+	agg.Add(&AssistantChunk{Content: Content{fragment}})
+
+	checkCitationSpan(t, citation.Span, CitationSpan{StartByte: 0, EndByte: len("second")})
+	citation.URL = "changed after Add"
+
+	answer := builtAssistant(t, agg)
+	merged := textBlockAt(t, answer.Content, 0)
+	stored := citationAt(t, merged.Annotations, 0)
+	if stored.URL != "source" {
+		t.Errorf("mutating the input changed the stored citation URL to %q", stored.URL)
+	}
+}
+
+func TestAggregatorBuildReturnsIndependentCitationSpans(t *testing.T) {
+	citation := &Citation{
+		URL:  "source",
+		Span: &CitationSpan{StartByte: 0, EndByte: len("answer")},
+	}
+	text := &TextBlock{Text: "answer", Annotations: Annotations{citation}}
+	agg := NewAssistantAggregator()
+	agg.Add(&AssistantChunk{Content: Content{text}})
+
+	firstAnswer := builtAssistant(t, agg)
+	firstText := textBlockAt(t, firstAnswer.Content, 0)
+	firstCitation := citationAt(t, firstText.Annotations, 0)
+	if firstCitation.Span == nil {
+		t.Fatal("the first build lost the citation span")
+	}
+	firstCitation.Span.EndByte = 0
+
+	secondAnswer := builtAssistant(t, agg)
+	secondText := textBlockAt(t, secondAnswer.Content, 0)
+	secondCitation := citationAt(t, secondText.Annotations, 0)
+	checkCitationSpan(t, secondCitation.Span, CitationSpan{StartByte: 0, EndByte: len("answer")})
+}
+
+func TestAggregatorAppliesLateAnnotationToEarlierText(t *testing.T) {
+	const answerBlock = 1
+	const laterBlock = 3
+	content := Content{
+		&ThinkingBlock{Thinking: "first"},
+		&TextBlock{Text: "an"},
+		&TextBlock{Text: "swer"},
+		&ThinkingBlock{Thinking: "second"},
+		&TextBlock{Text: "later"},
+	}
+	citation := &Citation{
+		URL: "source",
+		Span: &CitationSpan{
+			StartByte: len("an"),
+			EndByte:   len("answer"),
+		},
+	}
+	update := &TextAnnotationChunk{
+		BlockIndex:  answerBlock,
+		Annotations: Annotations{citation},
+	}
+
+	agg := NewAssistantAggregator()
+	agg.Add(&AssistantChunk{Content: content})
+	agg.Add(&AssistantChunk{Content: Content{update}, Done: true})
+	answer := builtAssistant(t, agg)
+
+	if !answer.Done {
+		t.Error("the terminal annotation update did not mark the answer done")
+	}
+	if got := len(answer.Content); got != 4 {
+		t.Fatalf("expected four assembled blocks and no update block, got %d", got)
+	}
+
+	earlier := textBlockAt(t, answer.Content, answerBlock)
+	if earlier.Text != "answer" {
+		t.Errorf("earlier block text = %q, want answer", earlier.Text)
+	}
+	if got := len(earlier.Annotations); got != 1 {
+		t.Fatalf("earlier block has %d annotations, want 1", got)
+	}
+	attached := citationAt(t, earlier.Annotations, 0)
+	if attached.URL != "source" {
+		t.Errorf("late citation URL = %q, want source", attached.URL)
+	}
+	checkCitationSpan(t, attached.Span, CitationSpan{
+		StartByte: len("an"),
+		EndByte:   len("answer"),
+	})
+
+	later := textBlockAt(t, answer.Content, laterBlock)
+	if later.Text != "later" {
+		t.Errorf("later block text = %q, want later", later.Text)
+	}
+	if got := len(later.Annotations); got != 0 {
+		t.Errorf("late update also annotated the later block: %v", later.Annotations)
+	}
+}
+
+func TestAggregatorCopiesLateCitationOnAdd(t *testing.T) {
+	citation := &Citation{URL: "original"}
+	update := &TextAnnotationChunk{
+		BlockIndex:  0,
+		Annotations: Annotations{citation},
+	}
+
+	agg := NewAssistantAggregator()
+	agg.Add(&AssistantChunk{Content: Content{&TextBlock{Text: "answer"}}})
+	agg.Add(&AssistantChunk{Content: Content{update}})
+	citation.URL = "changed after Add"
+
+	answer := builtAssistant(t, agg)
+	text := textBlockAt(t, answer.Content, 0)
+	stored := citationAt(t, text.Annotations, 0)
+	if stored.URL != "original" {
+		t.Errorf("mutating the late update changed the stored citation URL to %q", stored.URL)
+	}
+}
+
+func TestAggregatorRejectsInvalidAnnotationTarget(t *testing.T) {
+	cases := []struct {
+		name  string
+		index int
+	}{
+		{name: "negative index", index: -1},
+		{name: "thinking block", index: 1},
+		{name: "past the end", index: 2},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			update := &TextAnnotationChunk{
+				BlockIndex:  tc.index,
+				Annotations: Annotations{&Citation{URL: "source"}},
+			}
+			blocks := Content{
+				&TextBlock{Text: "answer"},
+				&ThinkingBlock{Thinking: "thought"},
+				update,
+			}
+
+			agg := NewAssistantAggregator()
+			agg.Add(&AssistantChunk{Content: blocks})
+			_, err := agg.Build()
+
+			if err == nil {
+				t.Errorf("Build accepted invalid annotation target %d", tc.index)
+			}
+		})
+	}
+}
+
+func builtAssistant(t *testing.T, agg *AssistantAggregator) *Assistant {
+	t.Helper()
+	answer, err := agg.Build()
+	if err != nil {
+		t.Fatalf("build assistant: %v", err)
+	}
+	return answer
+}
+
+func textBlockAt(t *testing.T, content Content, index int) *TextBlock {
+	t.Helper()
+	if index < 0 || index >= len(content) {
+		t.Fatalf("no block at index %d in content of length %d", index, len(content))
+	}
+	text, ok := content[index].(*TextBlock)
+	if !ok || text == nil {
+		t.Fatalf("block %d = %#v, want a text block", index, content[index])
+	}
+	return text
+}
+
+func citationAt(t *testing.T, annotations Annotations, index int) *Citation {
+	t.Helper()
+	if index < 0 || index >= len(annotations) {
+		t.Fatalf("no citation at index %d in %d annotations", index, len(annotations))
+	}
+	citation, ok := annotations[index].(*Citation)
+	if !ok || citation == nil {
+		t.Fatalf("annotation %d = %#v, want a citation", index, annotations[index])
+	}
+	return citation
+}
+
+func checkCitationSpan(t *testing.T, got *CitationSpan, want CitationSpan) {
+	t.Helper()
+	if got == nil {
+		t.Fatalf("missing citation span, want %+v", want)
+	}
+	if *got != want {
+		t.Errorf("citation span = %+v, want %+v", *got, want)
+	}
+}
+
 // TestAggregatorSharedPointerIsolation verifies that two independent
 // AssistantAggregators accumulating the same stream of chunks do NOT
 // corrupt each other's state via shared *TextBlock / *ThinkingBlock

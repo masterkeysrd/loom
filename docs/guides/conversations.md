@@ -102,6 +102,32 @@ resultBlock := &message.ServerToolResult{
 }
 ```
 
+### Response annotations
+
+Read annotations from the text block they describe:
+
+```go
+for _, block := range answer.Content {
+    text, ok := block.(*message.TextBlock)
+    if !ok {
+        continue
+    }
+    for _, annotation := range text.Annotations {
+        if c, ok := annotation.(*message.Citation); ok {
+            fmt.Printf("%s: %s\n", c.Title, c.URL)
+        }
+    }
+}
+```
+
+A citation's `[StartByte, EndByte)` span is a UTF-8 byte range within `text.Text`, not the whole answer. A nil span means the source is cited but no precise passage is known. Trimming preserves annotations on intact blocks and drops them on text it rewrites.
+
+For streaming providers, an inline span is relative to its text fragment. `AssistantAggregator` shifts it when merging adjacent text. A provider that receives annotations later can emit a `TextAnnotationChunk` targeting an already assembled text block by index. Its offsets are relative to that assembled block. The update does not add text or become a block in the final answer.
+
+Annotations serialize with a `type` discriminator. Unknown types decode as `*message.GenericAnnotation`, preserving the provider's kind and JSON fields instead of dropping them.
+
+Use `text.Annotations.Clone()` to copy the list without shifting citation offsets. Built-in citation spans and nested JSON maps and arrays in `GenericAnnotation.Fields` are copied independently. Other Go values and custom annotation implementations are copied as-is.
+
 ## 3. Managing History (MessageList)
 
 A `MessageList` is a specialized slice of messages that provides critical functionality for state management and persistence. **Always use `MessageList` instead of a raw `[]message.Message` when storing history in your Graph State.**

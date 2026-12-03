@@ -31,6 +31,8 @@ var _ llm.QuotaProvider = (*Provider)(nil)
 var _ llm.TokenCounter = (*Provider)(nil)
 var _ llm.Extension = Session{}
 
+type APIError = sdk.APIError
+
 // SessionExtensionID is the unique identifier for the Session extension.
 const SessionExtensionID = "antigravity.session"
 

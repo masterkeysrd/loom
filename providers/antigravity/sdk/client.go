@@ -230,8 +230,7 @@ func (c *Client) doLoadCodeAssist(ctx context.Context, token string) (string, in
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return "", resp.StatusCode, fmt.Errorf("antigravity: loadCodeAssist error (status %d): %s", resp.StatusCode, string(body))
+		return "", resp.StatusCode, fmt.Errorf("antigravity: loadCodeAssist: %w", readAPIError(resp))
 	}
 
 	var rawResp struct {
@@ -343,8 +342,7 @@ func (c *Client) StreamGenerateContent(
 
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("antigravity: API error (status %d): %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("antigravity: streamGenerateContent: %w", readAPIError(resp))
 	}
 
 	return func(yield func(*ResponseEnvelope, error) bool) {
@@ -369,15 +367,22 @@ func (c *Client) StreamGenerateContent(
 				continue
 			}
 
-			var env ResponseEnvelope
+			var env struct {
+				ResponseEnvelope
+				errorEnvelope
+			}
 			if err := json.Unmarshal([]byte(payload), &env); err != nil {
 				if !yield(nil, fmt.Errorf("antigravity: unmarshal sse chunk: %w", err)) {
 					return
 				}
 				continue
 			}
+			if len(env.Error) != 0 && string(env.Error) != "null" {
+				yield(nil, fmt.Errorf("antigravity: streamGenerateContent: %w", env.decode(0, resp.Header)))
+				return
+			}
 
-			if !yield(&env, nil) {
+			if !yield(&env.ResponseEnvelope, nil) {
 				return
 			}
 		}
@@ -403,8 +408,7 @@ func (c *Client) FetchAvailableModels(ctx context.Context) ([]AvailableModel, er
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("antigravity: fetch models error (status %d): %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("antigravity: fetch models: %w", readAPIError(resp))
 	}
 
 	var rawResp struct {
@@ -444,8 +448,7 @@ func (c *Client) RetrieveUserQuotaSummary(ctx context.Context) (*UserQuotaSummar
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("antigravity: retrieveUserQuotaSummary status %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("antigravity: retrieveUserQuotaSummary: %w", readAPIError(resp))
 	}
 
 	var out UserQuotaSummaryResponse
@@ -486,8 +489,7 @@ func (c *Client) CountTokens(ctx context.Context, req CountTokensRequest) (*Coun
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("antigravity: count tokens API error (status %d): %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("antigravity: count tokens: %w", readAPIError(resp))
 	}
 
 	var countResp CountTokensResponse

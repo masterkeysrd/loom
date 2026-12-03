@@ -129,6 +129,22 @@ func main() {
 
 Use standard JSON Schema for tool inputs. When the resolved model is Claude, Loom sends the schema unchanged, including local references (`$ref` and `$defs`) and nullable types. Gemini requests continue to use Google's schema format. Model aliases do not change this behavior.
 
+### API errors
+
+Use `errors.As` to inspect an API failure even when a model or harness has wrapped it:
+
+```go
+var apiErr *loomantigravity.APIError
+if errors.As(err, &apiErr) {
+    fmt.Printf("HTTP %d (%s): %s\n", apiErr.StatusCode, apiErr.Status, apiErr.Message)
+    if apiErr.RetryAfter != nil {
+        fmt.Printf("Suggested wait: %s\n", *apiErr.RetryAfter)
+    }
+}
+```
+
+`Reason` and `RequestID` carry provider details when available. A missing retry delay is nil, not a recommendation to retry immediately. The provider does not retry or spend credits automatically. Transport and context errors remain ordinary Go errors.
+
 ### Thinking & Reasoning Effort
 
 Antigravity models support configurable thinking budgets and levels (`low`, `medium`, `high`):

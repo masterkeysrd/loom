@@ -2,6 +2,7 @@ package loomantigravity
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -349,6 +350,61 @@ func TestClaudeReplaySignedThoughtsAndToolResult(t *testing.T) {
 				t.Errorf("replayed conversation:\n got %+v\nwant %+v", got, want)
 			}
 		})
+	}
+}
+
+func claudeBlockSignature(blockType string) string {
+	proto := append([]byte{0x0a, 0x03}, "abc"...)
+	proto = append(proto, 0x42, byte(len(blockType)))
+	proto = append(proto, blockType...)
+	proto = append(proto, 0x12, 0x02, 0x01, 0x02)
+	inner := base64.StdEncoding.EncodeToString(proto)
+	return base64.StdEncoding.EncodeToString([]byte(inner))
+}
+
+func TestClaudeReplayDropsNarrationThought(t *testing.T) {
+	mock := newReplayTransport(t)
+	user := message.NewUserText("Check the status")
+	thinking := sdk.Part{Thought: true, Text: "Plan.", ThoughtSignature: claudeBlockSignature("thinking")}
+	narration := sdk.Part{Thought: true, Text: "Checking now.", ThoughtSignature: claudeBlockSignature("narration")}
+	call := sdk.Part{FunctionCall: &sdk.FunctionCall{
+		ID: "call-1", Name: "lookup", Args: map[string]any{"item": "status"},
+	}}
+	assistant := mock.turn(t, "reviewer", message.MessageList{user},
+		replayFrame{part: thinking}, replayFrame{part: narration}, replayFrame{part: call},
+	)
+	if len(assistant.Content) != 3 {
+		t.Fatalf("aggregated %d blocks, want 3", len(assistant.Content))
+	}
+	result := &message.Tool{
+		ToolCallID: "call-1",
+		Name:       "lookup",
+		Content:    message.Content{&message.TextBlock{Text: "ready"}},
+	}
+	mock.turn(t, "reviewer", message.MessageList{user, assistant, result})
+	turns := mock.request.Request.Contents
+	if len(turns) != 3 {
+		t.Fatalf("replayed %d turns, want 3", len(turns))
+	}
+	want := []sdk.Part{thinking, call}
+	if got := turns[1].Parts; !reflect.DeepEqual(got, want) {
+		t.Errorf("replayed assistant parts:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestIsNarrationSignature(t *testing.T) {
+	for _, tc := range []struct {
+		name, sig string
+		want      bool
+	}{
+		{"narration", claudeBlockSignature("narration"), true},
+		{"thinking", claudeBlockSignature("thinking"), false},
+		{"opaque", "first-signature", false},
+		{"empty", "", false},
+	} {
+		if got := isNarrationSignature(tc.sig); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

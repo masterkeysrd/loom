@@ -300,6 +300,12 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 	m.mu.Unlock()
 
 	ext, _ := extractSessionExt(req)
+	if ext.EnableCitations == nil {
+		ext.EnableCitations = m.cfg.EnableCitations
+	}
+	if ext.EnableCitations != nil {
+		ext.EnableCitations = new(*ext.EnableCitations)
+	}
 	syncOnWrite := m.cfg.SyncOnWrite
 	if ext.SyncOnWrite != nil {
 		syncOnWrite = *ext.SyncOnWrite
@@ -321,7 +327,7 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 			deltaMsgs := convMessages[idx+1:]
 			currentDigest := computePrefixDigest(req, systemPrompt, prefixMsgs, ext, allowedNative, workingDir)
 
-			sess, idleCS, syncErr := m.claimLiveSession(meta, currentDigest, syncOnWrite)
+			sess, idleCS, syncErr := m.claimLiveSession(meta, currentDigest, syncOnWrite, ext.EnableCitations)
 			if syncErr != nil {
 				return nil, syncErr
 			}
@@ -442,6 +448,7 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 		m.cfg.TraceWriter,
 	)
 
+	wrapper.enableCitations = ext.EnableCitations
 	tools, err := buildCopilotTools(req.Tools, wrapper.makeToolHandler())
 	if err != nil {
 		return nil, err
@@ -455,6 +462,7 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 		Inference: copilot.SessionInferenceOptions{
 			ReasoningEffort:  mapThinkingToReasoningEffort(req.Thinking),
 			ReasoningSummary: ext.ReasoningSummary,
+			EnableCitations:  ext.EnableCitations,
 			Providers:        m.cfg.BYOKProviders,
 			Models:           m.cfg.BYOKModels,
 		},
@@ -566,11 +574,15 @@ func (m *sessionManager) deleteTokensForSessionLocked(s *copilotSession) {
 	}
 }
 
-func (m *sessionManager) claimLiveSession(meta sessionMeta, currentDigest string, syncOnWrite bool) (*copilotSession, compactState, error) {
+func (m *sessionManager) claimLiveSession(meta sessionMeta, currentDigest string, syncOnWrite bool, enableCitations *bool) (*copilotSession, compactState, error) {
 	m.mu.Lock()
 	s, ok := m.byToken[meta.TurnToken]
 	m.mu.Unlock()
 	if !ok {
+		return nil, compactState{}, nil
+	}
+
+	if !sameCitationSetting(enableCitations, s.enableCitations) {
 		return nil, compactState{}, nil
 	}
 

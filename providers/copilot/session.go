@@ -13,6 +13,7 @@ import (
 
 	"github.com/masterkeysrd/loom/llm"
 	"github.com/masterkeysrd/loom/message"
+	"github.com/masterkeysrd/loom/providers/internal/citations"
 	"github.com/masterkeysrd/loom/stream"
 	"github.com/masterkeysrd/loom/tool"
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -127,6 +128,7 @@ type compactState struct {
 type copilotSession struct {
 	id                 string
 	model              string
+	enableCitations    *bool
 	allowedNativeTools []string
 	customTools        map[string]bool
 	tools              []tool.Definition
@@ -640,7 +642,9 @@ func (s *copilotSession) streamTurn(
 		agg                   = message.NewAssistantAggregator()
 		cs                    = initialCompact
 		latestMetrics         *message.TokenMetrics
-		emittedTextByMsg      = make(map[string]bool)
+		textByMsg             = make(map[string]*citedMessage)
+		layout                citations.Layout
+		textID                string
 		emittedReasoning      bool
 		streamedToolIDs       = make(map[string]int)
 		expectedCustomTools   int
@@ -662,6 +666,19 @@ func (s *copilotSession) streamTurn(
 	}
 
 	emitChunk := func(chunk message.AssistantChunk) bool {
+		for _, block := range chunk.Content {
+			index, offset := layout.Observe(block)
+			if text, ok := block.(*message.TextBlock); ok {
+				m := textByMsg[textID]
+				if m == nil {
+					m = &citedMessage{}
+					textByMsg[textID] = m
+				}
+				if ext.EnableCitations != nil && *ext.EnableCitations {
+					m.text.Append(text.Text, index, offset)
+				}
+			}
+		}
 		aggCopy := chunk
 		agg.Add(&aggCopy)
 		return yield(chunk, nil)
@@ -802,7 +819,7 @@ func (s *copilotSession) streamTurn(
 				msgID = d.MessageID
 			}
 			if d.DeltaContent != "" {
-				emittedTextByMsg[d.MessageID] = true
+				textID = d.MessageID
 				if !emitChunk(message.AssistantChunk{
 					BaseChunk: message.BaseChunk{ID: msgID},
 					Model:     resolvedModel,
@@ -860,8 +877,8 @@ func (s *copilotSession) streamTurn(
 				emittedReasoning = true
 				blocks = append(blocks, &message.ThinkingBlock{Thinking: *d.ReasoningText})
 			}
-			if !emittedTextByMsg[d.MessageID] && d.Content != "" {
-				emittedTextByMsg[d.MessageID] = true
+			textID = d.MessageID
+			if textByMsg[textID] == nil && d.Content != "" {
 				blocks = append(blocks, &message.TextBlock{Text: d.Content})
 			}
 
@@ -887,6 +904,17 @@ func (s *copilotSession) streamTurn(
 					BaseChunk: message.BaseChunk{ID: msgID},
 					Model:     resolvedModel,
 					Content:   blocks,
+				}) {
+					onDone(turnResult{errored: true})
+					return true, true
+				}
+			}
+
+			if annotations := textByMsg[textID].annotations(d.Content, d.Citations); len(annotations) > 0 {
+				if !emitChunk(message.AssistantChunk{
+					BaseChunk: message.BaseChunk{ID: msgID},
+					Model:     resolvedModel,
+					Content:   annotations,
 				}) {
 					onDone(turnResult{errored: true})
 					return true, true

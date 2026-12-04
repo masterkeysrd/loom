@@ -217,6 +217,9 @@ func computePrefixDigest(
 		b, _ := json.Marshal(req.Thinking)
 		writeStr("thinking:" + string(b))
 	}
+	if ext.EnableCitations != nil {
+		writeStr(fmt.Sprintf("citations:%t", *ext.EnableCitations))
+	}
 	if ext.ReasoningSummary != "" {
 		writeStr("rsummary:" + string(ext.ReasoningSummary))
 	}

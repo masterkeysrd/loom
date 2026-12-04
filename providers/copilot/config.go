@@ -109,6 +109,8 @@ func (e *SyncCheckpointExtension) ExtensionID() string { return SyncCheckpointEx
 // behavior such as working directory, opt-in native CLI tools, compaction, or
 // bypassing session reuse.
 type Session struct {
+	EnableCitations *bool
+
 	// WorkingDir overrides Config.WorkingDir for this request when creating a
 	// new Copilot session.
 	WorkingDir string
@@ -169,6 +171,8 @@ func extractSessionExt(req *llm.Request) (Session, bool) {
 
 // Config configures a Copilot SDK [Provider].
 type Config struct {
+	EnableCitations *bool
+
 	// CLIPath is the path or binary name of the Copilot CLI runtime.
 	// Defaults to COPILOT_CLI_PATH, then `copilot` on PATH, then the SDK's
 	// embedded runtime (if bundled). Ignored when Connection is set.
@@ -266,6 +270,17 @@ type Config struct {
 
 // Option customizes [Config] in [NewDefaultProvider].
 type Option func(*Config)
+
+func sameCitationSetting(a, b *bool) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func WithEnableCitations(enabled bool) Option {
+	return func(c *Config) { c.EnableCitations = new(enabled) }
+}
 
 // WithCLIPath sets the path to the Copilot CLI runtime executable.
 func WithCLIPath(path string) Option {

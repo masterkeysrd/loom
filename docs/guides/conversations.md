@@ -126,6 +126,8 @@ For streaming providers, an inline span is relative to its text fragment. `Assis
 
 Annotations serialize with a `type` discriminator. Unknown types decode as `*message.GenericAnnotation`, preserving the provider's kind and JSON fields instead of dropping them.
 
+[OpenAI Responses](providers/openai.md) and [Codex](providers/codex.md) use the same annotation decoder. [Google GenAI](providers/google.md) also reads candidate grounding and direct source attributions. [Copilot](providers/copilot.md) requires a session opt-in. In all three paths, use `TextBlock.Annotations` for sources cited by the answer; a search result list alone is not a list of citations.
+
 Use `text.Annotations.Clone()` to copy the list without shifting citation offsets. Built-in citation spans and nested JSON maps and arrays in `GenericAnnotation.Fields` are copied independently. Other Go values and custom annotation implementations are copied as-is.
 
 ## 3. Managing History (MessageList)

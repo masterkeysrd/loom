@@ -384,6 +384,8 @@ func runMockCopilotCLI() {
 			go func(st *mockSessionState, turnNum int, prompt string) {
 				sid := st.id
 				switch scenario {
+				case "citations":
+					emitCitationScenario(func(kind string, data any) { emitSessionEvent(sid, kind, data) })
 				case "tool_loop":
 					if turnNum == 1 {
 						reqID := fmt.Sprintf("req-%d", seq.Add(1))
@@ -718,6 +720,9 @@ func TestCopilotStreamingAndMetrics(t *testing.T) {
 	}
 
 	log := readMockLog(t, logPath)
+	if strings.Contains(log, `"enableCitations"`) {
+		t.Fatal("default create request should omit enableCitations")
+	}
 	if !strings.Contains(log, `"reasoningEffort":"high"`) {
 		t.Fatalf("expected reasoningEffort=high in CREATE log: %s", log)
 	}

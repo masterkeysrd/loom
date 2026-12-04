@@ -98,6 +98,12 @@ resp, err := model.Invoke(ctx, msgs, llm.WithExtensionOption(loomcopilot.Session
 
 Manual or background compaction emits `on_llm_compacting` and `on_llm_compacted` events to `stream.WriterFromContext(ctx)` and tags `Assistant.Metadata` with `copilot.compacted`, `copilot.compact_trigger`, `copilot.compact_tokens_removed`, and `copilot.compact_messages_removed`.
 
+### Native citations
+
+Pass `loomcopilot.WithEnableCitations(true)` when creating the provider, or set `loomcopilot.Session{EnableCitations: new(true)}` on a request. A nil request setting inherits `Config.EnableCitations`; if both are nil, Loom omits the option. Changing the effective setting prevents warm or parked session reuse. A cold restore rebuilds a fresh session from Loom history with the current setting; it does not call the SDK's `ResumeSession`. The pinned SDK documents support for selected Anthropic and OpenAI models. The feature is experimental and off by default; opting in does not guarantee sources.
+
+Copilot reports references on the final `assistant.message`, even when its text has already streamed. Consume `message.TextAnnotationChunk` updates or read the aggregated text block's annotations. Web references carry the reported URL and title; non-URL sources use `copilot.citation` annotations, not generated file URLs. Spans use UTF-8 byte offsets within a text block. If the final text differs from the stream, or a range cannot be placed within one block, the reference is retained without a span.
+
 ### Idle Notifications (`llm.IdleMessageNotifier`) & Sync-on-Write (`*llm.OutOfSyncError`)
 
 ```go

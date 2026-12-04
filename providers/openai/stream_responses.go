@@ -57,7 +57,7 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 	return func(yield func(message.AssistantChunk, error) bool) {
 		respStream := client.NewStreaming(ctx, params)
 		defer respStream.Close()
-		var currentResponseID string
+		textStream := responseTextStream{send: yield}
 
 		type toolInfo struct {
 			index    int
@@ -73,7 +73,7 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 			switch event.Type {
 			case "response.created":
 				if event.Response.ID != "" {
-					currentResponseID = event.Response.ID
+					textStream.id = event.Response.ID
 				}
 
 			case "response.output_item.added":
@@ -87,23 +87,27 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 					toolCallsByIndex[event.OutputIndex] = info
 				}
 
-			case "response.output_text.delta":
-				if event.Delta != "" {
-					chunk := message.AssistantChunk{
-						BaseChunk: message.BaseChunk{ID: currentResponseID},
-						Content: []message.Block{
-							&message.TextBlock{
-								Text: event.Delta,
-								Extras: map[string]any{
-									ResponseIDKey: currentResponseID,
-								},
-							},
-						},
-						Metadata: map[string]any{
-							ResponseIDKey: currentResponseID,
-						},
+			case "response.output_text.delta", "response.output_text.done":
+				part := textStream.part(event.ItemID, event.OutputIndex, event.ContentIndex)
+				if event.Type == "response.output_text.delta" {
+					if !textStream.text(part, event.Delta, false) {
+						return
 					}
-					if !yield(chunk, nil) {
+				} else if !textStream.snapshot(part, event.Text, nil) {
+					return
+				}
+
+			case "response.output_text.annotation.added":
+				part := textStream.part(event.ItemID, event.OutputIndex, event.ContentIndex)
+				part.add(event.AnnotationIndex, event.Annotation.RawJSON())
+				if !textStream.flush(part, false) {
+					return
+				}
+
+			case "response.content_part.done":
+				if event.Part.Type == "output_text" {
+					part := textStream.part(event.ItemID, event.OutputIndex, event.ContentIndex)
+					if !textStream.snapshot(part, event.Part.Text, event.Part.Annotations) {
 						return
 					}
 				}
@@ -111,21 +115,21 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 			case "response.reasoning_text.delta":
 				if event.Delta != "" {
 					chunk := message.AssistantChunk{
-						BaseChunk: message.BaseChunk{ID: currentResponseID},
+						BaseChunk: message.BaseChunk{ID: textStream.id},
 						Content: []message.Block{
 							&message.ThinkingBlock{
 								ID:       event.ItemID,
 								Thinking: event.Delta,
 								Extras: map[string]any{
-									ResponseIDKey: currentResponseID,
+									ResponseIDKey: textStream.id,
 								},
 							},
 						},
 						Metadata: map[string]any{
-							ResponseIDKey: currentResponseID,
+							ResponseIDKey: textStream.id,
 						},
 					}
-					if !yield(chunk, nil) {
+					if !textStream.emit(chunk) {
 						return
 					}
 				}
@@ -146,7 +150,7 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 					}
 
 					chunk := message.AssistantChunk{
-						BaseChunk: message.BaseChunk{ID: currentResponseID},
+						BaseChunk: message.BaseChunk{ID: textStream.id},
 						Content: []message.Block{
 							&message.ToolCallChunk{
 								Index:     idx,
@@ -156,15 +160,18 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 							},
 						},
 						Metadata: map[string]any{
-							ResponseIDKey: currentResponseID,
+							ResponseIDKey: textStream.id,
 						},
 					}
-					if !yield(chunk, nil) {
+					if !textStream.emit(chunk) {
 						return
 					}
 				}
 
 			case "response.output_item.done":
+				if !textStream.item(event.OutputIndex, event.Item) {
+					return
+				}
 				if requireCompletion && event.Item.Type == "function_call" {
 					info := toolCallsByIndex[event.OutputIndex]
 					if info == nil || !info.hasDelta {
@@ -173,12 +180,12 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 							args = "{}"
 						}
 						chunk := message.AssistantChunk{
-							BaseChunk: message.BaseChunk{ID: currentResponseID},
+							BaseChunk: message.BaseChunk{ID: textStream.id},
 							Content: []message.Block{&message.ToolCallChunk{
 								Index: int(event.OutputIndex), ID: event.Item.CallID, Name: event.Item.Name, ArgsChunk: args,
 							}},
 						}
-						if !yield(chunk, nil) {
+						if !textStream.emit(chunk) {
 							return
 						}
 					}
@@ -188,10 +195,10 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 					extras := map[string]any{
 						EncryptedContentKey: event.Item.EncryptedContent,
 						ReasoningIDKey:      event.Item.ID,
-						ResponseIDKey:       currentResponseID,
+						ResponseIDKey:       textStream.id,
 					}
 					chunk := message.AssistantChunk{
-						BaseChunk: message.BaseChunk{ID: currentResponseID},
+						BaseChunk: message.BaseChunk{ID: textStream.id},
 						Content: []message.Block{
 							&message.ThinkingBlock{
 								ID:     event.Item.ID,
@@ -199,12 +206,12 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 							},
 						},
 						Metadata: map[string]any{
-							ResponseIDKey:       currentResponseID,
+							ResponseIDKey:       textStream.id,
 							EncryptedContentKey: event.Item.EncryptedContent,
 							ReasoningIDKey:      event.Item.ID,
 						},
 					}
-					if !yield(chunk, nil) {
+					if !textStream.emit(chunk) {
 						return
 					}
 				} else if event.Item.Type == "tool_search_call" {
@@ -224,22 +231,22 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 						args = make(map[string]any)
 					}
 					chunk := message.AssistantChunk{
-						BaseChunk: message.BaseChunk{ID: currentResponseID},
+						BaseChunk: message.BaseChunk{ID: textStream.id},
 						Content: []message.Block{
 							&message.ServerToolCall{
 								ID:   callID,
 								Name: "tool_search",
 								Args: args,
 								Extras: map[string]any{
-									ResponseIDKey: currentResponseID,
+									ResponseIDKey: textStream.id,
 								},
 							},
 						},
 						Metadata: map[string]any{
-							ResponseIDKey: currentResponseID,
+							ResponseIDKey: textStream.id,
 						},
 					}
-					if !yield(chunk, nil) {
+					if !textStream.emit(chunk) {
 						return
 					}
 				} else if event.Item.Type == "tool_search_output" {
@@ -257,22 +264,22 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 						}
 					}
 					chunk := message.AssistantChunk{
-						BaseChunk: message.BaseChunk{ID: currentResponseID},
+						BaseChunk: message.BaseChunk{ID: textStream.id},
 						Content: []message.Block{
 							&message.ServerToolResult{
 								ToolCallID: callID,
 								Name:       "tool_search",
 								Content:    refs,
 								Extras: map[string]any{
-									ResponseIDKey: currentResponseID,
+									ResponseIDKey: textStream.id,
 								},
 							},
 						},
 						Metadata: map[string]any{
-							ResponseIDKey: currentResponseID,
+							ResponseIDKey: textStream.id,
 						},
 					}
-					if !yield(chunk, nil) {
+					if !textStream.emit(chunk) {
 						return
 					}
 				}
@@ -280,7 +287,15 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 			case "response.completed":
 				resp := event.Response
 				if resp.ID != "" {
-					currentResponseID = resp.ID
+					textStream.id = resp.ID
+				}
+				for i, item := range resp.Output {
+					if !textStream.item(int64(i), item) {
+						return
+					}
+				}
+				if !textStream.finish() {
+					return
 				}
 				var metrics *message.TokenMetrics
 				if resp.Usage.TotalTokens > 0 {
@@ -295,14 +310,14 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 					}
 				}
 				chunk := message.AssistantChunk{
-					BaseChunk: message.BaseChunk{ID: currentResponseID},
+					BaseChunk: message.BaseChunk{ID: textStream.id},
 					Done:      true,
 					Metrics:   metrics,
 					Metadata: map[string]any{
-						ResponseIDKey: currentResponseID,
+						ResponseIDKey: textStream.id,
 					},
 				}
-				if !yield(chunk, nil) || requireCompletion {
+				if !textStream.emit(chunk) || requireCompletion {
 					return
 				}
 			case "response.failed":
@@ -327,6 +342,8 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 			yield(message.AssistantChunk{}, fmt.Errorf("stream error: %w", err))
 		} else if requireCompletion {
 			yield(message.AssistantChunk{}, fmt.Errorf("%s: stream ended without response.completed", provider))
+		} else {
+			textStream.finish()
 		}
 	}
 }

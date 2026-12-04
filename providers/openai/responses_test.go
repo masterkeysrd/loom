@@ -1,9 +1,15 @@
 package loomopenai
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -11,8 +17,448 @@ import (
 	"github.com/masterkeysrd/loom/message"
 	"github.com/masterkeysrd/loom/profile"
 	"github.com/masterkeysrd/loom/tool"
+	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/responses"
 )
+
+type citationTestPart struct {
+	itemID       string
+	outputIndex  int
+	contentIndex int
+}
+
+func (part citationTestPart) textDelta(text string) string {
+	return fmt.Sprintf(`{
+		"type": "response.output_text.delta",
+		"item_id": %q,
+		"output_index": %d,
+		"content_index": %d,
+		"delta": %q
+	}`, part.itemID, part.outputIndex, part.contentIndex, text)
+}
+
+func (part citationTestPart) annotationAdded(index int, annotation string) string {
+	return fmt.Sprintf(`{
+		"type": "response.output_text.annotation.added",
+		"item_id": %q,
+		"output_index": %d,
+		"content_index": %d,
+		"annotation_index": %d,
+		"annotation": %s
+	}`, part.itemID, part.outputIndex, part.contentIndex, index, annotation)
+}
+
+func collectCitationEvents(t *testing.T, events ...string) (*message.Assistant, message.Content) {
+	t.Helper()
+
+	var body bytes.Buffer
+	for i, event := range events {
+		body.WriteString("data: ")
+		if err := json.Compact(&body, []byte(event)); err != nil {
+			t.Fatalf("encode stream event %d: %v", i, err)
+		}
+		body.WriteString("\n\n")
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, body.String())
+	}))
+	t.Cleanup(server.Close)
+
+	client := openai.NewClient(option.WithBaseURL(server.URL), option.WithAPIKey("test"))
+	stream := StreamResponsesRequest(
+		t.Context(), &client.Responses, responses.ResponseNewParams{}, "openai", false,
+	)
+	aggregator := message.NewAssistantAggregator()
+	var emitted message.Content
+	for chunk, err := range stream {
+		if err != nil {
+			t.Fatalf("read response stream: %v", err)
+		}
+		emitted = append(emitted, chunk.Content...)
+		aggregator.Add(&chunk)
+	}
+
+	reply, err := aggregator.Build()
+	if err != nil {
+		t.Fatalf("assemble response: %v", err)
+	}
+	return reply, emitted
+}
+
+func requireCitedText(t *testing.T, block message.Block, wantText string, wantCount int) message.Annotations {
+	t.Helper()
+	text, ok := block.(*message.TextBlock)
+	if !ok || text == nil {
+		t.Fatalf("expected a text block containing %q, got %T", wantText, block)
+	}
+	if text.Text != wantText {
+		t.Fatalf("block text = %q, want %q", text.Text, wantText)
+	}
+	if got := len(text.Annotations); got != wantCount {
+		t.Fatalf("%q has %d annotations, want %d", wantText, got, wantCount)
+	}
+	return text.Annotations
+}
+
+func checkURLCitation(t *testing.T, annotation message.Annotation, want message.Citation) {
+	t.Helper()
+	citation, ok := annotation.(*message.Citation)
+	if !ok || citation == nil {
+		t.Fatalf("expected a URL citation, got %T", annotation)
+	}
+	if citation.URL != want.URL {
+		t.Errorf("citation URL = %q, want %q", citation.URL, want.URL)
+	}
+	if citation.Title != want.Title {
+		t.Errorf("citation title = %q, want %q", citation.Title, want.Title)
+	}
+	if !reflect.DeepEqual(citation.Span, want.Span) {
+		t.Errorf("%q span = %+v, want %+v", want.URL, citation.Span, want.Span)
+	}
+}
+
+func TestResponsesInterleavedCitations(t *testing.T) {
+	firstPart := citationTestPart{itemID: "a", contentIndex: 0}
+	secondPart := citationTestPart{itemID: "a", contentIndex: 1}
+
+	const emojiCitation = `{
+		"type": "url_citation",
+		"url": "https://source.test",
+		"title": "Source",
+		"start_index": 1,
+		"end_index": 2
+	}`
+	const reasoningDelta = `{
+		"type": "response.reasoning_text.delta",
+		"item_id": "r",
+		"output_index": 1,
+		"delta": "thinking"
+	}`
+	const firstPartDone = `{
+		"type": "response.content_part.done",
+		"output_index": 0,
+		"item_id": "a",
+		"content_index": 0,
+		"part": {
+			"type": "output_text",
+			"text": "é😀",
+			"annotations": [
+				` + emojiCitation + `,
+				{
+					"type": "url_citation",
+					"url": "https://cross.test",
+					"start_index": 0,
+					"end_index": 2
+				}
+			]
+		}
+	}`
+	const itemDone = `{
+		"type": "response.output_item.done",
+		"output_index": 0,
+		"item": {
+			"id": "a",
+			"type": "message",
+			"content": [
+				{"type": "output_text", "text": "é😀"},
+				{
+					"type": "output_text",
+					"text": "X",
+					"annotations": [{
+						"type": "url_citation",
+						"url": "https://part.test",
+						"start_index": 0,
+						"end_index": 1
+					}]
+				}
+			]
+		}
+	}`
+
+	reply, emitted := collectCitationEvents(t,
+		firstPart.annotationAdded(0, emojiCitation),
+		firstPart.textDelta("é"),
+		secondPart.textDelta("X"),
+		reasoningDelta,
+		firstPart.textDelta("😀"),
+		firstPartDone,
+		itemDone,
+	)
+
+	if got := len(reply.Content); got != 3 {
+		t.Fatalf("expected two text blocks separated by reasoning, got %d blocks", got)
+	}
+	beforeReasoning := requireCitedText(t, reply.Content[0], "éX", 2)
+	checkURLCitation(t, beforeReasoning[0], message.Citation{URL: "https://cross.test"})
+	checkURLCitation(t, beforeReasoning[1], message.Citation{
+		URL:  "https://part.test",
+		Span: &message.CitationSpan{StartByte: len("é"), EndByte: len("éX")},
+	})
+
+	afterReasoning := requireCitedText(t, reply.Content[2], "😀", 1)
+	checkURLCitation(t, afterReasoning[0], message.Citation{
+		URL:   "https://source.test",
+		Title: "Source",
+		Span:  &message.CitationSpan{StartByte: 0, EndByte: len("😀")},
+	})
+
+	if len(emitted) == 0 {
+		t.Fatal("expected a late annotation update, got no stream content")
+	}
+	last := emitted[len(emitted)-1]
+	if _, ok := last.(*message.TextAnnotationChunk); !ok {
+		t.Errorf("last emitted block = %T, want a late annotation update", last)
+	}
+}
+
+func TestResponsesInterleavedFileCitations(t *testing.T) {
+	part := citationTestPart{itemID: "m"}
+	const boundaryCitation = `{
+		"type": "file_citation",
+		"file_id": "boundary",
+		"index": 1
+	}`
+	const containerCitation = `{
+		"type": "container_file_citation",
+		"file_id": "range",
+		"container_id": "c",
+		"start_index": 1,
+		"end_index": 2
+	}`
+	const endCitation = `{
+		"type": "file_citation",
+		"file_id": "end",
+		"index": 2
+	}`
+	const filePath = `{
+		"type": "file_path",
+		"file_id": "list",
+		"index": 1
+	}`
+	const reasoningDelta = `{
+		"type": "response.reasoning_text.delta",
+		"item_id": "r",
+		"output_index": 1,
+		"delta": "thinking"
+	}`
+	const textDone = `{
+		"type": "response.output_text.done",
+		"item_id": "m",
+		"output_index": 0,
+		"content_index": 0,
+		"text": "é😀"
+	}`
+
+	reply, _ := collectCitationEvents(t,
+		part.textDelta("é"),
+		part.annotationAdded(0, boundaryCitation),
+		part.annotationAdded(1, containerCitation),
+		reasoningDelta,
+		part.textDelta("😀"),
+		part.annotationAdded(2, endCitation),
+		part.annotationAdded(3, filePath),
+		textDone,
+	)
+
+	if got := len(reply.Content); got != 3 {
+		t.Fatalf("expected two text blocks separated by reasoning, got %d blocks", got)
+	}
+	beforeReasoning := requireCitedText(t, reply.Content[0], "é", 1)
+	if got := beforeReasoning[0].Kind(); got != "file_path" {
+		t.Errorf("annotation before reasoning = %q, want file_path", got)
+	}
+
+	wantFileIDs := []string{"boundary", "range", "end"}
+	afterReasoning := requireCitedText(t, reply.Content[2], "😀", len(wantFileIDs))
+	for i, wantID := range wantFileIDs {
+		file, ok := afterReasoning[i].(*message.GenericAnnotation)
+		if !ok || file == nil {
+			t.Fatalf("annotation for file %q = %T, want a generic annotation", wantID, afterReasoning[i])
+		}
+		if id := file.Fields["file_id"]; id != wantID {
+			t.Errorf("file at position %d = %v, want %q", i, id, wantID)
+		}
+	}
+}
+
+func TestResponsesFinalOnlyAnnotations(t *testing.T) {
+	const providerAnnotations = `[
+		{
+			"type": "file_citation",
+			"file_id": "f",
+			"filename": "book",
+			"index": 2
+		},
+		{
+			"type": "container_file_citation",
+			"container_id": "c",
+			"file_id": "f",
+			"start_index": 0,
+			"end_index": 3
+		},
+		{"type": "file_path", "file_id": "f", "index": 3},
+		{"type": "future_source", "extra": {"v": 9007199254740993}},
+		{"type": "url_citation", "title": "No URL"}
+	]`
+	const completed = `{
+		"type": "response.completed",
+		"response": {
+			"id": "resp",
+			"output": [{
+				"id": "m",
+				"type": "message",
+				"content": [{
+					"type": "output_text",
+					"text": "Sources",
+					"annotations": ` + providerAnnotations + `
+				}]
+			}]
+		}
+	}`
+	emptyPart := citationTestPart{itemID: "empty", outputIndex: 1}
+	const unusedPath = `{"type": "file_path", "file_id": "unused"}`
+
+	reply, emitted := collectCitationEvents(t, emptyPart.annotationAdded(0, unusedPath), completed)
+
+	if !reply.Done {
+		t.Error("final snapshot did not mark the response done")
+	}
+	if got := len(emitted); got != 1 {
+		t.Fatalf("expected only the snapshot's text block, got %d emitted blocks", got)
+	}
+	annotations := requireCitedText(t, emitted[0], "Sources", 5)
+	encoded, err := json.Marshal(annotations)
+	if err != nil {
+		t.Fatalf("encode annotations from final snapshot: %v", err)
+	}
+	for i, annotation := range annotations {
+		if _, ok := annotation.(*message.GenericAnnotation); !ok {
+			t.Errorf("annotation %d = %T, want a generic annotation", i, annotation)
+		}
+	}
+
+	decodeFields := func(data []byte) []map[string]any {
+		t.Helper()
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.UseNumber()
+		var fields []map[string]any
+		if err := decoder.Decode(&fields); err != nil {
+			t.Fatalf("decode annotation fields: %v", err)
+		}
+		return fields
+	}
+	gotFields := decodeFields(encoded)
+	wantFields := decodeFields([]byte(providerAnnotations))
+	for i, want := range wantFields {
+		if !reflect.DeepEqual(gotFields[i], want) {
+			t.Errorf("%s fields = %#v, want %#v", want["type"], gotFields[i], want)
+		}
+	}
+}
+
+func TestResponsesSnapshotSuffixAndMergedCitation(t *testing.T) {
+	part := citationTestPart{itemID: "m"}
+	const textDone = `{
+		"type": "response.output_text.done",
+		"item_id": "m",
+		"content_index": 0,
+		"output_index": 0,
+		"text": "AB"
+	}`
+	const messageSnapshot = `{
+		"id": "m",
+		"type": "message",
+		"content": [
+			{"type": "output_text", "text": "AB"},
+			{
+				"type": "output_text",
+				"text": "é😀",
+				"annotations": [{
+					"type": "url_citation",
+					"url": "https://source.test",
+					"start_index": 1,
+					"end_index": 2
+				}]
+			}
+		]
+	}`
+	const itemDone = `{
+		"type": "response.output_item.done",
+		"output_index": 0,
+		"item": ` + messageSnapshot + `
+	}`
+	const completed = `{
+		"type": "response.completed",
+		"response": {"output": [` + messageSnapshot + `]}
+	}`
+
+	reply, _ := collectCitationEvents(t, part.textDelta("A"), textDone, itemDone, completed)
+
+	if got := len(reply.Content); got != 1 {
+		t.Fatalf("expected snapshots to complete one text block, got %d blocks", got)
+	}
+	annotations := requireCitedText(t, reply.Content[0], "ABé😀", 1)
+	checkURLCitation(t, annotations[0], message.Citation{
+		URL: "https://source.test",
+		Span: &message.CitationSpan{
+			StartByte: len("ABé"),
+			EndByte:   len("ABé😀"),
+		},
+	})
+}
+
+func TestResponsesMismatchedSnapshotAndBadRange(t *testing.T) {
+	part := citationTestPart{}
+	const conflictingSnapshot = `{
+		"type": "response.content_part.done",
+		"output_index": 0,
+		"content_index": 0,
+		"part": {
+			"type": "output_text",
+			"text": "wrong",
+			"annotations": [{
+				"type": "url_citation",
+				"url": "https://wrong.test",
+				"start_index": 0,
+				"end_index": 2
+			}]
+		}
+	}`
+	const citationWithoutStart = `{
+		"type": "url_citation",
+		"url": "https://good.test",
+		"end_index": 2
+	}`
+	const matchingSnapshot = `{
+		"type": "response.completed",
+		"response": {
+			"output": [{
+				"type": "message",
+				"content": [{
+					"type": "output_text",
+					"text": "right",
+					"annotations": [` + citationWithoutStart + `]
+				}]
+			}]
+		}
+	}`
+
+	reply, _ := collectCitationEvents(t,
+		part.textDelta("right"),
+		conflictingSnapshot,
+		part.annotationAdded(0, citationWithoutStart),
+		matchingSnapshot,
+	)
+
+	if got := len(reply.Content); got != 1 {
+		t.Fatalf("conflicting snapshot changed the block count: got %d, want 1", got)
+	}
+	annotations := requireCitedText(t, reply.Content[0], "right", 1)
+	checkURLCitation(t, annotations[0], message.Citation{URL: "https://good.test"})
+}
 
 func TestShouldUseResponsesAPI(t *testing.T) {
 	defaultProv := &Provider{}

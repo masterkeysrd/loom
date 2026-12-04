@@ -85,6 +85,20 @@ model = model.WithExtension(loomopenai.PromptCache{
 
 OpenAI's **Responses API** (`/v1/responses`) provides agentic capabilities including built-in tools (web search, file search), server-side state continuation, and encrypted reasoning persistence.
 
+### Output citations
+
+For Responses output text, the aggregated `message.TextBlock.Annotations` contains
+`*message.Citation` values for URL citations. Each carries the URL and title; when
+available, `Span` is a half-open UTF-8 byte range in that text block. A missing
+or unrepresentable range leaves `Span` nil. File citations, container file
+citations, file paths, and other annotation kinds retain their provider type
+and fields as `*message.GenericAnnotation` values. A `url_citation` without a
+URL is also preserved in this generic form.
+
+When consuming raw chunks, apply `message.TextAnnotationChunk` updates to the
+indicated text block, or use `message.AssistantAggregator`. An update may arrive
+after the text it annotates. No text block is created for metadata alone.
+
 ### Hybrid Routing
 
 You can enable the Responses API either globally or per-request:

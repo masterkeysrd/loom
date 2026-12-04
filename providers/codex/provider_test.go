@@ -183,6 +183,75 @@ func TestBindToolsAndReplay(t *testing.T) {
 	}
 }
 
+func TestCodexReturnsCitedTextFromResponses(t *testing.T) {
+	const textEvent = `{
+		"type": "response.output_text.delta",
+		"output_index": 0,
+		"item_id": "msg_answer",
+		"content_index": 0,
+		"delta": "Read this"
+	}`
+	const citationEvent = `{
+		"type": "response.output_text.annotation.added",
+		"output_index": 0,
+		"item_id": "msg_answer",
+		"content_index": 0,
+		"annotation_index": 0,
+		"annotation": {
+			"type": "url_citation",
+			"start_index": 5,
+			"end_index": 9,
+			"url": "https://example.com/reference",
+			"title": "Reference"
+		}
+	}`
+	const completed = `{"type":"response.completed","response":{"id":"resp_cited"}}`
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, event := range []string{textEvent, citationEvent, completed} {
+			data, err := json.Marshal(json.RawMessage(event))
+			if err != nil {
+				t.Errorf("encode mock event: %v", err)
+				return
+			}
+			writeEvent(w, string(data))
+		}
+	}))
+	defer server.Close()
+
+	provider, err := NewProvider(auth.StaticTokenSource("token"), server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.baseURL = server.URL
+	model, err := llm.NewModel(provider, "gpt-6.2-sol", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	answer, err := model.WithExtension(loomopenai.WithWebSearch()).Invoke(t.Context(), message.MessageList{
+		message.NewUserText("Cite your source."),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !answer.Done {
+		t.Fatal("missing completed response")
+	}
+	if got := answer.Content.Text(); got != "Read this" {
+		t.Fatalf("answer text = %q, want Read this", got)
+	}
+	text, ok := answer.Content[0].(*message.TextBlock)
+	if !ok || len(text.Annotations) != 1 {
+		t.Fatalf("want one citation on answer text, got %+v", answer.Content)
+	}
+	citation, ok := text.Annotations[0].(*message.Citation)
+	if !ok || citation.URL != "https://example.com/reference" {
+		t.Errorf("unexpected citation: %+v", text.Annotations[0])
+	}
+}
+
 func TestResponsesTerminalErrors(t *testing.T) {
 	for _, tc := range []struct{ event, want string }{
 		{`{"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"Try again later"}}}`, "subscription_sharing_usage_limit_exceeded"},

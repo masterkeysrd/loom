@@ -113,6 +113,12 @@ Each inference request uses streaming, sends the conversation history, and sets
 `store: false`. Loom preserves encrypted reasoning items in the serialized
 assistant message so the next request can include them.
 
+Codex uses the [OpenAI Responses citation mapping](openai.md#output-citations)
+when the service returns annotated text. Inspect the aggregated text block's
+`Annotations` for sources. This output handling does not enable hosted file
+search or Code Interpreter, and web search still depends on model and account
+policy. A successful stream requires `response.completed`.
+
 ## Prompt caching
 
 Put reusable application instructions in leading Loom system messages. The Codex

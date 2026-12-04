@@ -1,6 +1,7 @@
 package loomantigravity
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -63,6 +64,10 @@ func signedPartDigest(p sdk.Part) string {
 	data, err := json.Marshal(p)
 	if err != nil {
 		return ""
+	}
+	if p.FunctionCall != nil && len(p.FunctionCall.Args) == 0 {
+		// Digests stored before zero-arg calls serialized "args":{} omitted it.
+		data = bytes.Replace(data, []byte(`,"args":{}`), nil, 1)
 	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])

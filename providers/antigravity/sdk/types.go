@@ -78,6 +78,20 @@ type FunctionCall struct {
 	Args map[string]any `json:"args,omitempty"`
 }
 
+// MarshalJSON always emits "args" as a JSON object, because Cloud Code maps it
+// to Anthropic's tool_use.input, which is required even for zero-arg calls.
+func (c FunctionCall) MarshalJSON() ([]byte, error) {
+	args := c.Args
+	if args == nil {
+		args = map[string]any{}
+	}
+	return json.Marshal(struct {
+		ID   string         `json:"id,omitempty"`
+		Name string         `json:"name"`
+		Args map[string]any `json:"args"`
+	}{ID: c.ID, Name: c.Name, Args: args})
+}
+
 // FunctionResponse represents the result of a tool execution sent back to the model.
 type FunctionResponse struct {
 	ID       string         `json:"id,omitempty"`

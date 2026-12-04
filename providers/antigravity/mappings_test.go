@@ -207,6 +207,39 @@ func TestToCountTokensRequest_RejectsMediaInSystemAndTool(t *testing.T) {
 	}
 }
 
+func TestToGenerateContentRequest_ZeroArgToolCallSerializesEmptyArgs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"nil args", nil},
+		{"empty args", map[string]any{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &llm.Request{
+				Model: "claude-sonnet-4-5",
+				Messages: []message.Message{
+					message.NewUserText("plan"),
+					&message.Assistant{Content: message.Content{
+						&message.ToolCall{ID: "call-1", Name: "enter_plan_mode", Args: tc.args},
+					}},
+				},
+			}
+			wire, err := toGenerateContentRequest(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := json.Marshal(wire.Contents[1].Parts[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(data), `"args":{}`) {
+				t.Errorf("zero-arg function call wire JSON = %s, want \"args\":{}", data)
+			}
+		})
+	}
+}
+
 func TestToGenerateContentRequest_PreservesAssistantThinkingBlock(t *testing.T) {
 	req := &llm.Request{
 		Model: "gemini-2.5-pro",

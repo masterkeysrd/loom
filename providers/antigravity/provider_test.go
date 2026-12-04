@@ -2,7 +2,9 @@ package loomantigravity
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -389,6 +391,20 @@ func TestClaudeReplayDropsNarrationThought(t *testing.T) {
 	want := []sdk.Part{thinking, call}
 	if got := turns[1].Parts; !reflect.DeepEqual(got, want) {
 		t.Errorf("replayed assistant parts:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestSignedPartDigestStableForZeroArgCalls(t *testing.T) {
+	legacy := sha256.Sum256([]byte(`{"thoughtSignature":"sig","functionCall":{"id":"c1","name":"enter_plan_mode"}}`))
+	want := hex.EncodeToString(legacy[:])
+	for _, args := range []map[string]any{nil, {}} {
+		part := sdk.Part{
+			ThoughtSignature: "sig",
+			FunctionCall:     &sdk.FunctionCall{ID: "c1", Name: "enter_plan_mode", Args: args},
+		}
+		if got := signedPartDigest(part); got != want {
+			t.Errorf("digest with args %#v = %s, want legacy %s", args, got, want)
+		}
 	}
 }
 

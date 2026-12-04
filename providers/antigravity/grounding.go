@@ -8,6 +8,7 @@ import (
 
 	"github.com/masterkeysrd/loom/message"
 	"github.com/masterkeysrd/loom/providers/antigravity/sdk"
+	"github.com/masterkeysrd/loom/providers/internal/citations"
 )
 
 type groundingPart struct {
@@ -17,6 +18,7 @@ type groundingPart struct {
 }
 
 type groundingHistory struct {
+	claude    claudeThoughtStream
 	parts     []groundingPart
 	lastChunk int
 	payloads  []string
@@ -48,10 +50,9 @@ type groundingKey struct {
 }
 
 type groundingState struct {
-	candidates        map[int]*groundingHistory
-	blocks, textBytes int
-	last              message.BlockKind
-	seen              map[groundingKey]bool
+	candidates map[int]*groundingHistory
+	layout     citations.Layout
+	seen       map[groundingKey]bool
 }
 
 func (g *groundingState) history(index int) *groundingHistory {
@@ -67,17 +68,9 @@ func (g *groundingState) history(index int) *groundingHistory {
 }
 
 func (g *groundingState) record(b message.Block, first bool) groundingPart {
-	kind := b.Kind()
-	mergeable := kind == message.BlockKindText || kind == message.BlockKindThinking
-	if kind != g.last || !mergeable {
-		g.blocks++
-		g.textBytes = 0
-	}
-	g.last = kind
+	index, offset := g.layout.Observe(b)
 	if t, ok := b.(*message.TextBlock); ok && t.Text != "" {
-		p := groundingPart{block: g.blocks - 1, base: g.textBytes, text: t.Text, continuation: first}
-		g.textBytes += len(t.Text)
-		return p
+		return groundingPart{block: index, base: offset, text: t.Text, continuation: first}
 	}
 	return groundingPart{block: -1}
 }

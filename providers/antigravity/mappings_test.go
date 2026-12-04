@@ -19,6 +19,33 @@ import (
 	"github.com/masterkeysrd/loom/tool"
 )
 
+func TestToFunctionResponsePart_StructuredContent(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		result  any
+		isError bool
+		want    string
+	}{
+		{"string", "sunny", false, `{"output":"sunny"}`},
+		{"string error", "unavailable", true, `{"error":"unavailable"}`},
+		{"object", map[string]any{"temperature": 21}, false, `{"temperature":21}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			part, err := toFunctionResponsePart(&message.Tool{Name: "weather", StructuredContent: tc.result, IsError: tc.isError}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire, err := json.Marshal(part.FunctionResponse.Response)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(wire) != tc.want {
+				t.Errorf("serialized response = %s, want %s", wire, tc.want)
+			}
+		})
+	}
+}
+
 func TestToGenerateContentRequest_RejectsMediaInSystemAndToolAndAssistant(t *testing.T) {
 	mediaBlocks := []struct {
 		name  string

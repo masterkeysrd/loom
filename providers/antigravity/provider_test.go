@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -201,6 +202,355 @@ func TestProvider_Stream(t *testing.T) {
 	}
 	if chunks[3].Metrics.Tokens.CacheRead != 5 || chunks[3].Metrics.Tokens.Reasoning != 8 {
 		t.Errorf("chunk 3: expected CacheRead=5, Reasoning=8, got %#v", chunks[3].Metrics.Tokens)
+	}
+}
+
+type replayFrame struct {
+	candidate int
+	part      sdk.Part
+}
+
+const replayClaudeModel = "claude-sonnet-4-6"
+
+type replayTransport struct {
+	provider *Provider
+	target   string
+	request  sdk.RequestEnvelope
+	frames   []replayFrame
+}
+
+func newReplayTransport(t *testing.T) *replayTransport {
+	t.Helper()
+	return newReplayTransportForTarget(t, replayClaudeModel)
+}
+
+func newReplayTransportForTarget(t *testing.T, target string) *replayTransport {
+	t.Helper()
+	mock := &replayTransport{target: target}
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/v1internal:streamGenerateContent" {
+			return nil, fmt.Errorf("unexpected replay endpoint %s", r.URL.Path)
+		}
+		var request sdk.RequestEnvelope
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			return nil, err
+		}
+		mock.request = request
+		response := httptest.NewRecorder()
+		response.Header().Set("Content-Type", "text/event-stream")
+		for _, frame := range mock.frames {
+			candidate := sdk.Candidate{
+				Index:   &frame.candidate,
+				Content: &sdk.Content{Role: "model", Parts: []sdk.Part{frame.part}},
+			}
+			envelope := sdk.ResponseEnvelope{Candidates: []*sdk.Candidate{&candidate}}
+			data, err := json.Marshal(envelope)
+			if err != nil {
+				return nil, err
+			}
+			fmt.Fprintf(response, "data: %s\n\n", data)
+		}
+		fmt.Fprint(response, "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n")
+		return response.Result(), nil
+	})}
+	p, err := NewProvider(&Config{
+		TokenSource: auth.StaticTokenSource("test-token"),
+		ProjectID:   "test-project",
+		Aliases:     map[string]string{"reviewer": target},
+		HTTPClient:  client,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.recordAvailableModels([]sdk.AvailableModel{{ID: target}}, "test-token")
+	mock.provider = p
+	return mock
+}
+
+func (m *replayTransport) turn(t *testing.T, model string, history message.MessageList, frames ...replayFrame) *message.Assistant {
+	t.Helper()
+	m.frames = frames
+	m.request = sdk.RequestEnvelope{}
+	stream, err := m.provider.Stream(context.Background(), &llm.Request{Model: model, Messages: history})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agg := message.NewAssistantAggregator()
+	for chunk, err := range stream {
+		if err != nil {
+			t.Fatal(err)
+		}
+		agg.Add(&chunk)
+	}
+	assistant, err := agg.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model == "reviewer" && m.request.Model != m.target {
+		t.Fatalf("reviewer resolved to %q, want %q", m.request.Model, m.target)
+	}
+	return assistant
+}
+
+func TestClaudeReplaySignedThoughtsAndToolResult(t *testing.T) {
+	for _, tc := range []struct{ name, toolSignature string }{
+		{"unsigned call", ""},
+		{"signed call", "call-signature"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := newReplayTransport(t)
+			user := message.NewUserText("Check the status")
+			call := sdk.Part{
+				FunctionCall: &sdk.FunctionCall{
+					ID: "call-1", Name: "lookup", Args: map[string]any{"item": "status"},
+				},
+				ThoughtSignature: tc.toolSignature,
+			}
+			visible := sdk.Part{Text: "Checking now."}
+			emptyThought := sdk.Part{Thought: true, ThoughtSignature: "empty-signature"}
+			assistant := mock.turn(t, "reviewer", message.MessageList{user},
+				replayFrame{part: sdk.Part{Thought: true, Text: "Need "}},
+				replayFrame{part: sdk.Part{Thought: true, Text: "context."}},
+				replayFrame{part: sdk.Part{Thought: true, ThoughtSignature: "first-signature"}},
+				replayFrame{part: sdk.Part{Thought: true, Text: "Use "}},
+				replayFrame{part: sdk.Part{Thought: true, Text: "lookup."}},
+				replayFrame{part: sdk.Part{ThoughtSignature: "second-signature"}},
+				replayFrame{part: emptyThought},
+				replayFrame{part: visible},
+				replayFrame{part: call},
+			)
+			calls := assistant.ToolCalls()
+			if len(calls) != 1 {
+				t.Fatalf("aggregated %d tool calls, want 1", len(calls))
+			}
+			result := &message.Tool{
+				ToolCallID: calls[0].ID,
+				Name:       calls[0].Name,
+				Content:    message.Content{&message.TextBlock{Text: "ready"}},
+			}
+			mock.turn(t, "reviewer", message.MessageList{user, assistant, result})
+			toolResponse := sdk.FunctionResponse{
+				ID:       "call-1",
+				Name:     "lookup",
+				Response: map[string]any{"output": "ready"},
+			}
+			want := []sdk.Content{
+				{Role: "user", Parts: []sdk.Part{{Text: "Check the status"}}},
+				{Role: "model", Parts: []sdk.Part{
+					{Thought: true, Text: "Need context.", ThoughtSignature: "first-signature"},
+					{Thought: true, Text: "Use lookup.", ThoughtSignature: "second-signature"},
+					emptyThought,
+					visible,
+					call,
+				}},
+				{Role: "user", Parts: []sdk.Part{{FunctionResponse: &toolResponse}}},
+			}
+			if got := mock.request.Request.Contents; !reflect.DeepEqual(got, want) {
+				t.Errorf("replayed conversation:\n got %+v\nwant %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestClaudeReplayStoredAssistant(t *testing.T) {
+	user := message.NewUserText("Check the status")
+	first := sdk.Part{Thought: true, Text: "Check status.", ThoughtSignature: "first-signature"}
+	second := sdk.Part{Thought: true, Text: "Use lookup.", ThoughtSignature: "second-signature"}
+	visible := sdk.Part{Text: "Checking now."}
+	call := sdk.Part{FunctionCall: &sdk.FunctionCall{
+		ID: "status-call", Name: "lookup", Args: map[string]any{"item": "status"},
+	}}
+	assistant := newReplayTransport(t).turn(t, "reviewer", message.MessageList{user},
+		replayFrame{part: first}, replayFrame{part: second}, replayFrame{part: visible}, replayFrame{part: call},
+	)
+	stored, err := json.Marshal(assistant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := &message.Tool{
+		ToolCallID: call.FunctionCall.ID,
+		Name:       call.FunctionCall.Name,
+		Content:    message.Content{&message.TextBlock{Text: "ready"}},
+	}
+	for _, tc := range []struct {
+		name   string
+		target string
+		edit   func(*message.ThinkingBlock)
+		want   []sdk.Part
+	}{
+		{
+			name: "unchanged", target: replayClaudeModel,
+			want: []sdk.Part{first, second, visible, call},
+		},
+		{
+			name: "edited thought text", target: replayClaudeModel,
+			edit: func(b *message.ThinkingBlock) { b.Thinking += " Edited." },
+			want: []sdk.Part{second, visible, call},
+		},
+		{
+			name: "edited signature", target: replayClaudeModel,
+			edit: func(b *message.ThinkingBlock) { b.Extras[ThoughtSignatureKey] = second.ThoughtSignature },
+			want: []sdk.Part{second, visible, call},
+		},
+		{
+			name: "same alias resolves to different target", target: "claude-other-target",
+			want: []sdk.Part{visible, call},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var restored message.Assistant
+			if err := json.Unmarshal(stored, &restored); err != nil {
+				t.Fatal(err)
+			}
+			if len(restored.Content) != 4 {
+				t.Fatalf("restored %d blocks, want 4", len(restored.Content))
+			}
+			if tc.edit != nil {
+				thought, ok := restored.Content[0].(*message.ThinkingBlock)
+				if !ok {
+					t.Fatalf("restored block 0 is %T, want thinking", restored.Content[0])
+				}
+				tc.edit(thought)
+			}
+			mock := newReplayTransportForTarget(t, tc.target)
+			mock.turn(t, "reviewer", message.MessageList{user, &restored, result})
+			turns := mock.request.Request.Contents
+			if len(turns) != 3 {
+				t.Fatalf("replayed %d turns, want 3", len(turns))
+			}
+			if got := turns[1].Parts; !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("replayed assistant parts:\n got %+v\nwant %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestClaudeGroundingAfterDistinctSignedThoughts(t *testing.T) {
+	parts := []sdk.Part{
+		{Thought: true, Text: "First thought", ThoughtSignature: "first-signature"},
+		{Thought: true, Text: "Second thought", ThoughtSignature: "second-signature"},
+		{Text: "Answer: ready"},
+	}
+	answerIndex, sourceIndex := 2, 0
+	start, end := 8, 13
+	source := sdk.GroundingWeb{URI: "source", Title: "Status report"}
+	support := sdk.GroundingSupport{
+		Segment: sdk.GroundingSegment{
+			PartIndex: &answerIndex, StartIndex: &start, EndIndex: &end, Text: "ready",
+		},
+		GroundingChunkIndices: []*int{&sourceIndex},
+	}
+	frames := []*sdk.Candidate{
+		{Content: &sdk.Content{Role: "model", Parts: parts}},
+		{GroundingMetadata: &sdk.GroundingMetadata{
+			GroundingChunks:   []sdk.GroundingChunk{{Web: &source}},
+			GroundingSupports: []sdk.GroundingSupport{support},
+		}},
+	}
+	var state groundingState
+	agg := message.NewAssistantAggregator()
+	for _, frame := range frames {
+		response := sdk.GenerateContentResponse{Candidates: []*sdk.Candidate{frame}}
+		chunk, err := state.toAssistantChunk(&response, replayClaudeModel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if frame.GroundingMetadata != nil {
+			annotations := groundingAnnotations(t, chunk, answerIndex)
+			if len(annotations) != 1 {
+				t.Fatalf("late annotations = %d, want 1", len(annotations))
+			}
+		}
+		agg.Add(&chunk)
+	}
+	assistant, err := agg.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(assistant.Content) != 3 {
+		t.Fatalf("assembled %d blocks, want two thoughts and one answer", len(assistant.Content))
+	}
+	answer, ok := assistant.Content[answerIndex].(*message.TextBlock)
+	if !ok {
+		t.Fatalf("assembled block %d is %T, want text", answerIndex, assistant.Content[answerIndex])
+	}
+	if answer.Text != parts[2].Text {
+		t.Errorf("answer text = %q, want %q", answer.Text, parts[2].Text)
+	}
+	want := message.Annotations{&message.Citation{
+		URL: source.URI, Title: source.Title, Span: &message.CitationSpan{StartByte: start, EndByte: end},
+	}}
+	if !reflect.DeepEqual(answer.Annotations, want) {
+		t.Errorf("answer annotations = %+v, want %+v", answer.Annotations, want)
+	}
+}
+
+func TestClaudeReplayUnmarkedSignatureCannotSignEarlierThought(t *testing.T) {
+	visible := replayFrame{part: sdk.Part{Text: "Looking up."}}
+	call := replayFrame{part: sdk.Part{
+		FunctionCall: &sdk.FunctionCall{Name: "lookup", ID: "one"},
+	}}
+	for _, tc := range []struct {
+		name      string
+		between   []replayFrame
+		candidate int
+	}{
+		{name: "intervening text", between: []replayFrame{visible}},
+		{name: "intervening tool", between: []replayFrame{call}},
+		{name: "different candidate", candidate: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := newReplayTransport(t)
+			user := message.NewUserText("Check")
+			frames := []replayFrame{{part: sdk.Part{Thought: true, Text: "Never signed"}}}
+			frames = append(frames, tc.between...)
+			frames = append(frames,
+				replayFrame{candidate: tc.candidate, part: sdk.Part{ThoughtSignature: "late-signature"}},
+				replayFrame{part: sdk.Part{Text: "Finished."}},
+			)
+			assistant := mock.turn(t, "reviewer", message.MessageList{user}, frames...)
+			mock.turn(t, "reviewer", message.MessageList{user, assistant, message.NewUserText("Continue")})
+			for _, turn := range mock.request.Request.Contents {
+				for _, part := range turn.Parts {
+					if part.Thought || strings.Contains(part.Text, "Never signed") {
+						t.Errorf("unexpected replay of unsigned thought: %+v", part)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestClaudeReplaySkipsForeignThinking(t *testing.T) {
+	mock := newReplayTransport(t)
+	user := message.NewUserText("Check")
+	geminiThought := sdk.Part{Thought: true, Text: "Gemini reasoning", ThoughtSignature: "gemini-signature"}
+	visible := sdk.Part{Text: "Visible answer"}
+	assistant := mock.turn(t, "gemini-2.5-pro", message.MessageList{user},
+		replayFrame{part: geminiThought},
+		replayFrame{part: visible},
+	)
+	history := message.MessageList{user, assistant, message.NewUserText("Continue")}
+	mock.turn(t, "gemini-2.5-pro", history)
+	geminiTurns := mock.request.Request.Contents
+	if len(geminiTurns) != 3 || !reflect.DeepEqual(geminiTurns[1].Parts, []sdk.Part{geminiThought, visible}) {
+		t.Fatalf("Gemini did not preserve its own signed thought: %+v", geminiTurns)
+	}
+	assistant.Content = append(assistant.Content,
+		&message.ThinkingBlock{
+			Thinking: "Native Anthropic",
+			Extras:   map[string]any{"anthropic.signature": "native-signature"},
+		},
+		&message.ThinkingBlock{
+			Thinking: "Native Gemini",
+			Extras:   map[string]any{ThoughtSignatureKey: "genai-signature"},
+		},
+		&message.ThinkingBlock{Thinking: "Unsigned"},
+	)
+	mock.turn(t, "reviewer", history)
+	turns := mock.request.Request.Contents
+	if len(turns) != 3 || !reflect.DeepEqual(turns[1].Parts, []sdk.Part{visible}) {
+		t.Errorf("expected only visible answer in replayed assistant turn, got %+v", turns)
 	}
 }
 

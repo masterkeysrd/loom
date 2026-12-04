@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"slices"
@@ -93,8 +94,9 @@ const (
 
 // Config configures an Antigravity Provider instance.
 type Config struct {
-	TokenSource oauth2.TokenSource
-	BaseURL     string
+	SignatureTrace io.Writer
+	TokenSource    oauth2.TokenSource
+	BaseURL        string
 
 	// ProjectID sets an explicit Google Cloud user billing project sent via the
 	// X-Goog-User-Project HTTP header. Leave empty for standard Antigravity accounts,
@@ -131,6 +133,7 @@ type Config struct {
 
 // Provider represents the Antigravity (Cloud Code) LLM provider for Loom.
 type Provider struct {
+	signatures  *signatureTracer
 	client      *sdk.Client
 	tokenSource oauth2.TokenSource
 	aliases     map[string]string
@@ -202,6 +205,7 @@ func NewProvider(cfg *Config) (*Provider, error) {
 
 	client := sdk.NewClient(cfg.TokenSource, opts...)
 	return &Provider{
+		signatures:      newSignatureTracer(cfg.SignatureTrace),
 		client:          client,
 		tokenSource:     cfg.TokenSource,
 		aliases:         aliases,
@@ -263,6 +267,9 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 
 	p.ensureAvailableModels(ctx)
 	targetModel, resolvedReq := p.resolveModel(request.Model, wireReq)
+	if isClaudeModel(targetModel) {
+		prepareClaudeReplay(&resolvedReq, request.Messages, targetModel)
+	}
 	if err := prepareToolSchemas(targetModel, resolvedReq.Tools); err != nil {
 		return nil, fmt.Errorf("antigravity: build request: %w", err)
 	}
@@ -299,6 +306,10 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 	if userPromptID != "" {
 		streamOpts = append(streamOpts, sdk.WithUserPromptID(userPromptID))
 	}
+	var diagnostics *signatureRequest
+	if p.signatures != nil {
+		diagnostics = p.signatures.start(targetModel, &resolvedReq)
+	}
 	rawStream, err := p.client.StreamGenerateContent(ctx, targetModel, resolvedReq, streamOpts...)
 	if err != nil {
 		return nil, err
@@ -306,6 +317,9 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 
 	return func(yield func(message.AssistantChunk, error) bool) {
 		var grounding groundingState
+		if diagnostics != nil {
+			defer diagnostics.finish()
+		}
 		for env, err := range rawStream {
 			if err != nil {
 				if !yield(message.AssistantChunk{}, err) {
@@ -317,12 +331,18 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 			if result == nil {
 				continue
 			}
+			if diagnostics != nil {
+				diagnostics.incoming(result)
+			}
 			chunk, err := grounding.toAssistantChunk(result, targetModel)
 			if err != nil {
 				if !yield(message.AssistantChunk{}, fmt.Errorf("antigravity: convert chunk: %w", err)) {
 					return
 				}
 				continue
+			}
+			if diagnostics != nil {
+				diagnostics.mapped(chunk)
 			}
 			if !yield(chunk, nil) {
 				return

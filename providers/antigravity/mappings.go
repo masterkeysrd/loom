@@ -371,7 +371,8 @@ func toAssistantPartsForModel(content message.Content, model string) ([]sdk.Part
 				continue
 			}
 			sig, _ := v.Extras[ThoughtSignatureKey].(string)
-			if v.Thinking == "" {
+			origin, _ := v.Extras[claudeSignatureModelKey].(string)
+			if v.Thinking == "" && (origin == "" || sig == "") {
 				attachOrHoldSig(sig)
 				continue
 			}
@@ -396,17 +397,19 @@ func toAssistantPartsForModel(content message.Content, model string) ([]sdk.Part
 
 func toFunctionResponsePart(msg *message.Tool, model string) (sdk.Part, error) {
 	response := make(map[string]any)
+	textKey := "output"
+	if msg.IsError {
+		textKey = "error"
+	}
 
 	if len(msg.Content) > 0 {
 		text, err := extractPlainText(msg.Content, model, "tool")
 		if err != nil {
 			return sdk.Part{}, err
 		}
-		if msg.IsError {
-			response["error"] = text
-		} else {
-			response["output"] = text
-		}
+		response[textKey] = text
+	} else if text, ok := msg.StructuredContent.(string); ok {
+		response[textKey] = text
 	} else if msg.StructuredContent != nil {
 		data, _ := msg.CanonicalStructuredContent()
 		_ = json.Unmarshal(data, &response)
@@ -441,7 +444,7 @@ func toTools(defs []tool.Definition) (sdk.Tool, error) {
 }
 
 func prepareToolSchemas(model string, tools []sdk.Tool) error {
-	claude := strings.HasPrefix(strings.ToLower(model), "claude-")
+	claude := isClaudeModel(model)
 	for _, t := range tools {
 		for i := range t.FunctionDeclarations {
 			d := &t.FunctionDeclarations[i]
@@ -473,7 +476,33 @@ func toAssistantChunk(resp *sdk.GenerateContentResponse, model string) (message.
 	return grounding.toAssistantChunk(resp, model)
 }
 
+func (h *groundingHistory) mapPart(part sdk.Part, model string, claude bool, candidate, position int) message.Block {
+	if claude {
+		return h.claude.block(model, candidate, position, part)
+	}
+	var extras map[string]any
+	if part.ThoughtSignature != "" {
+		extras = map[string]any{ThoughtSignatureKey: part.ThoughtSignature}
+	}
+	return responseBlock(part, extras)
+}
+
+func responseBlock(part sdk.Part, extras map[string]any) message.Block {
+	switch {
+	case part.FunctionCall != nil:
+		call := part.FunctionCall
+		return &message.ToolCall{ID: call.ID, Name: call.Name, Args: call.Args, Extras: extras}
+	case part.Thought:
+		return &message.ThinkingBlock{Thinking: part.Text, Extras: extras}
+	case part.Text != "" || part.ThoughtSignature != "":
+		return &message.TextBlock{Text: part.Text, Extras: extras}
+	default:
+		return nil
+	}
+}
+
 func (g *groundingState) toAssistantChunk(resp *sdk.GenerateContentResponse, model string) (message.AssistantChunk, error) {
+	claude := isClaudeModel(model)
 	chunk := message.AssistantChunk{
 		Model: model,
 	}
@@ -495,46 +524,18 @@ func (g *groundingState) toAssistantChunk(resp *sdk.GenerateContentResponse, mod
 		}
 
 		if cand.Content != nil {
-			for _, part := range cand.Content.Parts {
-				switch {
-				case part.FunctionCall != nil:
-					tc := &message.ToolCall{
-						ID:   part.FunctionCall.ID,
-						Name: part.FunctionCall.Name,
-						Args: part.FunctionCall.Args,
-					}
-					if part.ThoughtSignature != "" {
-						tc.Extras = map[string]any{
-							ThoughtSignatureKey: part.ThoughtSignature,
-						}
-					}
-					chunk.Content = append(chunk.Content, tc)
-				case part.Thought:
-					tb := &message.ThinkingBlock{
-						Thinking: part.Text,
-					}
-					if part.ThoughtSignature != "" {
-						tb.Extras = map[string]any{
-							ThoughtSignatureKey: part.ThoughtSignature,
-						}
-					}
-					chunk.Content = append(chunk.Content, tb)
-				case part.Text != "" || part.ThoughtSignature != "":
-					txt := &message.TextBlock{
-						Text: part.Text,
-					}
-					if part.ThoughtSignature != "" {
-						txt.Extras = map[string]any{
-							ThoughtSignatureKey: part.ThoughtSignature,
-						}
-					}
-					chunk.Content = append(chunk.Content, txt)
-				default:
+			for position, part := range cand.Content.Parts {
+				block := history.mapPart(part, model, claude, index, position)
+				if block == nil {
 					history.parts = append(history.parts, groundingPart{block: -1})
 					continue
 				}
-				history.parts = append(history.parts, g.record(chunk.Content[len(chunk.Content)-1], len(history.parts) == first))
+				chunk.Content = append(chunk.Content, block)
+				history.parts = append(history.parts, g.record(block, position == 0))
 			}
+		}
+		if claude && cand.FinishReason != "" {
+			history.claude.close()
 		}
 		if len(history.parts) != first {
 			history.lastChunk = first

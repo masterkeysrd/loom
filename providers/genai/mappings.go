@@ -576,59 +576,51 @@ func toGenaiSchemaMap(props map[string]*jsonschema.Schema) map[string]*genai.Sch
 // [message.AssistantChunk], mapping text and function call parts and populating
 // token metrics when usage metadata is available.
 func toAssistantChunk(resp *genai.GenerateContentResponse) (message.AssistantChunk, error) {
-	var content message.Content
+	var state citationState
+	chunk, err := state.chunk(resp)
+	if err == nil {
+		state.finish(&chunk)
+	}
+	return chunk, err
+}
 
-	finishReasons := []string{}
+func responseBlock(part *genai.Part) message.Block {
+	if part == nil {
+		return nil
+	}
+	var extras map[string]any
+	if len(part.ThoughtSignature) > 0 {
+		extras = map[string]any{ThoughtSignatureKey: encodeThoughtSignature(part.ThoughtSignature)}
+	}
+	switch {
+	case part.FunctionCall != nil:
+		call := part.FunctionCall
+		return &message.ToolCall{ID: call.ID, Name: call.Name, Args: call.Args, Extras: extras}
+	case part.Text == "" && extras == nil:
+		return nil
+	case part.Thought:
+		return &message.ThinkingBlock{Thinking: part.Text, Extras: extras}
+	default:
+		return &message.TextBlock{Text: part.Text, Extras: extras}
+	}
+}
+
+func (s *citationState) chunk(resp *genai.GenerateContentResponse) (message.AssistantChunk, error) {
+	var chunk message.AssistantChunk
+	var finishReasons []string
 	for _, candidate := range resp.Candidates {
+		if candidate == nil {
+			continue
+		}
 		if candidate.FinishReason != "" {
 			finishReasons = append(finishReasons, string(candidate.FinishReason))
 		}
-		if candidate.Content == nil {
-			continue
-		}
-		for _, part := range candidate.Content.Parts {
-			switch {
-			case part.FunctionCall != nil:
-				tc := &message.ToolCall{
-					ID:   part.FunctionCall.ID,
-					Name: part.FunctionCall.Name,
-					Args: part.FunctionCall.Args,
-				}
-
-				if len(part.ThoughtSignature) > 0 {
-					tc.Extras = map[string]any{
-						ThoughtSignatureKey: encodeThoughtSignature(part.ThoughtSignature),
-					}
-				}
-
-				content = append(content, tc)
-			case part.Text != "" || len(part.ThoughtSignature) > 0:
-				if part.Thought {
-					tb := &message.ThinkingBlock{Thinking: part.Text}
-					if len(part.ThoughtSignature) > 0 {
-						tb.Extras = map[string]any{
-							ThoughtSignatureKey: encodeThoughtSignature(part.ThoughtSignature),
-						}
-					}
-					content = append(content, tb)
-				} else {
-					txt := &message.TextBlock{Text: part.Text}
-					if len(part.ThoughtSignature) > 0 {
-						txt.Extras = map[string]any{
-							ThoughtSignatureKey: encodeThoughtSignature(part.ThoughtSignature),
-						}
-					}
-					content = append(content, txt)
-				}
-			}
+		if err := s.addCandidate(&chunk, candidate); err != nil {
+			return message.AssistantChunk{}, err
 		}
 	}
-
-	chunk := message.AssistantChunk{
-		Content:    content,
-		Done:       len(finishReasons) > 0,
-		DoneReason: strings.Join(finishReasons, ","),
-	}
+	chunk.Done = len(finishReasons) > 0
+	chunk.DoneReason = strings.Join(finishReasons, ",")
 
 	if resp.UsageMetadata != nil {
 		chunk.Metrics = &message.TokenMetrics{

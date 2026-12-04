@@ -52,6 +52,12 @@ Configure thinking levels for models that support it.
 model = model.WithThinking(2000)
 ```
 
+### Citations
+
+When Gemini returns direct citations or grounding support, linked web pages, image result pages, Maps places, and retrieved documents appear as `message.Citation` annotations on the answer’s `TextBlock` values. A span uses UTF-8 byte offsets within its block (`StartByte` inclusive, `EndByte` exclusive). A linked source can have a nil span when its exact range cannot be verified.
+
+Text streams as it arrives. A later `message.TextAnnotationChunk` can annotate an earlier block without repeating its text. The assistant metadata keys `citation_metadata` and `grounding_metadata` retain distinct SDK payloads as JSON snapshots grouped by candidate index, including licenses, search queries, and sources that were not cited. Reading citations does not enable Google Search or change the generation request.
+
 ### Context Caching
 
 Google Gemini supports long-lived context caches for large datasets or documents. Unlike Anthropic's implicit markers, Gemini caches must be explicitly created and referenced by ID.

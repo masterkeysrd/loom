@@ -166,13 +166,14 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 	)
 
 	return func(yield func(message.AssistantChunk, error) bool) {
+		var state citationState
 		for resp, err := range p.client.Models.GenerateContentStream(ctx, request.Model, contents, config) {
 			if err != nil {
 				yield(message.AssistantChunk{}, fmt.Errorf("genai: stream: %w", err))
 				return
 			}
 
-			chunk, err := toAssistantChunk(resp)
+			chunk, err := state.chunk(resp)
 			if err != nil {
 				yield(message.AssistantChunk{}, err)
 				return
@@ -181,6 +182,11 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 			if !yield(chunk, nil) {
 				return
 			}
+		}
+		var tail message.AssistantChunk
+		state.finish(&tail)
+		if len(tail.Content) > 0 {
+			yield(tail, nil)
 		}
 	}, nil
 }

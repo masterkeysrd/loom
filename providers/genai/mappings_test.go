@@ -2,6 +2,7 @@ package loomgenai
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"reflect"
@@ -125,6 +126,489 @@ func TestToModelParts_EmptyThinkingBlock(t *testing.T) {
 	}
 	if parts[0].Thought || parts[0].Text != "answer" || string(parts[0].ThoughtSignature) != "sig" {
 		t.Errorf("unexpected part: %+v", parts[0])
+	}
+}
+
+func mapCitationFrame(
+	t *testing.T,
+	state *citationState,
+	candidates ...*genai.Candidate,
+) message.AssistantChunk {
+	t.Helper()
+
+	chunk, err := state.chunk(&genai.GenerateContentResponse{Candidates: candidates})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return chunk
+}
+
+func requireCitationPatch(
+	t *testing.T,
+	block message.Block,
+	index int,
+	want message.Citation,
+) {
+	t.Helper()
+
+	patch, ok := block.(*message.TextAnnotationChunk)
+	if !ok {
+		t.Fatalf("expected annotation patch, got %T", block)
+	}
+	if patch == nil {
+		t.Fatal("annotation patch is nil")
+	}
+	if patch.BlockIndex != index {
+		t.Fatalf("patch targets block %d, want %d", patch.BlockIndex, index)
+	}
+	if len(patch.Annotations) != 1 {
+		t.Fatalf("expected one annotation, got %d", len(patch.Annotations))
+	}
+
+	citation, ok := patch.Annotations[0].(*message.Citation)
+	if !ok {
+		t.Fatalf("expected citation, got %T", patch.Annotations[0])
+	}
+	if !reflect.DeepEqual(citation, &want) {
+		t.Fatalf("got citation %+v, want %+v", citation, want)
+	}
+}
+
+func citationText(text string) *genai.Content {
+	return &genai.Content{
+		Parts: []*genai.Part{
+			{Text: text},
+		},
+	}
+}
+
+func lateCitationCandidate() *genai.Candidate {
+	direct := &genai.CitationMetadata{
+		Citations: []*genai.Citation{
+			{
+				URI:        "https://direct.test",
+				Title:      "Direct",
+				StartIndex: int32(len("prefix ")),
+				EndIndex:   int32(len("prefix 猫🐾")),
+				License:    "MIT",
+			},
+			{
+				URI:        "https://split.test",
+				StartIndex: int32(len("prefix ") + 1),
+				EndIndex:   int32(len("prefix 猫🐾")),
+			},
+		},
+	}
+	grounding := &genai.GroundingMetadata{
+		GroundingChunks: []*genai.GroundingChunk{
+			{Web: &genai.GroundingChunkWeb{URI: "https://web.test"}},
+			{
+				Maps: &genai.GroundingChunkMaps{
+					URI:     "https://maps.test",
+					PlaceID: "places/abc",
+				},
+			},
+			{RetrievedContext: &genai.GroundingChunkRetrievedContext{URI: "gs://docs/file"}},
+			{Web: &genai.GroundingChunkWeb{URI: "https://uncited.test"}},
+		},
+		GroundingSupports: []*genai.GroundingSupport{
+			{
+				Segment: &genai.Segment{
+					PartIndex: 2,
+					EndIndex:  int32(len("猫🐾")),
+					Text:      "猫🐾",
+				},
+				GroundingChunkIndices: []int32{0, 1, 2, 2, -1, 99},
+			},
+		},
+	}
+
+	return &genai.Candidate{
+		Index:             1,
+		CitationMetadata:  direct,
+		GroundingMetadata: grounding,
+	}
+}
+
+func TestLateCitationMetadata(t *testing.T) {
+	var state citationState
+	agg := message.NewAssistantAggregator()
+
+	other := &genai.Candidate{
+		Index:   0,
+		Content: citationText("other"),
+	}
+	answer := &genai.Candidate{
+		Index: 1,
+		Content: &genai.Content{
+			Parts: []*genai.Part{
+				{
+					Text:    "thinking",
+					Thought: true,
+				},
+				{Text: "prefix "},
+				{Text: "猫"},
+			},
+		},
+	}
+
+	first := mapCitationFrame(t, &state, other, answer)
+	agg.Add(&first)
+
+	second := mapCitationFrame(t, &state, &genai.Candidate{
+		Index:   1,
+		Content: citationText("🐾"),
+	})
+
+	wantToken := message.Content{&message.TextBlock{Text: "🐾"}}
+	if !reflect.DeepEqual(second.Content, wantToken) {
+		t.Fatalf("text not streamed immediately: %#v", second.Content)
+	}
+	agg.Add(&second)
+
+	late := lateCitationCandidate()
+	patch := mapCitationFrame(t, &state, late)
+	agg.Add(&patch)
+
+	repeat := mapCitationFrame(t, &state, late)
+	if len(repeat.Content) != 0 {
+		t.Fatalf("repeated frame emitted content: %+v", repeat.Content)
+	}
+	if len(repeat.Metadata) != 0 {
+		t.Fatalf("repeated frame emitted metadata: %+v", repeat.Metadata)
+	}
+
+	msg, err := agg.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.Content) != 3 {
+		t.Fatalf("unexpected blocks: %+v", msg.Content)
+	}
+	text, ok := msg.Content[2].(*message.TextBlock)
+	if !ok {
+		t.Fatalf("expected an answer text block, got %T", msg.Content[2])
+	}
+	if text.Text != "prefix 猫🐾" {
+		t.Fatalf("unexpected answer text: %q", text.Text)
+	}
+	if len(text.Annotations) != 5 {
+		t.Fatalf("expected five answer annotations, got %d", len(text.Annotations))
+	}
+
+	span := &message.CitationSpan{
+		StartByte: len("prefix "),
+		EndByte:   len("prefix 猫🐾"),
+	}
+
+	t.Run("direct citations omit a span that splits a UTF-8 character", func(t *testing.T) {
+		direct := &message.Citation{
+			URL:   "https://direct.test",
+			Title: "Direct",
+			Span:  span,
+		}
+		splitUTF8 := &message.Citation{URL: "https://split.test"}
+		want := message.Annotations{direct, splitUTF8}
+
+		if !reflect.DeepEqual(text.Annotations[:2], want) {
+			t.Errorf("direct citations: got %+v, want %+v", text.Annotations[:2], want)
+		}
+	})
+
+	t.Run("linked grounding sources retain their order without duplicates", func(t *testing.T) {
+		web := &message.Citation{
+			URL:  "https://web.test",
+			Span: span,
+		}
+		maps := &message.Citation{
+			URL:  "https://maps.test",
+			Span: span,
+		}
+		retrieved := &message.Citation{
+			URL:  "gs://docs/file",
+			Span: span,
+		}
+		want := message.Annotations{web, maps, retrieved}
+
+		if !reflect.DeepEqual(text.Annotations[2:], want) {
+			t.Errorf("grounded citations: got %+v, want %+v", text.Annotations[2:], want)
+		}
+	})
+
+	t.Run("candidate 1 retains both original provider payloads", func(t *testing.T) {
+		payloads := map[string]any{
+			"citation_metadata":  late.CitationMetadata,
+			"grounding_metadata": late.GroundingMetadata,
+		}
+		for key, want := range payloads {
+			snapshot, ok := msg.Metadata[key].(map[int32][]json.RawMessage)
+			if !ok {
+				t.Fatalf("missing %s snapshot", key)
+			}
+			encoded, err := json.Marshal(want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			candidatePayloads := snapshot[1]
+			if len(candidatePayloads) != 1 {
+				t.Fatalf("%s: expected one payload for candidate 1, got %d", key, len(candidatePayloads))
+			}
+			if string(candidatePayloads[0]) != string(encoded) {
+				t.Errorf("%s: got %s, want %s", key, candidatePayloads[0], encoded)
+			}
+		}
+	})
+}
+
+func TestGroundingRequiresLinkedSourceAndMatchingText(t *testing.T) {
+	meta := &genai.GroundingMetadata{
+		GroundingChunks: []*genai.GroundingChunk{
+			{Web: &genai.GroundingChunkWeb{URI: "https://linked.test"}},
+			{Web: &genai.GroundingChunkWeb{URI: "https://uncited.test"}},
+			{RetrievedContext: &genai.GroundingChunkRetrievedContext{DocumentName: "internal-document"}},
+		},
+		GroundingSupports: []*genai.GroundingSupport{
+			{
+				Segment: &genai.Segment{
+					EndIndex: 3,
+					Text:     "bad",
+				},
+				GroundingChunkIndices: []int32{0, 2},
+			},
+		},
+	}
+	var state citationState
+	chunk := mapCitationFrame(t, &state, &genai.Candidate{
+		Content:           citationText("cat"),
+		FinishReason:      genai.FinishReasonStop,
+		GroundingMetadata: meta,
+	})
+
+	if len(chunk.Content) != 2 {
+		t.Fatalf("unexpected blocks: %+v", chunk.Content)
+	}
+	requireCitationPatch(t, chunk.Content[1], 0, message.Citation{URL: "https://linked.test"})
+}
+
+func TestCitationMetadataBeforeText(t *testing.T) {
+	image := &genai.GroundingChunkImage{
+		SourceURI: "https://source.test/page",
+		ImageURI:  "https://source.test/pixels",
+		Title:     "Image source",
+	}
+	early := &genai.Candidate{
+		CitationMetadata: &genai.CitationMetadata{
+			Citations: []*genai.Citation{
+				{
+					URI:        "https://direct.test",
+					StartIndex: int32(len("A")),
+					EndIndex:   int32(len("A🐾")),
+				},
+			},
+		},
+		GroundingMetadata: &genai.GroundingMetadata{
+			GroundingChunks: []*genai.GroundingChunk{
+				{Image: image},
+			},
+			GroundingSupports: []*genai.GroundingSupport{
+				{
+					Segment: &genai.Segment{
+						StartIndex: int32(len("A")),
+						EndIndex:   int32(len("A🐾")),
+						Text:       "🐾",
+					},
+					GroundingChunkIndices: []int32{0},
+				},
+			},
+		},
+	}
+	var state citationState
+	first := mapCitationFrame(t, &state, early)
+	if len(first.Content) != 0 {
+		t.Fatalf("metadata created content: %+v", first.Content)
+	}
+
+	for _, key := range []string{"citation_metadata", "grounding_metadata"} {
+		snapshot, ok := first.Metadata[key].(map[int32][]json.RawMessage)
+		if !ok {
+			t.Fatalf("missing %s snapshot", key)
+		}
+		candidatePayloads := snapshot[0]
+		if len(candidatePayloads) != 1 {
+			t.Fatalf("%s: expected one payload for candidate 0, got %d", key, len(candidatePayloads))
+		}
+		rawPayload := candidatePayloads[0]
+		if len(rawPayload) == 0 {
+			t.Fatalf("%s: empty payload for candidate 0", key)
+		}
+
+		rawPayload[0] = '!'
+		candidatePayloads[0] = nil
+		delete(snapshot, 0)
+	}
+
+	partial := mapCitationFrame(t, &state, &genai.Candidate{
+		Content:           citationText("A"),
+		CitationMetadata:  early.CitationMetadata,
+		GroundingMetadata: early.GroundingMetadata,
+	})
+
+	if len(partial.Content) != 1 {
+		t.Fatalf("expected only the first token: %+v", partial.Content)
+	}
+	if len(partial.Metadata) != 0 {
+		t.Fatalf("repeated metadata after snapshot mutation: %+v", partial.Metadata)
+	}
+
+	complete := mapCitationFrame(t, &state, &genai.Candidate{
+		Content: citationText("🐾"),
+	})
+
+	if len(complete.Content) != 3 {
+		t.Fatalf("wanted token and two resolved citations: %+v", complete.Content)
+	}
+
+	span := &message.CitationSpan{
+		StartByte: len("A"),
+		EndByte:   len("A🐾"),
+	}
+	direct := message.Citation{
+		URL:  "https://direct.test",
+		Span: span,
+	}
+	imagePage := message.Citation{
+		URL:   image.SourceURI,
+		Title: image.Title,
+		Span:  span,
+	}
+	requireCitationPatch(t, complete.Content[1], 0, direct)
+	requireCitationPatch(t, complete.Content[2], 0, imagePage)
+
+	repeat := mapCitationFrame(t, &state, early)
+	if len(repeat.Content) != 0 {
+		t.Fatalf("repeated frame emitted content: %+v", repeat.Content)
+	}
+	if len(repeat.Metadata) != 0 {
+		t.Fatalf("repeated frame emitted metadata: %+v", repeat.Metadata)
+	}
+}
+
+func TestDirectCitationRangePastStreamEnd(t *testing.T) {
+	var state citationState
+	chunk := mapCitationFrame(t, &state, &genai.Candidate{
+		Content: citationText("short"),
+		CitationMetadata: &genai.CitationMetadata{
+			Citations: []*genai.Citation{
+				{
+					URI:      "https://source.test",
+					EndIndex: 100,
+				},
+			},
+		},
+	})
+
+	if len(chunk.Content) != 1 {
+		t.Fatalf("expected just text before stream end: %+v", chunk.Content)
+	}
+
+	var tail message.AssistantChunk
+	state.finish(&tail)
+	if len(tail.Content) != 1 {
+		t.Fatalf("expected one source-only update: %+v", tail.Content)
+	}
+	requireCitationPatch(t, tail.Content[0], 0, message.Citation{URL: "https://source.test"})
+}
+
+func TestGroundingSupportsUseCandidateSourceSnapshot(t *testing.T) {
+	var state citationState
+	candidate := func(index int32, uri string) *genai.Candidate {
+		return &genai.Candidate{
+			Index:   index,
+			Content: citationText("cat"),
+			GroundingMetadata: &genai.GroundingMetadata{
+				GroundingChunks: []*genai.GroundingChunk{
+					{Web: &genai.GroundingChunkWeb{URI: uri}},
+				},
+			},
+		}
+	}
+	first := candidate(0, "https://first.test")
+	other := candidate(1, "https://other.test")
+	mapCitationFrame(t, &state, first, other)
+
+	supports := &genai.GroundingMetadata{
+		GroundingSupports: []*genai.GroundingSupport{
+			{
+				Segment: &genai.Segment{
+					EndIndex: 3,
+					Text:     "cat",
+				},
+				GroundingChunkIndices: []int32{0},
+			},
+		},
+	}
+	chunk := mapCitationFrame(t, &state, &genai.Candidate{
+		Index:             0,
+		GroundingMetadata: supports,
+	})
+	if len(chunk.Content) != 1 {
+		t.Fatalf("wanted one citation: %+v", chunk.Content)
+	}
+	requireCitationPatch(t, chunk.Content[0], 0, message.Citation{
+		URL:  "https://first.test",
+		Span: &message.CitationSpan{EndByte: 3},
+	})
+
+	history, ok := chunk.Metadata["grounding_metadata"].(map[int32][]json.RawMessage)
+	if !ok {
+		t.Fatal("missing grounding history")
+	}
+	firstHistory := history[0]
+	if len(firstHistory) != 2 {
+		t.Fatalf("expected two snapshots for candidate 0, got %d", len(firstHistory))
+	}
+	if len(history[1]) != 1 {
+		t.Fatalf("expected one snapshot for candidate 1, got %d", len(history[1]))
+	}
+
+	for i, meta := range []*genai.GroundingMetadata{first.GroundingMetadata, supports} {
+		want, err := json.Marshal(meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(firstHistory[i]) != string(want) {
+			t.Errorf("snapshot %d: got %s, want %s", i, firstHistory[i], want)
+		}
+	}
+}
+
+func TestGroundingWithoutCandidateText(t *testing.T) {
+	var state citationState
+	chunk := mapCitationFrame(t, &state,
+		&genai.Candidate{Content: citationText("another candidate")},
+		&genai.Candidate{
+			Index: 1,
+			GroundingMetadata: &genai.GroundingMetadata{
+				GroundingChunks: []*genai.GroundingChunk{
+					{Web: &genai.GroundingChunkWeb{URI: "https://source.test"}},
+				},
+				GroundingSupports: []*genai.GroundingSupport{
+					{GroundingChunkIndices: []int32{0}},
+				},
+			},
+		},
+	)
+
+	var tail message.AssistantChunk
+	state.finish(&tail)
+	if len(tail.Content) != 0 {
+		t.Fatalf("metadata created blocks at end of stream: %+v", tail.Content)
+	}
+	if len(chunk.Content) != 1 {
+		t.Fatalf("expected only the other candidate's text: %+v", chunk.Content)
+	}
+	if chunk.Metadata["grounding_metadata"] == nil {
+		t.Fatal("missing grounding metadata for candidate 1")
 	}
 }
 

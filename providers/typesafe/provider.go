@@ -883,7 +883,6 @@ func (v *stateValidator) walk(val any) error {
 
 	case reflect.Struct:
 		for _, field := range rv.Fields() {
-			field := field
 			if field.CanInterface() {
 				if err := v.walk(field.Interface()); err != nil {
 					return err

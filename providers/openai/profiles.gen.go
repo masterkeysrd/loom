@@ -12,7 +12,7 @@ var staticProfiles = map[string]profile.Profile{
 		Name:        "GPT-4.1",
 		Description: "Long-lived GPT workhorse for coding, instruction following, and production apps",
 		Family:      "gpt",
-		Knowledge:   "2024-04",
+		Knowledge:   "2024-06",
 		ReleaseDate: "2025-04-14",
 		LastUpdated: "2025-04-14",
 		Capabilities: profile.Capabilities{
@@ -51,7 +51,7 @@ var staticProfiles = map[string]profile.Profile{
 		Name:        "GPT-4.1 mini",
 		Description: "Affordable GPT-4.1 lane for fast coding help and structured extraction",
 		Family:      "gpt-mini",
-		Knowledge:   "2024-04",
+		Knowledge:   "2024-06",
 		ReleaseDate: "2025-04-14",
 		LastUpdated: "2025-04-14",
 		Capabilities: profile.Capabilities{
@@ -90,7 +90,7 @@ var staticProfiles = map[string]profile.Profile{
 		Name:        "GPT-4o",
 		Description: "Omni-era GPT for multimodal chat, practical coding, and general assistants",
 		Family:      "gpt",
-		Knowledge:   "2023-09",
+		Knowledge:   "2023-10",
 		ReleaseDate: "2024-05-13",
 		LastUpdated: "2024-08-06",
 		Capabilities: profile.Capabilities{
@@ -129,7 +129,7 @@ var staticProfiles = map[string]profile.Profile{
 		Name:        "GPT-4o (2024-08-06)",
 		Description: "GPT model for general reasoning, writing, coding, and tool-assisted tasks",
 		Family:      "gpt",
-		Knowledge:   "2023-09",
+		Knowledge:   "2023-10",
 		ReleaseDate: "2024-08-06",
 		LastUpdated: "2024-08-06",
 		Capabilities: profile.Capabilities{
@@ -167,7 +167,7 @@ var staticProfiles = map[string]profile.Profile{
 		Name:        "GPT-4o (2024-11-20)",
 		Description: "GPT model for general reasoning, writing, coding, and tool-assisted tasks",
 		Family:      "gpt",
-		Knowledge:   "2023-09",
+		Knowledge:   "2023-10",
 		ReleaseDate: "2024-11-20",
 		LastUpdated: "2024-11-20",
 		Capabilities: profile.Capabilities{
@@ -205,7 +205,7 @@ var staticProfiles = map[string]profile.Profile{
 		Name:        "GPT-4o mini",
 		Description: "Small omni GPT for cheap multimodal assistance and production-scale traffic",
 		Family:      "gpt-mini",
-		Knowledge:   "2023-09",
+		Knowledge:   "2023-10",
 		ReleaseDate: "2024-07-18",
 		LastUpdated: "2024-07-18",
 		Capabilities: profile.Capabilities{
@@ -293,7 +293,7 @@ var staticProfiles = map[string]profile.Profile{
 		Name:        "GPT-5 Mini",
 		Description: "Small GPT-5 for responsive agents, coding help, and everyday automation",
 		Family:      "gpt-mini",
-		Knowledge:   "2024-05-30",
+		Knowledge:   "2024-05-31",
 		ReleaseDate: "2025-08-07",
 		LastUpdated: "2025-08-07",
 		Capabilities: profile.Capabilities{
@@ -342,7 +342,7 @@ var staticProfiles = map[string]profile.Profile{
 		Name:        "GPT-5 Nano",
 		Description: "Tiny GPT-5 lane for routing, extraction, classification, and bulk jobs",
 		Family:      "gpt-nano",
-		Knowledge:   "2024-05-30",
+		Knowledge:   "2024-05-31",
 		ReleaseDate: "2025-08-07",
 		LastUpdated: "2025-08-07",
 		Capabilities: profile.Capabilities{
@@ -2046,7 +2046,7 @@ var staticProfiles = map[string]profile.Profile{
 		Name:        "o3",
 		Description: "Deliberate o-series reasoner for hard math, coding, and multi-step analysis",
 		Family:      "o",
-		Knowledge:   "2024-05",
+		Knowledge:   "2024-06",
 		ReleaseDate: "2025-04-16",
 		LastUpdated: "2025-04-16",
 		Capabilities: profile.Capabilities{
@@ -2095,7 +2095,7 @@ var staticProfiles = map[string]profile.Profile{
 		Name:        "o3-pro",
 		Description: "High-effort o3 tier for difficult technical reasoning and careful answers",
 		Family:      "o-pro",
-		Knowledge:   "2024-05",
+		Knowledge:   "2024-06",
 		ReleaseDate: "2025-06-10",
 		LastUpdated: "2025-06-10",
 		Capabilities: profile.Capabilities{

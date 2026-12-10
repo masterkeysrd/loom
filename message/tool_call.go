@@ -2,10 +2,57 @@ package message
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 
 	"github.com/masterkeysrd/loom/internal/collection"
 )
+
+// ToolCallArgsError reports that the arguments streamed for a tool call do not
+// parse as a JSON object. It carries the complete raw arguments so callers can
+// persist them for diagnosis; the error text itself stays short.
+type ToolCallArgsError struct {
+	// Server is true when the call is a server-side tool call.
+	Server bool
+
+	// Index is the position of the call within the message.
+	Index int
+
+	// ID and Name identify the tool call.
+	ID   string
+	Name string
+
+	// RawArgs is the complete, unmodified argument string that failed to parse.
+	RawArgs string
+
+	// Err is the underlying JSON error.
+	Err error
+}
+
+func (e *ToolCallArgsError) Error() string {
+	kind := "tool call"
+	if e.Server {
+		kind = "server tool call"
+	}
+
+	return fmt.Sprintf("%s %q (index %d) has invalid arguments (%d bytes): %v",
+		kind, e.Name, e.Index, len(e.RawArgs), e.Err)
+}
+
+func (e *ToolCallArgsError) Unwrap() error { return e.Err }
+
+// Offset returns the byte offset in RawArgs at which parsing failed, or -1 when
+// the underlying error carries no position. For truncated input the offset is
+// the length of RawArgs.
+func (e *ToolCallArgsError) Offset() int {
+	var syntax *json.SyntaxError
+	if errors.As(e.Err, &syntax) {
+		return int(syntax.Offset)
+	}
+
+	return -1
+}
 
 // ToolCall represents a request from the model to invoke a tool.
 // It is produced by the LLM and consumed by the tool executor.
@@ -77,7 +124,13 @@ func (t *ToolCallChunk) ToToolCall() (*ToolCall, error) {
 	args := map[string]any{}
 	if t.ArgsChunk != "" {
 		if err := json.Unmarshal([]byte(t.ArgsChunk), &args); err != nil {
-			return nil, err
+			return nil, &ToolCallArgsError{
+				Index:   t.Index,
+				ID:      t.ID,
+				Name:    t.Name,
+				RawArgs: t.ArgsChunk,
+				Err:     err,
+			}
 		}
 	}
 	return &ToolCall{
@@ -131,7 +184,14 @@ func (t *ServerToolCallChunk) ToServerToolCall() (*ServerToolCall, error) {
 	args := map[string]any{}
 	if t.ArgsChunk != "" {
 		if err := json.Unmarshal([]byte(t.ArgsChunk), &args); err != nil {
-			return nil, err
+			return nil, &ToolCallArgsError{
+				Server:  true,
+				Index:   t.Index,
+				ID:      t.ID,
+				Name:    t.Name,
+				RawArgs: t.ArgsChunk,
+				Err:     err,
+			}
 		}
 	}
 	return &ServerToolCall{

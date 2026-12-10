@@ -2,6 +2,7 @@ package message
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 )
 
@@ -896,5 +897,52 @@ func TestAggregatorReplacesServerToolCallRestartedAtSameIndex(t *testing.T) {
 	call, ok := blocks[0].(*ServerToolCall)
 	if len(blocks) != 1 || !ok || call.ID != "second" || call.Args["q"] != "x" {
 		t.Fatalf("unexpected blocks: %#v", blocks)
+	}
+}
+
+func TestAggregatorReturnsToolCallArgsErrorWithRawArguments(t *testing.T) {
+	raw := `{"command": "ls"} n trailing`
+
+	agg := NewAssistantAggregator()
+	agg.Add(&AssistantChunk{Content: []Block{&ToolCallChunk{Index: 2, ID: "call_1", Name: "bash"}}})
+	agg.Add(&AssistantChunk{Content: []Block{&ToolCallChunk{Index: 2, ArgsChunk: raw}}})
+
+	_, err := agg.Build()
+
+	var argsErr *ToolCallArgsError
+	if !errors.As(err, &argsErr) {
+		t.Fatalf("expected *ToolCallArgsError, got %v", err)
+	}
+
+	if argsErr.RawArgs != raw || argsErr.Name != "bash" || argsErr.ID != "call_1" || argsErr.Index != 2 {
+		t.Fatalf("unexpected error fields: %+v", argsErr)
+	}
+
+	if argsErr.Server {
+		t.Fatalf("expected a client tool call error")
+	}
+
+	if got := argsErr.Offset(); got <= 0 || got > len(raw) {
+		t.Fatalf("expected a parse offset within the arguments, got %d", got)
+	}
+}
+
+func TestAggregatorReturnsToolCallArgsErrorForTruncatedArguments(t *testing.T) {
+	raw := `{"q": "ab`
+
+	agg := NewAssistantAggregator()
+	agg.Add(&AssistantChunk{Content: []Block{
+		&ServerToolCallChunk{Index: 0, ID: "srv_1", Name: "web_search", ArgsChunk: raw},
+	}})
+
+	_, err := agg.Build()
+
+	var argsErr *ToolCallArgsError
+	if !errors.As(err, &argsErr) || !argsErr.Server {
+		t.Fatalf("expected a server *ToolCallArgsError, got %v", err)
+	}
+
+	if argsErr.Offset() != len(raw) {
+		t.Fatalf("expected offset %d for truncated input, got %d", len(raw), argsErr.Offset())
 	}
 }

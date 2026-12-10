@@ -241,6 +241,7 @@ func runMockClaudeCLI() {
 
 	var advertisedTools []string
 	var pendingToolIDs = make(map[string]string) // control_request_id -> toolName
+	var deferredCall func()
 	var slowCancelCh chan struct{}
 	var slowCancelOnce sync.Once
 
@@ -379,6 +380,11 @@ func runMockClaudeCLI() {
 
 			if toolName, ok := pendingToolIDs[reqID]; ok {
 				delete(pendingToolIDs, reqID)
+				if deferredCall != nil {
+					next := deferredCall
+					deferredCall = nil
+					next()
+				}
 				var toolText string
 				if contentArr, ok := resultObj["content"].([]any); ok && len(contentArr) > 0 {
 					if first, ok := contentArr[0].(map[string]any); ok {
@@ -463,7 +469,19 @@ func runMockClaudeCLI() {
 				continue
 			}
 
-			if strings.Contains(prompt, "USE_PARALLEL_TOOLS") {
+			if strings.Contains(prompt, "USE_PARALLEL_TOOLS") || strings.Contains(prompt, "USE_SEQUENTIAL_TOOLS") ||
+				strings.Contains(prompt, "USE_LATE_PARALLEL_TOOLS") {
+				sequential := strings.Contains(prompt, "USE_SEQUENTIAL_TOOLS")
+				late := strings.Contains(prompt, "USE_LATE_PARALLEL_TOOLS")
+				// Real claude links tools/call to its tool_use via _meta; the
+				// plain parallel scenario omits it to cover name matching.
+				callParams := func(id string, args map[string]any) map[string]any {
+					params := map[string]any{"name": "add", "arguments": args}
+					if sequential || late {
+						params["_meta"] = map[string]any{"claudecode/toolUseId": id}
+					}
+					return params
+				}
 				emit(map[string]any{
 					"type":       "stream_event",
 					"session_id": sessionID,
@@ -528,24 +546,38 @@ func runMockClaudeCLI() {
 							"jsonrpc": "2.0",
 							"id":      1,
 							"method":  "tools/call",
-							"params":  map[string]any{"name": "add", "arguments": map[string]any{"a": 2, "b": 3}},
+							"params":  callParams("toolu_p1", map[string]any{"a": 2, "b": 3}),
 						},
 					},
 				})
-				emit(map[string]any{
-					"type":       "control_request",
-					"request_id": "mcp_call_2",
-					"request": map[string]any{
-						"subtype":     "mcp_message",
-						"server_name": "loom",
-						"message": map[string]any{
-							"jsonrpc": "2.0",
-							"id":      2,
-							"method":  "tools/call",
-							"params":  map[string]any{"name": "add", "arguments": map[string]any{"a": 10, "b": 5}},
+				emitSecond := func() {
+					emit(map[string]any{
+						"type":       "control_request",
+						"request_id": "mcp_call_2",
+						"request": map[string]any{
+							"subtype":     "mcp_message",
+							"server_name": "loom",
+							"message": map[string]any{
+								"jsonrpc": "2.0",
+								"id":      2,
+								"method":  "tools/call",
+								"params":  callParams("toolu_p2", map[string]any{"a": 10, "b": 5}),
+							},
 						},
-					},
-				})
+					})
+				}
+				switch {
+				case sequential:
+					deferredCall = emitSecond
+				case late:
+					// A concurrent call that arrives well after the turn parked.
+					go func() {
+						time.Sleep(500 * time.Millisecond)
+						emitSecond()
+					}()
+				default:
+					emitSecond()
+				}
 				continue
 			}
 
@@ -922,6 +954,10 @@ func TestProviderGraphAgentToolLoopAndParallelTools(t *testing.T) {
 				}
 				results = append(results, res)
 			}
+			if strings.Contains(st.Messages[0].GetContent().Text(), "USE_LATE_PARALLEL_TOOLS") {
+				// Results out of call order must still route by tool_use ID.
+				slices.Reverse(results)
+			}
 			return graph.Update[testAgentState](func(s testAgentState) testAgentState {
 				s.Messages = append(s.Messages, results...)
 				return s
@@ -965,13 +1001,40 @@ func TestProviderGraphAgentToolLoopAndParallelTools(t *testing.T) {
 		t.Fatalf("expected parallel tool completion, got %q", final2)
 	}
 
-	lines := readLogLines(t, logFile)
-	// Exactly 2 SPAWNs total (1 per independent graph run), proving parked tool turns did not respawn.
-	if spawns := countPrefix(lines, "SPAWN "); spawns != 2 {
-		t.Fatalf("expected 2 SPAWNs total across both tool loops, got %d (%v)", spawns, lines)
+	// Sequential tool calls: claude only sends tools/call #2 after it
+	// receives the response to #1.
+	st3 := runGraph("please USE_SEQUENTIAL_TOOLS")
+	final3 := st3.Messages[len(st3.Messages)-1].GetContent().Text()
+	if !strings.Contains(final3, "Done after tool") {
+		t.Fatalf("expected sequential tool completion, got %q", final3)
 	}
-	if mcpCount := countPrefix(lines, "MCP_RESP "); mcpCount != 3 {
-		t.Fatalf("expected 3 MCP_RESP entries (1 single + 2 parallel), got %d (%v)", mcpCount, lines)
+
+	// Late concurrent tool call: tools/call #2 arrives long after the turn
+	// parked and must still be answered with its own result.
+	st4 := runGraph("please USE_LATE_PARALLEL_TOOLS")
+	final4 := st4.Messages[len(st4.Messages)-1].GetContent().Text()
+	if !strings.Contains(final4, "Done after tool") {
+		t.Fatalf("expected late parallel tool completion, got %q", final4)
+	}
+
+	lines := readLogLines(t, logFile)
+	// Exactly 4 SPAWNs total (1 per independent graph run), proving parked tool turns did not respawn.
+	if spawns := countPrefix(lines, "SPAWN "); spawns != 4 {
+		t.Fatalf("expected 4 SPAWNs total across all tool loops, got %d (%v)", spawns, lines)
+	}
+	var addResults []string
+	for _, l := range lines {
+		if strings.HasPrefix(l, "MCP_RESP ") && strings.Contains(l, "tool=add") {
+			addResults = append(addResults, l[strings.Index(l, "text="):])
+		}
+	}
+	// Each add call must receive its own result: 2+3 then 10+5, per run.
+	want := []string{`text="\"5\""`, `text="\"15\""`, `text="\"5\""`, `text="\"15\""`, `text="\"5\""`, `text="\"15\""`}
+	if !slices.Equal(addResults, want) {
+		t.Fatalf("add results routed wrong: got %v want %v (%v)", addResults, want, lines)
+	}
+	if mcpCount := countPrefix(lines, "MCP_RESP "); mcpCount != 7 {
+		t.Fatalf("expected 7 MCP_RESP entries (1 single + 2 parallel + 2 sequential + 2 late), got %d (%v)", mcpCount, lines)
 	}
 }
 

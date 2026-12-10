@@ -321,7 +321,7 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 				return nil, syncErr
 			}
 			if sess != nil {
-				if toolMsgs, ok := areAllToolResults(deltaMsgs); ok && sess.hasParkedCalls() {
+				if toolMsgs, ok := areAllToolResults(deltaMsgs); ok && sess.awaitingToolResults() {
 					ch := sess.beginTurn()
 					if err := sess.sendToolResults(req.Model, toolMsgs); err != nil {
 						sess.endTurn(ch)
@@ -339,7 +339,7 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 						compact:       idleCS,
 					}, nil
 				}
-				if _, isTools := areAllToolResults(deltaMsgs); !isTools && !sess.hasParkedCalls() && (len(deltaMsgs) > 0 || ext.Compact) {
+				if _, isTools := areAllToolResults(deltaMsgs); !isTools && !sess.awaitingToolResults() && (len(deltaMsgs) > 0 || ext.Compact) {
 					desiredMode := m.cfg.Session.PermissionMode
 					if ext.PermissionMode != "" {
 						desiredMode = ext.PermissionMode
@@ -818,8 +818,8 @@ func findSessionTranscript(configDir, sessionID string) (string, []byte, bool) {
 	return foundRel, foundData, true
 }
 
-func (s *cliSession) hasParkedCalls() bool {
+func (s *cliSession) awaitingToolResults() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.parkedCalls) > 0
+	return s.awaitingResults
 }

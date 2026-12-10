@@ -105,6 +105,11 @@ func handleMCPMessage(
 				Name:        t.Name,
 				Description: t.Description,
 				InputSchema: schema,
+				Annotations: &protocol.MCPToolAnnotations{
+					ReadOnlyHint:    t.Annotation.IsReadOnly,
+					DestructiveHint: t.Annotation.IsDangerous,
+					OpenWorldHint:   t.Annotation.IsOpenWorld,
+				},
 			})
 		}
 		return protocol.NewMCPSuccessControlResponse(controlReqID, rpc.ID, map[string]any{"tools": defs}), nil, nil
@@ -122,6 +127,7 @@ func handleMCPMessage(
 		return nil, &pendingMCPCall{
 			ControlRequestID: controlReqID,
 			JSONRPCID:        slices.Clone(rpc.ID),
+			ToolCallID:       params.ToolUseID(),
 			ToolName:         normalizeToolName(params.Name),
 			Args:             params.Arguments,
 		}, nil

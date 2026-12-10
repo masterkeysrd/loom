@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -82,6 +83,9 @@ type cliSession struct {
 	expectedToken       string
 	prefixDigest        string
 	parkedCalls         []pendingMCPCall
+	awaitingResults     bool
+	stashedResults      []*message.Tool
+	resultWindow        bool
 	needsSync           bool
 	idleExited          bool
 	syncReason          string
@@ -175,10 +179,27 @@ func (s *cliSession) beginTurn() chan readEvent {
 
 func (s *cliSession) endTurn(ch chan readEvent) {
 	s.turnMu.Lock()
-	if s.activeCh == ch {
-		s.activeCh = nil
+	if s.activeCh != ch {
+		s.turnMu.Unlock()
+		return
 	}
+	s.activeCh = nil
 	s.turnMu.Unlock()
+	s.drainTurnCh(ch)
+}
+
+// drainTurnCh routes frames left in an ended turn's channel to the idle
+// handler. A tools/call arriving while a turn parks must not be dropped: the
+// CLI blocks until every control_request is answered.
+func (s *cliSession) drainTurnCh(ch chan readEvent) {
+	for {
+		select {
+		case ev := <-ch:
+			s.handleIdleEvent(ev)
+		default:
+			return
+		}
+	}
 }
 
 func (s *cliSession) currentActiveCh() chan readEvent {
@@ -218,6 +239,12 @@ func (s *cliSession) readLoop(stdout io.Reader) {
 			select {
 			case ch <- ev:
 			case <-s.doneCh:
+				return
+			}
+			// endTurn may have drained ch between our lookup and send; if the
+			// turn is gone, drain again so this frame is not stranded.
+			if s.currentActiveCh() != ch {
+				s.drainTurnCh(ch)
 			}
 			return
 		}
@@ -302,9 +329,12 @@ func (s *cliSession) handleIdleEvent(ev readEvent) {
 
 	switch f.Type {
 	case "control_request", "sdk_control_request":
-		resp, _, cerr := handleIncomingControlRequest(f, s.tools, s.allowedNativeTools)
+		resp, parked, cerr := handleIncomingControlRequest(f, s.tools, s.allowedNativeTools)
 		if cerr == nil && resp != nil {
 			_ = s.writeJSONLine(resp)
+		}
+		if cerr == nil && parked != nil {
+			s.handleIdleToolCall(parked)
 		}
 
 	case "assistant":
@@ -397,6 +427,32 @@ func (s *cliSession) handleIdleEvent(ev readEvent) {
 				s.onIdle(s, newTurnToken, compactMsg)
 			}
 		}
+	}
+}
+
+// handleIdleToolCall handles a tools/call that arrives outside an active turn.
+// While the session is parked awaiting results (claude sends tools/call only
+// as it executes each tool, often after the turn parked) it joins the parked
+// calls so the next sendToolResults answers it; otherwise it is failed
+// immediately so the CLI never blocks on an unanswered control_request.
+func (s *cliSession) handleIdleToolCall(p *pendingMCPCall) {
+	s.mu.Lock()
+	if s.awaitingResults {
+		s.parkedCalls = append(s.parkedCalls, *p)
+		s.mu.Unlock()
+		return
+	}
+	model := s.model
+	s.mu.Unlock()
+
+	resp, err := buildMCPToolResultControlResponse(model, *p, &message.Tool{
+		ToolCallID: p.ToolCallID,
+		Name:       p.ToolName,
+		IsError:    true,
+		Content:    message.Content{&message.TextBlock{Text: "tool call arrived outside an active turn"}},
+	})
+	if err == nil {
+		_ = s.writeJSONLine(resp)
 	}
 }
 
@@ -642,51 +698,35 @@ func (s *cliSession) sendToolResults(model string, toolMsgs []*message.Tool) err
 	}
 
 	s.mu.Lock()
-	pending := slicesCopy(s.parkedCalls)
-	if len(pending) == 0 {
+	if !s.awaitingResults {
 		s.mu.Unlock()
-		return errors.New("claudecode: no parked MCP tool calls awaiting results")
+		return errors.New("claudecode: no parked turn awaiting tool results")
 	}
+	pending := slicesCopy(s.parkedCalls)
 	s.parkedCalls = nil
+	s.awaitingResults = false
+	// Every result is stashed; parked calls are answered from it now and the
+	// calls claude has not requested yet (it runs non-read-only tools one at
+	// a time) are answered from it as they arrive during the resumed turn.
+	s.stashedResults = nil
+	for _, tm := range toolMsgs {
+		if tm != nil {
+			s.stashedResults = append(s.stashedResults, tm)
+		}
+	}
+	s.resultWindow = true
 	s.mu.Unlock()
 
-	used := make([]bool, len(pending))
-	responses := make([]*protocol.ControlResponse, 0, len(pending))
-
-	for _, tm := range toolMsgs {
+	for _, p := range pending {
+		tm := s.takeStashedResult(&p)
 		if tm == nil {
-			continue
+			// Never leave a tools/call unanswered: the CLI would block forever.
+			tm = missingToolResult(p)
 		}
-		idx := matchPendingMCPCall(pending, used, tm)
-		if idx == -1 {
-			continue
-		}
-		used[idx] = true
-		resp, err := buildMCPToolResultControlResponse(model, pending[idx], tm)
+		resp, err := buildMCPToolResultControlResponse(model, p, tm)
 		if err != nil {
 			return err
 		}
-		responses = append(responses, resp)
-	}
-
-	// Fill any unmatched pending MCP calls with an empty/error response so the
-	// CLI never deadlocks waiting for a missing control_response.
-	for i, p := range pending {
-		if !used[i] {
-			resp, err := buildMCPToolResultControlResponse(model, p, &message.Tool{
-				ToolCallID: p.ToolCallID,
-				Name:       p.ToolName,
-				IsError:    true,
-				Content:    message.Content{&message.TextBlock{Text: "missing tool result from caller"}},
-			})
-			if err != nil {
-				return err
-			}
-			responses = append(responses, resp)
-		}
-	}
-
-	for _, resp := range responses {
 		if err := s.writeJSONLine(resp); err != nil {
 			return err
 		}
@@ -694,28 +734,54 @@ func (s *cliSession) sendToolResults(model string, toolMsgs []*message.Tool) err
 	return nil
 }
 
-func matchPendingMCPCall(pending []pendingMCPCall, used []bool, tm *message.Tool) int {
-	if tm.ToolCallID != "" {
-		for i, p := range pending {
-			if !used[i] && p.ToolCallID == tm.ToolCallID {
-				return i
-			}
-		}
+func missingToolResult(p pendingMCPCall) *message.Tool {
+	return &message.Tool{
+		ToolCallID: p.ToolCallID,
+		Name:       p.ToolName,
+		IsError:    true,
+		Content:    message.Content{&message.TextBlock{Text: "missing tool result from caller"}},
 	}
-	if tm.Name != "" {
-		norm := normalizeToolName(tm.Name)
-		for i, p := range pending {
-			if !used[i] && p.ToolName == norm {
-				return i
-			}
-		}
+}
+
+// takeStashedResult removes and returns the stashed tool result for p, matched
+// by tool call ID or, when no ID matches, by tool name in stash order.
+func (s *cliSession) takeStashedResult(p *pendingMCPCall) *message.Tool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pick := -1
+	if p.ToolCallID != "" {
+		pick = slices.IndexFunc(s.stashedResults, func(tm *message.Tool) bool {
+			return tm.ToolCallID == p.ToolCallID
+		})
 	}
-	for i := range pending {
-		if !used[i] {
-			return i
-		}
+	if pick == -1 {
+		pick = slices.IndexFunc(s.stashedResults, func(tm *message.Tool) bool {
+			return normalizeToolName(tm.Name) == p.ToolName
+		})
 	}
-	return -1
+	if pick == -1 {
+		return nil
+	}
+	tm := s.stashedResults[pick]
+	s.stashedResults = slices.Delete(s.stashedResults, pick, pick+1)
+	return tm
+}
+
+// inResultWindow reports whether the resumed turn is still answering the
+// tool calls of the parked assistant message.
+func (s *cliSession) inResultWindow() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.resultWindow
+}
+
+// closeResultWindow discards unused stashed results once claude moves past
+// the parked assistant message (a new message or the turn result).
+func (s *cliSession) closeResultWindow() {
+	s.mu.Lock()
+	s.stashedResults = nil
+	s.resultWindow = false
+	s.mu.Unlock()
 }
 
 type turnResult struct {
@@ -905,6 +971,9 @@ func (s *cliSession) streamTurn(
 	}
 
 	attachToolID := func(p *pendingMCPCall) {
+		if p.ToolCallID != "" {
+			return // claude supplied the originating tool_use ID
+		}
 		for _, st := range streamedTools {
 			if st.name == p.ToolName {
 				// Match first unused tool call ID with same name.
@@ -924,6 +993,36 @@ func (s *cliSession) streamTurn(
 		if p.ToolCallID == "" {
 			p.ToolCallID = fmt.Sprintf("call_%s_%d", turnNonce, len(parkedCalls)+1)
 		}
+	}
+
+	park := func() bool {
+		tok, digest, meta := buildTurnMeta(s.id)
+		s.mu.Lock()
+		s.parkedCalls = parkedCalls
+		s.awaitingResults = true
+		s.expectedToken = tok
+		s.prefixDigest = digest
+		s.lastUsed = time.Now()
+		s.mu.Unlock()
+
+		if !yield(message.AssistantChunk{
+			BaseChunk:  message.BaseChunk{ID: msgID},
+			Model:      resolvedModel,
+			Metadata:   meta,
+			Done:       true,
+			DoneReason: "tool_calls",
+		}, nil) {
+			onDone(turnResult{errored: true})
+			return false
+		}
+
+		onDone(turnResult{
+			sessionID:    s.id,
+			turnToken:    tok,
+			prefixDigest: digest,
+			parked:       true,
+		})
+		return true
 	}
 
 	for {
@@ -965,6 +1064,9 @@ func (s *cliSession) streamTurn(
 			se := f.Event
 			switch se.Type {
 			case "message_start":
+				// A new assistant message means claude finished every tool
+				// call of the previous one; leftover stashed results are dead.
+				s.closeResultWindow()
 				if se.Message != nil {
 					if se.Message.ID != "" {
 						msgID = se.Message.ID
@@ -1144,6 +1246,24 @@ func (s *cliSession) streamTurn(
 			}
 			if parked != nil {
 				attachToolID(parked)
+				if s.inResultWindow() {
+					// A call from the already-parked assistant message: answer
+					// it from the caller's results instead of parking again.
+					tm := s.takeStashedResult(parked)
+					if tm == nil {
+						tm = missingToolResult(*parked)
+					}
+					r, berr := buildMCPToolResultControlResponse(req.Model, *parked, tm)
+					if berr == nil {
+						berr = s.writeJSONLine(r)
+					}
+					if berr != nil {
+						onDone(turnResult{errored: true})
+						yield(message.AssistantChunk{}, berr)
+						return
+					}
+					continue
+				}
 				// If no stream_event/assistant announced this tool call, emit it now.
 				if len(streamedTools) == 0 {
 					argsBytes, _ := json.Marshal(parked.Args)
@@ -1193,6 +1313,8 @@ func (s *cliSession) streamTurn(
 				}
 			}
 
+			s.closeResultWindow()
+
 			reason := stopReason
 			if reason == "" {
 				reason = "end_turn"
@@ -1226,34 +1348,13 @@ func (s *cliSession) streamTurn(
 			return
 		}
 
-		// If the model paused for tool calls and all expected MCP tools/call
-		// requests have arrived, yield Done=true ("tool_calls") and park.
-		if sawToolStop && expectedToolCalls > 0 && len(parkedCalls) >= expectedToolCalls {
-			tok, digest, meta := buildTurnMeta(s.id)
-			s.mu.Lock()
-			s.parkedCalls = parkedCalls
-			s.expectedToken = tok
-			s.prefixDigest = digest
-			s.lastUsed = time.Now()
-			s.mu.Unlock()
-
-			if !yield(message.AssistantChunk{
-				BaseChunk:  message.BaseChunk{ID: msgID},
-				Model:      resolvedModel,
-				Metadata:   meta,
-				Done:       true,
-				DoneReason: "tool_calls",
-			}, nil) {
-				onDone(turnResult{errored: true})
-				return
-			}
-
-			onDone(turnResult{
-				sessionID:    s.id,
-				turnToken:    tok,
-				prefixDigest: digest,
-				parked:       true,
-			})
+		// Park as soon as the model stops for tool calls: every tool_use block
+		// is complete by message_delta, so the caller has all calls. claude
+		// sends tools/call requests only as it executes each tool (one at a
+		// time for non-read-only tools), so they are not awaited here; later
+		// ones join the parked calls or are answered from stashed results.
+		if sawToolStop && expectedToolCalls > 0 {
+			park()
 			return
 		}
 	}

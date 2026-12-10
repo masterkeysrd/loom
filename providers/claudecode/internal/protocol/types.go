@@ -112,6 +112,19 @@ type JSONRPCError struct {
 type MCPToolsCallParams struct {
 	Name      string         `json:"name"`
 	Arguments map[string]any `json:"arguments"`
+	// Meta carries request metadata; claude sets ToolUseIDMetaKey to the
+	// originating tool_use block ID.
+	Meta map[string]any `json:"_meta,omitempty"`
+}
+
+// ToolUseIDMetaKey is the `_meta` key claude uses to link an MCP tools/call
+// request to the assistant tool_use block that triggered it.
+const ToolUseIDMetaKey = "claudecode/toolUseId"
+
+// ToolUseID returns the originating tool_use block ID, or "" when absent.
+func (p MCPToolsCallParams) ToolUseID() string {
+	id, _ := p.Meta[ToolUseIDMetaKey].(string)
+	return id
 }
 
 // MCPToolDef encodes a tool entry returned from MCP `tools/list`.
@@ -119,6 +132,16 @@ type MCPToolDef struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	InputSchema any    `json:"inputSchema"`
+	// Annotations carries MCP behavior hints; readOnlyHint lets claude run
+	// the tool concurrently with other read-only tools.
+	Annotations *MCPToolAnnotations `json:"annotations,omitempty"`
+}
+
+// MCPToolAnnotations encodes the MCP tool behavior hints claude understands.
+type MCPToolAnnotations struct {
+	ReadOnlyHint    bool `json:"readOnlyHint"`
+	DestructiveHint bool `json:"destructiveHint"`
+	OpenWorldHint   bool `json:"openWorldHint"`
 }
 
 // Frame represents a single NDJSON line emitted by the CLI on stdout.

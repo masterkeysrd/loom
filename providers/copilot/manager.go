@@ -513,7 +513,7 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 			MaxOutputTokens: p.MaxOutputTokens,
 		}}
 		sessionCfg.GitHub.Capi = &copilot.CapiSessionOptions{
-			Enabled: copilot.Bool(false),
+			Enabled: new(false),
 		}
 	}
 	if systemPrompt != "" {

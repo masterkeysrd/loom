@@ -1248,7 +1248,7 @@ func TestCopilotModalityAndCapabilityValidation(t *testing.T) {
 					ID:   "custom-no-vision",
 					Name: "Custom No Vision",
 					Capabilities: copilot.ModelCapabilities{
-						Supports: &copilot.ModelCapabilitiesSupports{Vision: copilot.Bool(false)},
+						Supports: &copilot.ModelCapabilitiesSupports{Vision: new(false)},
 					},
 				},
 			}, nil

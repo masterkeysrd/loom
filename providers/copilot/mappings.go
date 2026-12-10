@@ -564,7 +564,7 @@ func prepareToolResults(model string, toolMsgs []*message.Tool, skipLargeOutput 
 func toToolResult(tm *message.Tool, model string, skipLargeOutput bool) (copilot.ToolResult, error) {
 	var skipLargeOutputPtr *bool
 	if skipLargeOutput {
-		skipLargeOutputPtr = copilot.Bool(true)
+		skipLargeOutputPtr = new(true)
 	}
 	if tm == nil {
 		return copilot.ToolResult{

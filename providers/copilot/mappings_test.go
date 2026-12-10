@@ -206,11 +206,11 @@ func TestMapModelInfoAndQuota(t *testing.T) {
 		ID:   "gpt-5",
 		Name: "GPT-5",
 		Capabilities: copilot.ModelCapabilities{
-			Supports: &copilot.ModelCapabilitiesSupports{Vision: copilot.Bool(true), ReasoningEffort: copilot.Bool(true)},
+			Supports: &copilot.ModelCapabilitiesSupports{Vision: new(true), ReasoningEffort: new(true)},
 			Limits:   &copilot.ModelCapabilitiesLimits{MaxContextWindowTokens: &maxWin, MaxOutputTokens: &maxOut},
 		},
 		SupportedReasoningEfforts: []string{"low", "medium", "high"},
-		DefaultReasoningEffort:    copilot.String("medium"),
+		DefaultReasoningEffort:    new("medium"),
 	})
 
 	if prof.Capabilities.Temperature {
@@ -307,11 +307,11 @@ func TestMapModelInfoStaticEnrichment(t *testing.T) {
 			ID:   testModelID,
 			Name: "Test Model Live",
 			Capabilities: copilot.ModelCapabilities{
-				Supports: &copilot.ModelCapabilitiesSupports{Vision: copilot.Bool(false), ReasoningEffort: copilot.Bool(true)},
+				Supports: &copilot.ModelCapabilitiesSupports{Vision: new(false), ReasoningEffort: new(true)},
 				Limits:   &copilot.ModelCapabilitiesLimits{MaxContextWindowTokens: &maxWin, MaxOutputTokens: &maxOut},
 			},
 			SupportedReasoningEfforts: []string{"low", "high"},
-			DefaultReasoningEffort:    copilot.String("low"),
+			DefaultReasoningEffort:    new("low"),
 		})
 
 		if prof.Name != "Test Model Live" {

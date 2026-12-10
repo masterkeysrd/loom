@@ -20,9 +20,11 @@ type kgMockLLMProvider struct {
 	response string
 }
 
-func (m kgMockLLMProvider) Name() string                            { return "kg-mock-llm" }
-func (m kgMockLLMProvider) ListProfiles() []profile.Profile         { return nil }
-func (m kgMockLLMProvider) GetProfile(string) (profile.Profile, bool) { return profile.Profile{}, false }
+func (m kgMockLLMProvider) Name() string                    { return "kg-mock-llm" }
+func (m kgMockLLMProvider) ListProfiles() []profile.Profile { return nil }
+func (m kgMockLLMProvider) GetProfile(string) (profile.Profile, bool) {
+	return profile.Profile{}, false
+}
 func (m kgMockLLMProvider) SearchProfiles(string) []profile.Profile { return nil }
 func (m kgMockLLMProvider) OverrideProfile(string, profile.Profile) {}
 func (m kgMockLLMProvider) Stream(_ context.Context, _ *llm.Request) (llm.StreamResponse, error) {

@@ -19,8 +19,8 @@ type mockExtractProvider struct {
 	respondFunc func(req *llm.Request) string
 }
 
-func (m *mockExtractProvider) Name() string                      { return "mock-extract" }
-func (m *mockExtractProvider) ListProfiles() []profile.Profile   { return nil }
+func (m *mockExtractProvider) Name() string                    { return "mock-extract" }
+func (m *mockExtractProvider) ListProfiles() []profile.Profile { return nil }
 func (m *mockExtractProvider) GetProfile(string) (profile.Profile, bool) {
 	return profile.Profile{}, false
 }

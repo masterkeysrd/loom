@@ -53,6 +53,47 @@ func TestToTokenMetricsNormalization(t *testing.T) {
 	}
 }
 
+func TestWithLatestPrompt(t *testing.T) {
+	total := &protocol.Usage{
+		InputTokens:              30,
+		OutputTokens:             400,
+		CacheReadInputTokens:     2400000,
+		CacheCreationInputTokens: 9000,
+		ThinkingTokens:           50,
+	}
+	latest := &protocol.Usage{
+		InputTokens:              3,
+		OutputTokens:             1,
+		CacheReadInputTokens:     120000,
+		CacheCreationInputTokens: 500,
+	}
+
+	got := withLatestPrompt(total, latest)
+
+	want := protocol.Usage{
+		InputTokens:              3,
+		OutputTokens:             400,
+		CacheReadInputTokens:     120000,
+		CacheCreationInputTokens: 500,
+		ThinkingTokens:           50,
+	}
+	if *got != want {
+		t.Fatalf("withLatestPrompt = %+v, want %+v", *got, want)
+	}
+
+	if total.CacheReadInputTokens != 2400000 {
+		t.Fatalf("withLatestPrompt mutated the result usage: %+v", *total)
+	}
+
+	if withLatestPrompt(total, nil) != total {
+		t.Fatal("withLatestPrompt without request usage must keep the result usage")
+	}
+
+	if fallback := withLatestPrompt(nil, latest); fallback == nil || *fallback != *latest {
+		t.Fatalf("withLatestPrompt without result usage = %+v, want %+v", fallback, *latest)
+	}
+}
+
 func TestSplitSystemAndConversation(t *testing.T) {
 	msgs := []message.Message{
 		&message.System{Content: message.Content{&message.TextBlock{Text: "Sys 1"}}},

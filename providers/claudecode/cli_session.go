@@ -935,7 +935,17 @@ func (s *cliSession) streamTurn(
 		turnNonce         = fmt.Sprintf("t%d", s.reqSeq.Add(1))
 		agg               = message.NewAssistantAggregator()
 		cs                = initialCompact
+		promptUsage       *protocol.Usage
 	)
+
+	observePrompt := func(parentToolUseID string, u *protocol.Usage) {
+		if parentToolUseID != "" || u == nil {
+			return
+		}
+		if u.InputTokens+u.CacheReadInputTokens+u.CacheCreationInputTokens > 0 {
+			promptUsage = u
+		}
+	}
 
 	emitChunk := func(chunk message.AssistantChunk) bool {
 		aggCopy := chunk
@@ -1068,6 +1078,7 @@ func (s *cliSession) streamTurn(
 				// call of the previous one; leftover stashed results are dead.
 				s.closeResultWindow()
 				if se.Message != nil {
+					observePrompt(f.ParentToolUseID, se.Message.Usage)
 					if se.Message.ID != "" {
 						msgID = se.Message.ID
 					}
@@ -1168,6 +1179,7 @@ func (s *cliSession) streamTurn(
 			if f.Message == nil {
 				continue
 			}
+			observePrompt(f.ParentToolUseID, f.Message.Usage)
 			if f.Message.ID != "" {
 				msgID = f.Message.ID
 			}
@@ -1320,7 +1332,7 @@ func (s *cliSession) streamTurn(
 				reason = "end_turn"
 			}
 			tok, digest, meta := buildTurnMeta(f.SessionID)
-			metrics := toTokenMetrics(f.Usage, f.DurationMS, f.TotalCostUSD)
+			metrics := toTokenMetrics(withLatestPrompt(f.Usage, promptUsage), f.DurationMS, f.TotalCostUSD)
 			s.mu.Lock()
 			s.expectedToken = tok
 			s.prefixDigest = digest

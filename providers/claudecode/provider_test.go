@@ -127,6 +127,24 @@ func runMockClaudeCLI() {
 		_, _ = fmt.Println(string(b))
 		writeMu.Unlock()
 	}
+	emitMessageStart := func(parentToolUseID string, input, cacheRead, cacheWrite int) {
+		emit(map[string]any{
+			"type":               "stream_event",
+			"session_id":         sessionID,
+			"parent_tool_use_id": parentToolUseID,
+			"event": map[string]any{
+				"type": "message_start",
+				"message": map[string]any{
+					"usage": map[string]any{
+						"input_tokens":                input,
+						"output_tokens":               1,
+						"cache_read_input_tokens":     cacheRead,
+						"cache_creation_input_tokens": cacheWrite,
+					},
+				},
+			},
+		})
+	}
 
 	appendLog(fmt.Sprintf("SPAWN session=%s resumed=%v history=%d sys=%q effort=%q mode=%q", sessionID, isResumed, historyCnt, sysPrompt, effort, permMode))
 	if envDump := os.Getenv("MOCK_CLAUDE_ENV_DUMP"); envDump != "" {
@@ -396,6 +414,8 @@ func runMockClaudeCLI() {
 
 				if len(pendingToolIDs) == 0 {
 					reply := fmt.Sprintf("Done after tool (%s): %s", toolName, toolText)
+					emitMessageStart("", 6, 1100, 30)
+					emitMessageStart("toolu_subagent", 900, 500000, 0)
 					emit(map[string]any{
 						"type":       "stream_event",
 						"session_id": sessionID,
@@ -415,8 +435,8 @@ func runMockClaudeCLI() {
 						"usage": map[string]any{
 							"input_tokens":                10,
 							"output_tokens":               20,
-							"cache_read_input_tokens":     150,
-							"cache_creation_input_tokens": 0,
+							"cache_read_input_tokens":     2100,
+							"cache_creation_input_tokens": 50,
 						},
 					})
 				}
@@ -582,6 +602,7 @@ func runMockClaudeCLI() {
 			}
 
 			if strings.Contains(prompt, "USE_TOOL") {
+				emitMessageStart("", 4, 1000, 20)
 				emit(map[string]any{
 					"type":       "stream_event",
 					"session_id": sessionID,
@@ -992,6 +1013,18 @@ func TestProviderGraphAgentToolLoopAndParallelTools(t *testing.T) {
 	final1 := st1.Messages[len(st1.Messages)-1].GetContent().Text()
 	if !strings.Contains(final1, "echo:ping") {
 		t.Fatalf("expected tool result in final answer, got %q", final1)
+	}
+
+	// Result usage sums every request of the CLI query; prompt counters must
+	// come from the final main-thread request so context is not overstated.
+	m1 := st1.Messages[len(st1.Messages)-1].(*message.Assistant).Metrics
+	if m1 == nil ||
+		m1.Tokens.Input != 6+1100+30 ||
+		m1.Tokens.CacheRead != 1100 ||
+		m1.Tokens.CacheWrite != 30 ||
+		m1.Tokens.Output != 20 ||
+		m1.TotalTokens != 6+1100+30+20 {
+		t.Fatalf("tool loop metrics = %+v, want latest prompt with cumulative output", m1)
 	}
 
 	// Parallel tool calls in a single turn.

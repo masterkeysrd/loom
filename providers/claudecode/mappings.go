@@ -345,6 +345,25 @@ func areAllToolResults(msgs []message.Message) ([]*message.Tool, bool) {
 	return out, true
 }
 
+// withLatestPrompt replaces the prompt counters of the result frame's usage,
+// which sums every request of the CLI query, with those of the final request
+// so Input reflects current context occupancy. Output stays cumulative.
+func withLatestPrompt(total, latest *protocol.Usage) *protocol.Usage {
+	if latest == nil {
+		return total
+	}
+
+	merged := *latest
+	if total != nil {
+		merged = *total
+		merged.InputTokens = latest.InputTokens
+		merged.CacheReadInputTokens = latest.CacheReadInputTokens
+		merged.CacheCreationInputTokens = latest.CacheCreationInputTokens
+	}
+
+	return &merged
+}
+
 func toTokenMetrics(u *protocol.Usage, durationMS int64, totalCostUSD float64) *message.TokenMetrics {
 	if u == nil && durationMS <= 0 && totalCostUSD <= 0 {
 		return nil

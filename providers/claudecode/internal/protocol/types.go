@@ -150,6 +150,7 @@ type Frame struct {
 	Subtype              string                  `json:"subtype,omitempty"`
 	Status               string                  `json:"status,omitempty"`
 	SessionID            string                  `json:"session_id,omitempty"`
+	ParentToolUseID      string                  `json:"parent_tool_use_id,omitempty"`
 	Model                string                  `json:"model,omitempty"`
 	RequestID            string                  `json:"request_id,omitempty"`
 	Request              *IncomingControlRequest `json:"request,omitempty"`

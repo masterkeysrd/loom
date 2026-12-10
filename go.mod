@@ -9,10 +9,10 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/lib/pq v1.12.3
-	github.com/microsoft/copilot-sdk/go/v2 v2.0.3
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/microsoft/copilot-sdk/go/v2 v2.0.6
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/ollama/ollama v0.40.19
-	github.com/openai/openai-go/v3 v3.108.0
+	github.com/openai/openai-go/v3 v3.111.0
 	github.com/tidwall/gjson v1.20.7
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0
 	go.opentelemetry.io/otel v1.47.0
@@ -25,10 +25,10 @@ require (
 	go.opentelemetry.io/proto/otlp v1.11.1
 	golang.org/x/net v0.63.0
 	golang.org/x/oauth2 v0.38.0
-	google.golang.org/genai v1.79.1
+	google.golang.org/genai v1.80.0
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (

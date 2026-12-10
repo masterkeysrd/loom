@@ -488,12 +488,16 @@ func buildCopilotTools(defs []tool.Definition, handler copilot.ToolHandler) ([]c
 		if err != nil {
 			return nil, fmt.Errorf("copilot: marshal tool schema for %q: %w", t.Name, err)
 		}
+		// Loom-bound tools are authoritative: the runtime rejects a custom tool
+		// whose name matches a built-in (e.g. "view") unless it explicitly
+		// overrides it, even when built-ins are excluded for the session.
 		out = append(out, copilot.Tool{
-			Name:           t.Name,
-			Description:    t.Description,
-			Parameters:     params,
-			SkipPermission: true,
-			Handler:        handler,
+			Name:                 t.Name,
+			Description:          t.Description,
+			Parameters:           params,
+			OverridesBuiltInTool: true,
+			SkipPermission:       true,
+			Handler:              handler,
 		})
 	}
 	return out, nil

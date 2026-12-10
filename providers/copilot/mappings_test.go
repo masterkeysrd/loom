@@ -150,6 +150,23 @@ func TestBuildToolFilterLists(t *testing.T) {
 	}
 }
 
+func TestBuildCopilotToolsOverridesBuiltIns(t *testing.T) {
+	tools, err := buildCopilotTools([]tool.Definition{{Name: "view"}, {Name: "shell_command"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(tools) != 2 {
+		t.Fatalf("expected 2 tools, got %d", len(tools))
+	}
+
+	for _, tl := range tools {
+		if !tl.OverridesBuiltInTool {
+			t.Fatalf("tool %q must override same-named built-ins", tl.Name)
+		}
+	}
+}
+
 func TestPrefixDigestChangesOnMutations(t *testing.T) {
 	req := &llm.Request{
 		Model: "gpt-5",

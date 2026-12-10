@@ -114,25 +114,100 @@ func validateWireContent(model, role string, content message.Content) error {
 		if block == nil {
 			continue
 		}
-		switch block.(type) {
+		switch b := block.(type) {
 		case *message.TextBlock, *message.ThinkingBlock,
 			*message.ToolCall, *message.ToolCallChunk,
 			*message.ServerToolCall, *message.ServerToolCallChunk, *message.ServerToolResult,
 			*message.ToolReferenceBlock, *message.ToolDefinitionBlock:
 			continue
 		case *message.ImageBlock:
-			return profile.NewUnsupportedModalityError("claudecode", model, profile.ModalityImage, fmt.Sprintf("%s message image blocks are not supported by claudecode CLI wire format", role))
+			if role != string(message.RoleUser) {
+				return profile.NewUnsupportedModalityError("claudecode", model, profile.ModalityImage, fmt.Sprintf("%s message image blocks are not supported by claudecode CLI wire format", role))
+			}
+			if err := validateUserImage(model, b); err != nil {
+				return err
+			}
 		case *message.AudioBlock:
 			return profile.NewUnsupportedModalityError("claudecode", model, profile.ModalityAudio, fmt.Sprintf("%s message audio blocks are not supported by claudecode CLI wire format", role))
 		case *message.VideoBlock:
 			return profile.NewUnsupportedModalityError("claudecode", model, profile.ModalityVideo, fmt.Sprintf("%s message video blocks are not supported by claudecode CLI wire format", role))
 		case *message.DocumentBlock:
-			return profile.NewUnsupportedModalityError("claudecode", model, profile.ModalityPDF, fmt.Sprintf("%s message document blocks are not supported by claudecode CLI wire format", role))
+			if role != string(message.RoleUser) {
+				return profile.NewUnsupportedModalityError("claudecode", model, profile.ModalityPDF, fmt.Sprintf("%s message document blocks are not supported by claudecode CLI wire format", role))
+			}
+			if err := validateUserPDF(model, b); err != nil {
+				return err
+			}
 		default:
 			return fmt.Errorf("claudecode: unsupported content block kind %q in %s message", block.Kind(), role)
 		}
 	}
 	return nil
+}
+
+var supportedImageTypes = []string{"image/png", "image/jpeg", "image/gif", "image/webp"}
+
+// validateUserImage ensures an image can be sent inline as a base64 content block.
+func validateUserImage(model string, img *message.ImageBlock) error {
+	if len(img.Data) == 0 {
+		return profile.NewUnsupportedModalityError(
+			"claudecode", model, profile.ModalityImage,
+			"user image blocks must carry inline data; URL-only images are not supported by claudecode CLI wire format",
+		)
+	}
+
+	if !slices.Contains(supportedImageTypes, img.MIMEType) {
+		return profile.NewUnsupportedModalityError(
+			"claudecode", model, profile.ModalityImage,
+			fmt.Sprintf("user image type %q is not supported; use one of %s",
+				img.MIMEType, strings.Join(supportedImageTypes, ", ")),
+		)
+	}
+
+	return nil
+}
+
+const pdfMIMEType = "application/pdf"
+
+// validateUserPDF ensures a document can be sent inline as a base64 PDF block.
+func validateUserPDF(model string, doc *message.DocumentBlock) error {
+	if len(doc.Data) == 0 {
+		return profile.NewUnsupportedModalityError(
+			"claudecode", model, profile.ModalityPDF,
+			"user document blocks must carry inline data; URL-only documents are not supported by claudecode CLI wire format",
+		)
+	}
+
+	if doc.MIMEType != pdfMIMEType {
+		return profile.NewUnsupportedModalityError(
+			"claudecode", model, profile.ModalityPDF,
+			fmt.Sprintf("user document type %q is not supported; only %s is", doc.MIMEType, pdfMIMEType),
+		)
+	}
+
+	return nil
+}
+
+// userAttachments returns the images and PDF documents of every user message
+// in msgs, in order.
+func userAttachments(msgs []message.Message) []message.Block {
+	var attachments []message.Block
+
+	for _, msg := range msgs {
+		user, ok := msg.(*message.User)
+		if !ok || user == nil {
+			continue
+		}
+
+		for _, block := range user.Content {
+			switch block.(type) {
+			case *message.ImageBlock, *message.DocumentBlock:
+				attachments = append(attachments, block)
+			}
+		}
+	}
+
+	return attachments
 }
 
 func validateWireMessages(model string, msgs []message.Message) error {
@@ -300,6 +375,14 @@ func formatMessagesTranscript(model string, msgs []message.Message) (string, err
 				sb.WriteString("[User]\n")
 			}
 			sb.WriteString(msg.Content.Text())
+			for _, block := range msg.Content {
+				switch block.(type) {
+				case *message.ImageBlock:
+					sb.WriteString("\n[Image attached]")
+				case *message.DocumentBlock:
+					sb.WriteString("\n[Document attached]")
+				}
+			}
 		case *message.Assistant:
 			sb.WriteString("[Assistant]\n")
 			if txt := msg.Content.Text(); txt != "" {

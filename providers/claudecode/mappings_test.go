@@ -280,14 +280,16 @@ func indexOf(s, sub string) int {
 
 func TestWireModalityValidationRejectsSilentDrops(t *testing.T) {
 	mediaCases := []struct {
-		name  string
-		block message.Block
-		want  profile.Modality
+		name       string
+		block      message.Block
+		want       profile.Modality
+		userAllows bool
 	}{
 		{
-			name:  "image bytes",
-			block: &message.ImageBlock{Data: []byte{1, 2, 3}, MIMEType: "image/png"},
-			want:  profile.ModalityImage,
+			name:       "image bytes",
+			block:      &message.ImageBlock{Data: []byte{1, 2, 3}, MIMEType: "image/png"},
+			want:       profile.ModalityImage,
+			userAllows: true,
 		},
 		{
 			name:  "image url",
@@ -310,9 +312,10 @@ func TestWireModalityValidationRejectsSilentDrops(t *testing.T) {
 			want:  profile.ModalityVideo,
 		},
 		{
-			name:  "document pdf",
-			block: &message.DocumentBlock{Data: []byte("%PDF"), MIMEType: "application/pdf"},
-			want:  profile.ModalityPDF,
+			name:       "document pdf",
+			block:      &message.DocumentBlock{Data: []byte("%PDF"), MIMEType: "application/pdf"},
+			want:       profile.ModalityPDF,
+			userAllows: true,
 		},
 		{
 			name:  "document text/plain",
@@ -340,6 +343,14 @@ func TestWireModalityValidationRejectsSilentDrops(t *testing.T) {
 		}
 	}
 
+	assertNoErr := func(t *testing.T, err error) {
+		t.Helper()
+
+		if err != nil {
+			t.Fatalf("expected user image to be accepted, got %v", err)
+		}
+	}
+
 	for _, tc := range mediaCases {
 		t.Run("splitSystemAndConversation/"+tc.name, func(t *testing.T) {
 			_, _, err := splitSystemAndConversation("sonnet", []message.Message{
@@ -352,6 +363,12 @@ func TestWireModalityValidationRejectsSilentDrops(t *testing.T) {
 			_, err := formatUserDeltaPrompt("sonnet", []message.Message{
 				&message.User{Content: message.Content{&message.TextBlock{Text: "hi"}, tc.block}},
 			})
+			if tc.userAllows {
+				assertNoErr(t, err)
+
+				return
+			}
+
 			assertModalityErr(t, err, tc.want)
 		})
 
@@ -359,6 +376,12 @@ func TestWireModalityValidationRejectsSilentDrops(t *testing.T) {
 			_, err := formatMessagesTranscript("sonnet", []message.Message{
 				&message.User{Content: message.Content{tc.block}},
 			})
+			if tc.userAllows {
+				assertNoErr(t, err)
+
+				return
+			}
+
 			assertModalityErr(t, err, tc.want)
 		})
 
@@ -424,5 +447,122 @@ func TestThinkingBlockRemainsLenientOnTranscript(t *testing.T) {
 	}
 	if !containsSubstr(transcript, "a1") || !containsSubstr(transcript, "[ToolCall name=echo id=tc_1") {
 		t.Fatalf("expected assistant text and tool call in transcript, got %q", transcript)
+	}
+}
+
+func TestUserTurnContentWithoutImagesStaysPlainString(t *testing.T) {
+	got := userTurnContent("hello", nil)
+
+	if got != "hello" {
+		t.Fatalf("expected plain string prompt, got %#v", got)
+	}
+}
+
+func TestUserTurnContentSendsImagesBeforeText(t *testing.T) {
+	attachments := []message.Block{
+		&message.ImageBlock{Data: []byte{1, 2, 3}, MIMEType: "image/png"},
+		&message.ImageBlock{Data: []byte{4, 5}, MIMEType: "image/jpeg"},
+		&message.DocumentBlock{Data: []byte{6}, MIMEType: "application/pdf"},
+	}
+
+	raw, err := json.Marshal(userTurnContent("describe these", attachments))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+
+	want := `[` +
+		`{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQID"}},` +
+		`{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"BAU="}},` +
+		`{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"Bg=="}},` +
+		`{"type":"text","text":"describe these"}]`
+	if string(raw) != want {
+		t.Fatalf("unexpected content\n got: %s\nwant: %s", raw, want)
+	}
+}
+
+func TestUserTurnContentOmitsEmptyText(t *testing.T) {
+	raw, err := json.Marshal(userTurnContent("", []message.Block{&message.ImageBlock{Data: []byte{1}, MIMEType: "image/gif"}}))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+
+	if containsSubstr(string(raw), `"type":"text"`) {
+		t.Fatalf("did not expect an empty text part, got %s", raw)
+	}
+}
+
+func TestUserAttachmentsOnlyCollectsUserMessageMedia(t *testing.T) {
+	userImg := &message.ImageBlock{Data: []byte{1}, MIMEType: "image/png"}
+	userPDF := &message.DocumentBlock{Data: []byte{2}, MIMEType: "application/pdf"}
+
+	msgs := []message.Message{
+		&message.User{Content: message.Content{&message.TextBlock{Text: "a"}, userImg, userPDF}},
+		&message.Assistant{Content: message.Content{&message.TextBlock{Text: "b"}}},
+		&message.User{Content: message.Content{&message.TextBlock{Text: "c"}}},
+	}
+
+	got := userAttachments(msgs)
+	if len(got) != 2 || got[0] != userImg || got[1] != userPDF {
+		t.Fatalf("expected the user image then PDF, got %#v", got)
+	}
+}
+
+func TestValidateWireContentRejectsUnsupportedUserDocuments(t *testing.T) {
+	cases := map[string]*message.DocumentBlock{
+		"url only":   {URL: "https://example.com/a.pdf", MIMEType: "application/pdf"},
+		"plain text": {Data: []byte("hi"), MIMEType: "text/plain"},
+		"empty":      {},
+	}
+
+	for name, doc := range cases {
+		t.Run(name, func(t *testing.T) {
+			err := validateWireContent("sonnet", string(message.RoleUser), message.Content{doc})
+			if !errors.Is(err, profile.ErrUnsupportedModality) {
+				t.Fatalf("expected ErrUnsupportedModality, got %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateWireContentRejectsUnsupportedUserImageTypes(t *testing.T) {
+	err := validateWireContent("sonnet", string(message.RoleUser), message.Content{
+		&message.ImageBlock{Data: []byte{1}, MIMEType: "image/bmp"},
+	})
+
+	if !errors.Is(err, profile.ErrUnsupportedModality) {
+		t.Fatalf("expected ErrUnsupportedModality for image/bmp, got %v", err)
+	}
+}
+
+func TestValidateWireContentRejectsImagesOutsideUserMessages(t *testing.T) {
+	contents := map[string]message.Content{
+		"image":    {&message.ImageBlock{Data: []byte{1}, MIMEType: "image/png"}},
+		"document": {&message.DocumentBlock{Data: []byte{1}, MIMEType: "application/pdf"}},
+	}
+
+	for kind, content := range contents {
+		for _, role := range []message.Role{message.RoleAssistant, message.RoleTool, message.RoleSystem} {
+			err := validateWireContent("sonnet", string(role), content)
+			if !errors.Is(err, profile.ErrUnsupportedModality) {
+				t.Fatalf("expected %s %s to be rejected, got %v", role, kind, err)
+			}
+		}
+	}
+}
+
+func TestFormatMessagesTranscriptMarksUserImages(t *testing.T) {
+	transcript, err := formatMessagesTranscript("sonnet", []message.Message{
+		&message.User{Content: message.Content{
+			&message.TextBlock{Text: "look"},
+			&message.ImageBlock{Data: []byte{1}, MIMEType: "image/png"},
+		}},
+		&message.Assistant{Content: message.Content{&message.TextBlock{Text: "seen"}}},
+	})
+	if err != nil {
+		t.Fatalf("formatMessagesTranscript: %v", err)
+	}
+
+	if !containsSubstr(transcript, "[Image attached]") {
+		t.Fatalf("expected image marker in transcript, got %q", transcript)
 	}
 }

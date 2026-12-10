@@ -1860,7 +1860,7 @@ func TestProviderModalityAndCapabilityValidation(t *testing.T) {
 				name:  "user image on rich profile",
 				model: "rich-profile",
 				msgs: []message.Message{
-					&message.User{Content: message.Content{&message.ImageBlock{Data: []byte("png"), MIMEType: "image/png"}}},
+					&message.User{Content: message.Content{&message.ImageBlock{URL: "https://example.com/a.png"}}},
 				},
 				want: profile.ModalityImage,
 			},
@@ -1868,7 +1868,7 @@ func TestProviderModalityAndCapabilityValidation(t *testing.T) {
 				name:  "user document on rich profile",
 				model: "rich-profile",
 				msgs: []message.Message{
-					&message.User{Content: message.Content{&message.DocumentBlock{Data: []byte("%PDF"), MIMEType: "application/pdf"}}},
+					&message.User{Content: message.Content{&message.DocumentBlock{Data: []byte("hello"), MIMEType: "text/plain"}}},
 				},
 				want: profile.ModalityPDF,
 			},

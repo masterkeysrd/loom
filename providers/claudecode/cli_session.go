@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -676,15 +677,54 @@ func (s *cliSession) waitExitError(prefix string) error {
 	return errors.New(prefix)
 }
 
-func (s *cliSession) sendUserTurn(prompt string) error {
+func (s *cliSession) sendUserTurn(prompt string, attachments []message.Block) error {
 	return s.writeJSONLine(protocol.UserInput{
 		Type:      "user",
 		SessionID: s.id,
 		Message: protocol.UserMessage{
 			Role:    "user",
-			Content: prompt,
+			Content: userTurnContent(prompt, attachments),
 		},
 	})
+}
+
+// userTurnContent returns the prompt verbatim when there are no attachments,
+// and otherwise a content array holding the attached images and PDF documents
+// followed by the prompt text.
+func userTurnContent(prompt string, attachments []message.Block) any {
+	if len(attachments) == 0 {
+		return prompt
+	}
+
+	parts := make([]protocol.ContentPart, 0, len(attachments)+1)
+	for _, attachment := range attachments {
+		switch b := attachment.(type) {
+		case *message.ImageBlock:
+			parts = append(parts, protocol.ContentPart{
+				Type: "image",
+				Source: &protocol.MediaSource{
+					Type:      "base64",
+					MediaType: b.MIMEType,
+					Data:      base64.StdEncoding.EncodeToString(b.Data),
+				},
+			})
+		case *message.DocumentBlock:
+			parts = append(parts, protocol.ContentPart{
+				Type: "document",
+				Source: &protocol.MediaSource{
+					Type:      "base64",
+					MediaType: b.MIMEType,
+					Data:      base64.StdEncoding.EncodeToString(b.Data),
+				},
+			})
+		}
+	}
+
+	if prompt != "" {
+		parts = append(parts, protocol.ContentPart{Type: "text", Text: prompt})
+	}
+
+	return parts
 }
 
 func (s *cliSession) sendToolResults(model string, toolMsgs []*message.Tool) error {
@@ -845,7 +885,7 @@ func handleSystemCompactionFrame(ctx context.Context, sessionID string, f protoc
 // until the compaction turn completes, emitting stream compaction events.
 func (s *cliSession) runCompactTurn(ctx context.Context, ch chan readEvent, instructions string) (compactState, error) {
 	var cs compactState
-	if err := s.sendUserTurn(formatCompactPrompt(instructions)); err != nil {
+	if err := s.sendUserTurn(formatCompactPrompt(instructions), nil); err != nil {
 		return cs, err
 	}
 

@@ -18,6 +18,20 @@ type UserMessage struct {
 	Content any    `json:"content"`
 }
 
+// ContentPart is one text, image, or document block of a structured [UserMessage] content array.
+type ContentPart struct {
+	Type   string       `json:"type"`
+	Text   string       `json:"text,omitempty"`
+	Source *MediaSource `json:"source,omitempty"`
+}
+
+// MediaSource is the inline base64 payload of an image or document [ContentPart].
+type MediaSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
+}
+
 // ControlRequest represents an outgoing `control_request` frame written to stdin.
 type ControlRequest struct {
 	Type      string          `json:"type"`

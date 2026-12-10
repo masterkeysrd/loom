@@ -257,7 +257,7 @@ func (m *sessionManager) dispatchUserOrCompact(
 	cs := initialCompact
 	if len(deltaMsgs) == 0 && ext.Compact {
 		prompt := formatCompactPrompt(ext.CompactInstructions)
-		if err := sess.sendUserTurn(prompt); err != nil {
+		if err := sess.sendUserTurn(prompt, nil); err != nil {
 			return "", cs, err
 		}
 		return prompt, cs, nil
@@ -275,7 +275,7 @@ func (m *sessionManager) dispatchUserOrCompact(
 	if err != nil {
 		return "", cs, err
 	}
-	if err := sess.sendUserTurn(prompt); err != nil {
+	if err := sess.sendUserTurn(prompt, userAttachments(deltaMsgs)); err != nil {
 		return "", cs, err
 	}
 	return prompt, cs, nil
@@ -482,7 +482,7 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 		m.retireSession(sess)
 		return nil, err
 	}
-	if err := sess.sendUserTurn(prompt); err != nil {
+	if err := sess.sendUserTurn(prompt, userAttachments(convMessages)); err != nil {
 		sess.endTurn(ch)
 		m.retireSession(sess)
 		return nil, err

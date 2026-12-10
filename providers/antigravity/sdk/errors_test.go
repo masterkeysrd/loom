@@ -75,8 +75,7 @@ func TestEndpointAPIErrors(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("CountTokens() error = %v, want context.Canceled", err)
 		}
-		var api *APIError
-		if errors.As(err, &api) {
+		if api, ok := errors.AsType[*APIError](err); ok {
 			t.Errorf("cancellation was reported as an API error: %v", api)
 		}
 	})

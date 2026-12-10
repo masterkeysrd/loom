@@ -208,7 +208,7 @@ type GroundingWeb struct {
 }
 
 type GroundingSupport struct {
-	Segment               GroundingSegment `json:"segment,omitempty"`
+	Segment               GroundingSegment `json:"segment"`
 	GroundingChunkIndices []*int           `json:"groundingChunkIndices,omitempty"`
 }
 

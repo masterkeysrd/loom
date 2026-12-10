@@ -307,7 +307,7 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 		}
 
 		if err := stream.Err(); err != nil {
-			yield(message.AssistantChunk{}, fmt.Errorf("stream error: %w", err))
+			yield(message.AssistantChunk{}, classifyError(p.Name(), request.Model, fmt.Errorf("stream error: %w", err)))
 		}
 	}, nil
 }

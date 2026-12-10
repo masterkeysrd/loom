@@ -321,6 +321,10 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 					return
 				}
 			case "response.failed":
+				if overflow := classifyErrorCode(provider, string(params.Model), string(event.Response.Error.Code), event.Response.Error.Message); overflow != nil {
+					yield(message.AssistantChunk{}, overflow)
+					return
+				}
 				if requireCompletion {
 					yield(message.AssistantChunk{}, fmt.Errorf("%s: response failed (%s): %s", provider, event.Response.Error.Code, event.Response.Error.Message))
 					return
@@ -331,6 +335,10 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 					return
 				}
 			case "error":
+				if overflow := classifyErrorCode(provider, string(params.Model), event.Code, event.Message); overflow != nil {
+					yield(message.AssistantChunk{}, overflow)
+					return
+				}
 				if requireCompletion {
 					yield(message.AssistantChunk{}, fmt.Errorf("%s: response error (%s): %s", provider, event.Code, event.Message))
 					return
@@ -339,7 +347,7 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 		}
 
 		if err := respStream.Err(); err != nil {
-			yield(message.AssistantChunk{}, fmt.Errorf("stream error: %w", err))
+			yield(message.AssistantChunk{}, classifyError(provider, string(params.Model), fmt.Errorf("stream error: %w", err)))
 		} else if requireCompletion {
 			yield(message.AssistantChunk{}, fmt.Errorf("%s: stream ended without response.completed", provider))
 		} else {

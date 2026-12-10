@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -329,8 +330,8 @@ func cloneEnv(env []string) []string {
 
 func envLookup(env []string, key string) (string, bool) {
 	prefix := key + "="
-	for i := len(env) - 1; i >= 0; i-- {
-		if val, ok := strings.CutPrefix(env[i], prefix); ok {
+	for _, e := range slices.Backward(env) {
+		if val, ok := strings.CutPrefix(e, prefix); ok {
 			return val, true
 		}
 	}

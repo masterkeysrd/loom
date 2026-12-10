@@ -945,12 +945,8 @@ func (s *copilotSession) streamTurn(
 			emitCompactionComplete(d)
 
 		case *copilot.SessionErrorData:
-			errMsg := d.Message
-			if errMsg == "" {
-				errMsg = d.ErrorType
-			}
 			onDone(turnResult{errored: true})
-			yield(message.AssistantChunk{}, fmt.Errorf("copilot: %s", errMsg))
+			yield(message.AssistantChunk{}, sessionErrorToError(d))
 			return true, true
 
 		case *copilot.AbortData:

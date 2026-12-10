@@ -15,6 +15,7 @@ The `llm` package provides a provider-agnostic abstraction for interacting with 
 | `CacheManager` | Optional interface for managing long-lived context caches (e.g., Google Gemini). |
 | `IdleMessageNotifier` | Optional interface for stateful providers to push unsolicited idle `message.Message` events (`OnIdleMessage`). |
 | `OutOfSyncError` | Typed error returned when a stateful provider's session drifts from `Request.Messages` (`Messages` carries reconciled history). |
+| `ContextOverflowError` | Typed error (matches `llm.ErrContextOverflow`) returned when a request does not fit the model's context window. |
 
 ## Supported Providers & Configuration
 
@@ -201,6 +202,36 @@ The `llm` package includes an interface for token counting, which is essential f
 counter := provider.(llm.TokenCounter)
 count, _ := counter.CountTokens(ctx, messages)
 ```
+
+## Context Overflow (`llm.ErrContextOverflow`)
+
+When a conversation does not fit the model's context window, providers return a `*llm.ContextOverflowError`. Match it with `errors.Is` or `llm.IsContextOverflow`, and inspect details with `errors.As`. The error wraps the original provider error. Overflow is deterministic, so retrying the same request cannot succeed: trim, summarize, or drop tools instead.
+
+```go
+resp, err := model.Invoke(ctx, history)
+if llm.IsContextOverflow(err) {
+    var overflow *llm.ContextOverflowError
+    _ = errors.As(err, &overflow) // Provider, Model, InputTokens/MaxTokens (0 if unknown), Estimated
+    // Compact history and resubmit
+}
+```
+
+Providers only classify an error as overflow when the upstream API gives a **structured** signal. Free-form error text is never matched, because vendors change wording without notice.
+
+| Provider | Detected from |
+|---|---|
+| OpenAI (Chat & Responses), Codex | Error code `context_length_exceeded` (HTTP error, `response.failed`, or stream `error` event) |
+| Anthropic | Stop reason `model_context_window_exceeded` (output hit the window; partial output is delivered first) |
+| GitHub Copilot | Session error category `context_limit` |
+| Gemini, Ollama, Antigravity, Claude Code, typesafe | No documented signal; the raw provider error is returned |
+
+Anthropic reports input that is already too long as a generic `400 invalid_request_error` with no dedicated code, and Ollama silently truncates, so neither raises overflow on its own. For these providers, and any other, opt in to a local pre-flight check:
+
+```go
+model = model.WithMiddleware(llm.ContextOverflowMiddleware(nil)) // nil uses ApproximateTokenCounter
+```
+
+The middleware rejects a request before sending when the estimated message tokens exceed `ModelConfig.ContextWindow` (`Estimated` is set on the error). It is skipped when no context window is configured, and tool definitions are not counted, so treat it as a guard rather than a guarantee.
 
 ## Quota & Rate Limit Inspection
 

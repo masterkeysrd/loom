@@ -53,3 +53,18 @@ model = model.WithMiddleware(llm.InlineToolsMiddleware(&llm.InlineToolsOptions{
 ```
 
 When used with providers that don't natively support deferred or inline tools (e.g. Ollama or Gemini), these middlewares strip matching tools from initial `req.Tools`, expand `ToolReferenceBlock` and `ToolDefinitionBlock` references into full schemas, and coerce stringified arguments returned by models into typed JSON schema values. See the [Tools Guide](../tools.md#6-deferred-tools-tool-search--dynamic-tool-injection) for more details.
+
+## Context overflow guard (`llm.ContextOverflowMiddleware`)
+
+Some providers report no structured signal when a request exceeds the context window (Anthropic input overflow, Gemini, Ollama). This opt-in middleware checks the estimated message size against `ModelConfig.ContextWindow` before the request is sent and returns a `*llm.ContextOverflowError` (matching `llm.ErrContextOverflow`, with `Estimated` set) instead of calling the provider.
+
+```go
+model = model.WithMiddleware(llm.ContextOverflowMiddleware(nil)) // nil uses ApproximateTokenCounter
+
+_, err := model.Invoke(ctx, history)
+if llm.IsContextOverflow(err) {
+    // Trim or summarize history, then retry
+}
+```
+
+Pass a custom `llm.TokenCounter` for exact counts. The check is skipped when no context window is configured and does not count tool definitions. See the [llm package README](../../../llm/README.md#context-overflow-llmerrcontextoverflow) for which providers raise overflow natively.

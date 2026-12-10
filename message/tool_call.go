@@ -46,8 +46,7 @@ func (e *ToolCallArgsError) Unwrap() error { return e.Err }
 // the underlying error carries no position. For truncated input the offset is
 // the length of RawArgs.
 func (e *ToolCallArgsError) Offset() int {
-	var syntax *json.SyntaxError
-	if errors.As(e.Err, &syntax) {
+	if syntax, ok := errors.AsType[*json.SyntaxError](e.Err); ok {
 		return int(syntax.Offset)
 	}
 

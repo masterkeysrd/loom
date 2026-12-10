@@ -177,6 +177,14 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 					return
 				}
 			}
+			if isContextWindowStop(event) {
+				yield(message.AssistantChunk{}, &llm.ContextOverflowError{
+					Provider: p.Name(),
+					Model:    request.Model,
+					Err:      errContextWindowStop,
+				})
+				return
+			}
 		}
 
 		if stream.Err() != nil {

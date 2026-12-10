@@ -141,6 +141,14 @@ func (a *AssistantAggregator) annotateText(update *TextAnnotationChunk) error {
 	return nil
 }
 
+// restartsToolCall reports whether an incoming chunk starts a different tool
+// call than the one already accumulated at the same index. This happens when a
+// provider re-streams a message after an aborted attempt: the stale partial
+// arguments must be discarded rather than concatenated with the new ones.
+func restartsToolCall(currentID, incomingID string) bool {
+	return currentID != "" && incomingID != "" && currentID != incomingID
+}
+
 func (a *AssistantAggregator) upsert(incoming Block) {
 	switch incoming := incoming.(type) {
 	case *TextBlock:
@@ -163,21 +171,45 @@ func (a *AssistantAggregator) upsert(incoming Block) {
 		}
 		a.blocks = append(a.blocks, CloneBlock(incoming))
 	case *ToolCallChunk:
-		for _, v := range slices.Backward(a.blocks) {
-			if pt, ok := v.(*ToolCallChunk); ok && pt.Index == incoming.Index {
-				pt.Aggregate(incoming)
+		for i, v := range slices.Backward(a.blocks) {
+			pt, ok := v.(*ToolCallChunk)
+			if !ok || pt.Index != incoming.Index {
+				continue
+			}
+
+			if restartsToolCall(pt.ID, incoming.ID) {
+				fresh := &ToolCallChunk{Index: incoming.Index}
+				fresh.Aggregate(incoming)
+				a.blocks[i] = fresh
+
 				return
 			}
+
+			pt.Aggregate(incoming)
+
+			return
 		}
 		pt := &ToolCallChunk{Index: incoming.Index}
 		pt.Aggregate(incoming)
 		a.blocks = append(a.blocks, pt)
 	case *ServerToolCallChunk:
-		for _, v := range slices.Backward(a.blocks) {
-			if pt, ok := v.(*ServerToolCallChunk); ok && pt.Index == incoming.Index {
-				pt.Aggregate(incoming)
+		for i, v := range slices.Backward(a.blocks) {
+			pt, ok := v.(*ServerToolCallChunk)
+			if !ok || pt.Index != incoming.Index {
+				continue
+			}
+
+			if restartsToolCall(pt.ID, incoming.ID) {
+				fresh := &ServerToolCallChunk{Index: incoming.Index}
+				fresh.Aggregate(incoming)
+				a.blocks[i] = fresh
+
 				return
 			}
+
+			pt.Aggregate(incoming)
+
+			return
 		}
 		pt := &ServerToolCallChunk{Index: incoming.Index}
 		pt.Aggregate(incoming)

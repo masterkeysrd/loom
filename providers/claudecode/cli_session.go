@@ -1068,7 +1068,9 @@ func (s *cliSession) streamTurn(
 			handleSystemCompactionFrame(ctx, s.id, f, &cs)
 
 		case "stream_event":
-			if f.Event == nil {
+			// Nested (sub-agent) frames reuse block indexes of the main
+			// message; merging them would corrupt its tool-call arguments.
+			if f.Event == nil || f.ParentToolUseID != "" {
 				continue
 			}
 			se := f.Event
@@ -1077,6 +1079,13 @@ func (s *cliSession) streamTurn(
 				// A new assistant message means claude finished every tool
 				// call of the previous one; leftover stashed results are dead.
 				s.closeResultWindow()
+
+				// A message that restarts before any tool_use stop was
+				// aborted and re-streamed; forget its partial tool calls.
+				if !sawToolStop {
+					streamedTools = nil
+					expectedToolCalls = 0
+				}
 				if se.Message != nil {
 					observePrompt(f.ParentToolUseID, se.Message.Usage)
 					if se.Message.ID != "" {

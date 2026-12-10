@@ -848,3 +848,53 @@ func TestContentServerToolJSONRoundTrip(t *testing.T) {
 		t.Errorf("decoded block 4 args/extras: got %#v", tc)
 	}
 }
+
+func TestAggregatorReplacesToolCallRestartedAtSameIndex(t *testing.T) {
+	chunks := []*AssistantChunk{
+		{Content: []Block{&ToolCallChunk{Index: 1, ID: "first", Name: "bash"}}},
+		{Content: []Block{&ToolCallChunk{Index: 1, ArgsChunk: `{"command": "cd /x && grep -n `}}},
+		{Content: []Block{&ToolCallChunk{Index: 1, ID: "second", Name: "bash"}}},
+		{Content: []Block{&ToolCallChunk{Index: 1, ArgsChunk: `{"command": "ls"}`}}},
+	}
+
+	agg := NewAssistantAggregator()
+	for _, chunk := range chunks {
+		agg.Add(chunk)
+	}
+
+	blocks, err := agg.GetBlocks()
+	if err != nil {
+		t.Fatalf("GetBlocks failed: %v", err)
+	}
+
+	if len(blocks) != 1 {
+		t.Fatalf("expected 1 block, got %d", len(blocks))
+	}
+
+	call, ok := blocks[0].(*ToolCall)
+	if !ok || call.ID != "second" || call.Args["command"] != "ls" {
+		t.Fatalf("unexpected block: %#v", blocks[0])
+	}
+}
+
+func TestAggregatorReplacesServerToolCallRestartedAtSameIndex(t *testing.T) {
+	chunks := []*AssistantChunk{
+		{Content: []Block{&ServerToolCallChunk{Index: 0, ID: "first", Name: "web_search", ArgsChunk: `{"q": "ab`}}},
+		{Content: []Block{&ServerToolCallChunk{Index: 0, ID: "second", Name: "web_search", ArgsChunk: `{"q": "x"}`}}},
+	}
+
+	agg := NewAssistantAggregator()
+	for _, chunk := range chunks {
+		agg.Add(chunk)
+	}
+
+	blocks, err := agg.GetBlocks()
+	if err != nil {
+		t.Fatalf("GetBlocks failed: %v", err)
+	}
+
+	call, ok := blocks[0].(*ServerToolCall)
+	if len(blocks) != 1 || !ok || call.ID != "second" || call.Args["q"] != "x" {
+		t.Fatalf("unexpected blocks: %#v", blocks)
+	}
+}

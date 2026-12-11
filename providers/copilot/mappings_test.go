@@ -123,6 +123,44 @@ func TestSplitSystemAndConversation(t *testing.T) {
 	}
 }
 
+func TestTranscriptPreambleFramesReplayedHistory(t *testing.T) {
+	prompt, _, err := formatMessagesTranscript("gpt-5", []message.Message{
+		message.NewUser(&message.TextBlock{Text: "turn 1"}),
+		&message.Assistant{
+			Content: message.Content{
+				&message.TextBlock{Text: "answer 1"},
+				&message.ToolCall{ID: "c1", Name: "edit", Args: map[string]any{"path": "a.go"}},
+			},
+		},
+		&message.Tool{ToolCallID: "c1", Name: "edit", Content: message.Content{&message.TextBlock{Text: "ok"}}},
+		message.NewUser(&message.TextBlock{Text: "turn 2"}),
+	})
+	if err != nil {
+		t.Fatalf("formatMessagesTranscript: %v", err)
+	}
+
+	if !strings.HasPrefix(prompt, transcriptPreamble) {
+		t.Fatalf("expected replayed transcript to start with anti-echo preamble, got %q", prompt[:min(len(prompt), 120)])
+	}
+
+	for _, marker := range []string{"[User]", "[Assistant]", "[ToolCall name=edit", "[ToolResult name=edit"} {
+		if !strings.Contains(prompt, marker) {
+			t.Fatalf("expected transcript body to contain %s, got %q", marker, prompt)
+		}
+	}
+
+	// The single-user fast path must stay byte-identical: no preamble, no markers.
+	single, _, err := formatMessagesTranscript("gpt-5", []message.Message{
+		message.NewUser(&message.TextBlock{Text: "hello"}),
+	})
+	if err != nil {
+		t.Fatalf("formatMessagesTranscript single user: %v", err)
+	}
+	if single != "hello" {
+		t.Fatalf("expected single user prompt unchanged, got %q", single)
+	}
+}
+
 func TestBuildToolFilterLists(t *testing.T) {
 	avail, excl := buildToolFilterLists(nil, nil)
 	if avail == nil || len(avail) != 0 {

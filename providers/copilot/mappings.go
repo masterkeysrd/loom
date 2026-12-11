@@ -332,6 +332,13 @@ func formatUserDeltaPrompt(model string, msgs []message.Message) (string, []copi
 	return formatMessagesTranscript(model, msgs)
 }
 
+// transcriptPreamble frames replayed history as context so the model answers
+// the final user turn instead of continuing the marker-format transcript.
+const transcriptPreamble = `[Conversation history]
+The text below replays prior conversation history, including assistant tool calls and tool results, as context only.
+The markers [User], [Assistant], [System], [ToolCall ...] and [ToolResult ...] are formatting artifacts of this replay.
+Never reproduce these markers or continue the transcript; respond normally as the assistant to the final user message.`
+
 func formatMessagesTranscript(model string, msgs []message.Message) (string, []copilot.Attachment, error) {
 	if len(msgs) == 1 {
 		if u, ok := msgs[0].(*message.User); ok {
@@ -344,6 +351,9 @@ func formatMessagesTranscript(model string, msgs []message.Message) (string, []c
 	}
 
 	var sb strings.Builder
+	sb.WriteString(transcriptPreamble)
+	sb.WriteString("\n\n")
+
 	var attachments []copilot.Attachment
 	for i, m := range msgs {
 		if m == nil {

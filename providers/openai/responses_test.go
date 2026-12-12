@@ -581,8 +581,8 @@ func TestShouldUseResponsesAPI(t *testing.T) {
 		t.Errorf("expected gpt-6 with tools to auto-route to Responses API")
 	}
 
-	// 8b. Model-based auto-routing: gpt-6.2 family (astra/sol) with tools
-	for _, m := range []string{"gpt-6.2-astra", "gpt-6.2-sol"} {
+	// 8b. Model-based auto-routing: gpt-6.2+ family (astra/sol) with tools
+	for _, m := range []string{"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"} {
 		reqNoTools := &llm.Request{Model: m}
 		use, _ := defaultProv.shouldUseResponsesAPI(reqNoTools)
 		if use {
@@ -597,6 +597,22 @@ func TestShouldUseResponsesAPI(t *testing.T) {
 		if !use {
 			t.Errorf("expected %s with tools to auto-route to Responses API", m)
 		}
+	}
+
+	// 8c. Audio-capable GPT-6 models with tools stay on the Responses API
+	reqAudioWithTools := &llm.Request{
+		Model: "gpt-6.3-astra",
+		Messages: []message.Message{
+			message.NewUser(&message.AudioBlock{Data: []byte("wav"), MIMEType: "audio/wav"}),
+		},
+		Tools: []tool.Definition{{Name: "test_tool"}},
+	}
+	use, _ = defaultProv.shouldUseResponsesAPI(reqAudioWithTools)
+	if !use {
+		t.Errorf("expected gpt-6.3-astra audio with tools to use Responses API")
+	}
+	if _, err := EncodeResponsesRequest(reqAudioWithTools, ResponsesOptions{}, responses.EasyInputMessageRoleSystem); err != nil {
+		t.Fatalf("expected gpt-6.3-astra audio with tools to encode for Responses API: %v", err)
 	}
 
 	// 9. Explicit provider-level APIModeChatCompletions overrides model preference
@@ -1480,8 +1496,9 @@ func TestModalityValidation_ResponsesAPIWire(t *testing.T) {
 		name  string
 		block message.Block
 	}{
-		{"audio", &message.AudioBlock{Data: []byte("aud"), MIMEType: "audio/wav"}},
 		{"video", &message.VideoBlock{Data: []byte("vid"), MIMEType: "video/mp4"}},
+		{"empty_audio", &message.AudioBlock{}},
+		{"audio_url_only", &message.AudioBlock{URL: "https://example.com/audio.wav"}},
 		{"empty_image", &message.ImageBlock{}},
 		{"empty_document", &message.DocumentBlock{}},
 	}
@@ -1501,7 +1518,7 @@ func TestModalityValidation_ResponsesAPIWire(t *testing.T) {
 	}
 
 	t.Run("user_audio_alongside_tool_reference", func(t *testing.T) {
-		_, err := EncodeResponsesRequest(&llm.Request{
+		params, err := EncodeResponsesRequest(&llm.Request{
 			Model: "gpt-5.4",
 			Messages: []message.Message{
 				message.NewUser(
@@ -1510,8 +1527,16 @@ func TestModalityValidation_ResponsesAPIWire(t *testing.T) {
 				),
 			},
 		}, ResponsesOptions{}, responses.EasyInputMessageRoleSystem)
-		if !errors.Is(err, profile.ErrUnsupportedModality) {
-			t.Fatalf("expected ErrUnsupportedModality even with ToolReferenceBlock, got %v", err)
+		if err != nil {
+			t.Fatalf("expected audio alongside ToolReferenceBlock to succeed, got %v", err)
+		}
+		raw, err := json.Marshal(params.Input.OfInputItemList[0])
+		if err != nil {
+			t.Fatalf("failed to marshal encoded audio input: %v", err)
+		}
+		if !bytes.Contains(raw, []byte(`"type":"input_audio"`)) ||
+			!bytes.Contains(raw, []byte(`"data":"`+base64.StdEncoding.EncodeToString([]byte("aud"))+`"`)) {
+			t.Fatalf("expected encoded Responses audio item, got %s", raw)
 		}
 	})
 

@@ -14,6 +14,7 @@ import (
 	"github.com/masterkeysrd/loom/stream"
 	"github.com/masterkeysrd/loom/tool"
 	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/openai/openai-go/v3/shared"
 	"go.opentelemetry.io/otel/attribute"
@@ -847,10 +848,6 @@ func extractResponseID(msg message.Message) string {
 	return msg.GetID()
 }
 
-func toResponseUserInputItem(m *message.User) (responses.ResponseInputItemUnionParam, error) {
-	return toResponseUserInputItemWithModel("", m)
-}
-
 func toResponseUserInputItemWithModel(model string, m *message.User) (responses.ResponseInputItemUnionParam, error) {
 	var contentList []responses.ResponseInputContentUnionParam
 	for _, block := range m.Content {
@@ -877,7 +874,21 @@ func toResponseUserInputItemWithModel(model string, m *message.User) (responses.
 				},
 			})
 		case *message.AudioBlock:
-			return responses.ResponseInputItemUnionParam{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityAudio, "openai responses API user messages do not support audio inputs")
+			if b == nil || len(b.Data) == 0 {
+				return responses.ResponseInputItemUnionParam{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityAudio, "audio block is empty or URL-only: Responses API requires inline audio data")
+			}
+			format := "wav"
+			if strings.Contains(b.MIMEType, "mp3") || strings.Contains(b.MIMEType, "mpeg") {
+				format = "mp3"
+			}
+			contentList = append(contentList, param.Override[responses.ResponseInputContentUnionParam](
+				responses.ResponseInputAudioParam{
+					InputAudio: responses.ResponseInputAudioInputAudioParam{
+						Data:   base64.StdEncoding.EncodeToString(b.Data),
+						Format: format,
+					},
+				},
+			))
 		case *message.VideoBlock:
 			return responses.ResponseInputItemUnionParam{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityVideo, "openai responses API does not support video inputs")
 		case *message.DocumentBlock:

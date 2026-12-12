@@ -239,199 +239,6 @@ var staticProfiles = map[string]profile.Profile{
 			CacheWrite: 0,
 		},
 	},
-	"gpt-5": {
-		ID:          "gpt-5",
-		Name:        "GPT-5",
-		Description: "Original GPT-5 workhorse for reasoning, coding, writing, and tool workflows",
-		Family:      "gpt",
-		Knowledge:   "2024-09-30",
-		ReleaseDate: "2025-08-07",
-		LastUpdated: "2025-08-07",
-		Capabilities: profile.Capabilities{
-			Completion:  true,
-			Decision:    false,
-			Embedding:   false,
-			Attachment:  true,
-			Reasoning:   true,
-			ToolCall:    true,
-			Temperature: false,
-			ReasoningOptions: []profile.ReasoningOption{
-				{
-					Type: "effort",
-					Values: []string{
-						"minimal",
-						"low",
-						"medium",
-						"high",
-					},
-				},
-			},
-		},
-		Limits: profile.Limits{
-			Context: 400000,
-			Output:  128000,
-		},
-		Modalities: profile.Modalities{
-			Inputs: []profile.Modality{
-				profile.ModalityText,
-				profile.ModalityImage,
-			},
-			Outputs: []profile.Modality{
-				profile.ModalityText,
-			},
-		},
-		OpenWeights: false,
-		Pricing: profile.Pricing{
-			Input:      1.25,
-			Output:     10,
-			CacheRead:  0.125,
-			CacheWrite: 0,
-		},
-	},
-	"gpt-5-mini": {
-		ID:          "gpt-5-mini",
-		Name:        "GPT-5 Mini",
-		Description: "Small GPT-5 for responsive agents, coding help, and everyday automation",
-		Family:      "gpt-mini",
-		Knowledge:   "2024-05-31",
-		ReleaseDate: "2025-08-07",
-		LastUpdated: "2025-08-07",
-		Capabilities: profile.Capabilities{
-			Completion:  true,
-			Decision:    false,
-			Embedding:   false,
-			Attachment:  true,
-			Reasoning:   true,
-			ToolCall:    true,
-			Temperature: false,
-			ReasoningOptions: []profile.ReasoningOption{
-				{
-					Type: "effort",
-					Values: []string{
-						"minimal",
-						"low",
-						"medium",
-						"high",
-					},
-				},
-			},
-		},
-		Limits: profile.Limits{
-			Context: 400000,
-			Output:  128000,
-		},
-		Modalities: profile.Modalities{
-			Inputs: []profile.Modality{
-				profile.ModalityText,
-				profile.ModalityImage,
-			},
-			Outputs: []profile.Modality{
-				profile.ModalityText,
-			},
-		},
-		OpenWeights: false,
-		Pricing: profile.Pricing{
-			Input:      0.25,
-			Output:     2,
-			CacheRead:  0.025,
-			CacheWrite: 0,
-		},
-	},
-	"gpt-5-nano": {
-		ID:          "gpt-5-nano",
-		Name:        "GPT-5 Nano",
-		Description: "Tiny GPT-5 lane for routing, extraction, classification, and bulk jobs",
-		Family:      "gpt-nano",
-		Knowledge:   "2024-05-31",
-		ReleaseDate: "2025-08-07",
-		LastUpdated: "2025-08-07",
-		Capabilities: profile.Capabilities{
-			Completion:  true,
-			Decision:    false,
-			Embedding:   false,
-			Attachment:  true,
-			Reasoning:   true,
-			ToolCall:    true,
-			Temperature: false,
-			ReasoningOptions: []profile.ReasoningOption{
-				{
-					Type: "effort",
-					Values: []string{
-						"minimal",
-						"low",
-						"medium",
-						"high",
-					},
-				},
-			},
-		},
-		Limits: profile.Limits{
-			Context: 400000,
-			Output:  128000,
-		},
-		Modalities: profile.Modalities{
-			Inputs: []profile.Modality{
-				profile.ModalityText,
-				profile.ModalityImage,
-			},
-			Outputs: []profile.Modality{
-				profile.ModalityText,
-			},
-		},
-		OpenWeights: false,
-		Pricing: profile.Pricing{
-			Input:      0.05,
-			Output:     0.4,
-			CacheRead:  0.005,
-			CacheWrite: 0,
-		},
-	},
-	"gpt-5-pro": {
-		ID:          "gpt-5-pro",
-		Name:        "GPT-5 Pro",
-		Description: "Higher-accuracy GPT-5 tier for tough analysis, coding reviews, and planning",
-		Family:      "gpt-pro",
-		Knowledge:   "2024-09-30",
-		ReleaseDate: "2025-10-06",
-		LastUpdated: "2025-10-06",
-		Capabilities: profile.Capabilities{
-			Completion:  true,
-			Decision:    false,
-			Embedding:   false,
-			Attachment:  true,
-			Reasoning:   true,
-			ToolCall:    true,
-			Temperature: false,
-			ReasoningOptions: []profile.ReasoningOption{
-				{
-					Type: "effort",
-					Values: []string{
-						"high",
-					},
-				},
-			},
-		},
-		Limits: profile.Limits{
-			Context: 400000,
-			Output:  272000,
-		},
-		Modalities: profile.Modalities{
-			Inputs: []profile.Modality{
-				profile.ModalityText,
-				profile.ModalityImage,
-			},
-			Outputs: []profile.Modality{
-				profile.ModalityText,
-			},
-		},
-		OpenWeights: false,
-		Pricing: profile.Pricing{
-			Input:      15,
-			Output:     120,
-			CacheRead:  0,
-			CacheWrite: 0,
-		},
-	},
 	"gpt-5.1": {
 		ID:          "gpt-5.1",
 		Name:        "GPT-5.1",
@@ -1401,6 +1208,68 @@ var staticProfiles = map[string]profile.Profile{
 			},
 		},
 	},
+	"gpt-6-luna-healthcare": {
+		ID:          "gpt-6-luna-healthcare",
+		Name:        "GPT-6 Luna Healthcare",
+		Description: "GPT-6 Luna paired with a harness tailored to clinical questions; its web search uses a dedicated index of medical sources.",
+		Family:      "gpt-luna",
+		Knowledge:   "2026-05-18",
+		ReleaseDate: "2026-12-11",
+		LastUpdated: "2026-12-11",
+		Capabilities: profile.Capabilities{
+			Completion:  true,
+			Decision:    false,
+			Embedding:   false,
+			Attachment:  true,
+			Reasoning:   true,
+			ToolCall:    true,
+			Temperature: true,
+			ReasoningOptions: []profile.ReasoningOption{
+				{
+					Type: "effort",
+					Values: []string{
+						"none",
+						"low",
+						"medium",
+						"high",
+						"xhigh",
+						"max",
+					},
+				},
+			},
+		},
+		Limits: profile.Limits{
+			Context: 1050000,
+			Output:  128000,
+		},
+		Modalities: profile.Modalities{
+			Inputs: []profile.Modality{
+				profile.ModalityText,
+				profile.ModalityImage,
+				profile.ModalityPDF,
+			},
+			Outputs: []profile.Modality{
+				profile.ModalityText,
+			},
+		},
+		OpenWeights: false,
+		Pricing: profile.Pricing{
+			Input:      0.1,
+			Output:     0.5,
+			CacheRead:  0.01,
+			CacheWrite: 0.125,
+			TieredLimits: []profile.TierPricing{
+				{
+					Label:      "context>272000",
+					Condition:  profile.TierCondition{Type: profile.TierConditionContext, Size: 272000},
+					Input:      0.2,
+					Output:     0.75,
+					CacheRead:  0.02,
+					CacheWrite: 0.25,
+				},
+			},
+		},
+	},
 	"gpt-6-sol": {
 		ID:          "gpt-6-sol",
 		Name:        "GPT-6 Sol",
@@ -1593,6 +1462,68 @@ var staticProfiles = map[string]profile.Profile{
 		Knowledge:   "2026-06-01",
 		ReleaseDate: "2026-10-26",
 		LastUpdated: "2026-10-26",
+		Capabilities: profile.Capabilities{
+			Completion:  true,
+			Decision:    false,
+			Embedding:   false,
+			Attachment:  true,
+			Reasoning:   true,
+			ToolCall:    true,
+			Temperature: true,
+			ReasoningOptions: []profile.ReasoningOption{
+				{
+					Type: "effort",
+					Values: []string{
+						"none",
+						"low",
+						"medium",
+						"high",
+						"xhigh",
+						"max",
+					},
+				},
+			},
+		},
+		Limits: profile.Limits{
+			Context: 1050000,
+			Output:  128000,
+		},
+		Modalities: profile.Modalities{
+			Inputs: []profile.Modality{
+				profile.ModalityText,
+				profile.ModalityImage,
+				profile.ModalityPDF,
+			},
+			Outputs: []profile.Modality{
+				profile.ModalityText,
+			},
+		},
+		OpenWeights: false,
+		Pricing: profile.Pricing{
+			Input:      1,
+			Output:     5,
+			CacheRead:  0.05,
+			CacheWrite: 1.25,
+			TieredLimits: []profile.TierPricing{
+				{
+					Label:      "context>272000",
+					Condition:  profile.TierCondition{Type: profile.TierConditionContext, Size: 272000},
+					Input:      2,
+					Output:     7.5,
+					CacheRead:  0.1,
+					CacheWrite: 2.5,
+				},
+			},
+		},
+	},
+	"gpt-6.1-terra-healthcare": {
+		ID:          "gpt-6.1-terra-healthcare",
+		Name:        "GPT-6.1 Terra Healthcare",
+		Description: "GPT-6.1 Terra paired with a harness tailored to clinical questions; its web search uses a dedicated index of medical sources.",
+		Family:      "gpt-terra",
+		Knowledge:   "2026-06-01",
+		ReleaseDate: "2026-12-11",
+		LastUpdated: "2026-12-11",
 		Capabilities: profile.Capabilities{
 			Completion:  true,
 			Decision:    false,
@@ -1953,6 +1884,68 @@ var staticProfiles = map[string]profile.Profile{
 			},
 		},
 	},
+	"gpt-6.3-astra-healthcare": {
+		ID:          "gpt-6.3-astra-healthcare",
+		Name:        "GPT-6.3 Astra Healthcare",
+		Description: "GPT-6.3 Astra paired with a harness tailored to clinical questions; its web search uses a dedicated index of medical sources.",
+		Family:      "gpt-astra",
+		Knowledge:   "2026-05-18",
+		ReleaseDate: "2026-12-11",
+		LastUpdated: "2026-12-11",
+		Capabilities: profile.Capabilities{
+			Completion:  true,
+			Decision:    false,
+			Embedding:   false,
+			Attachment:  true,
+			Reasoning:   true,
+			ToolCall:    true,
+			Temperature: false,
+			ReasoningOptions: []profile.ReasoningOption{
+				{
+					Type: "effort",
+					Values: []string{
+						"low",
+						"medium",
+						"high",
+						"xhigh",
+						"max",
+					},
+				},
+			},
+		},
+		Limits: profile.Limits{
+			Context: 1050000,
+			Output:  128000,
+		},
+		Modalities: profile.Modalities{
+			Inputs: []profile.Modality{
+				profile.ModalityText,
+				profile.ModalityImage,
+				profile.ModalityPDF,
+				profile.ModalityAudio,
+			},
+			Outputs: []profile.Modality{
+				profile.ModalityText,
+			},
+		},
+		OpenWeights: false,
+		Pricing: profile.Pricing{
+			Input:      8,
+			Output:     40,
+			CacheRead:  0.4,
+			CacheWrite: 10,
+			TieredLimits: []profile.TierPricing{
+				{
+					Label:      "context>272000",
+					Condition:  profile.TierCondition{Type: profile.TierConditionContext, Size: 272000},
+					Input:      16,
+					Output:     60,
+					CacheRead:  0.8,
+					CacheWrite: 20,
+				},
+			},
+		},
+	},
 	"gpt-daybreak-blue-latest": {
 		ID:          "gpt-daybreak-blue-latest",
 		Name:        "Daybreak Blue",
@@ -2099,103 +2092,6 @@ var staticProfiles = map[string]profile.Profile{
 		Pricing: profile.Pricing{
 			Input:      0,
 			Output:     0,
-			CacheRead:  0,
-			CacheWrite: 0,
-		},
-	},
-	"o3": {
-		ID:          "o3",
-		Name:        "o3",
-		Description: "Deliberate o-series reasoner for hard math, coding, and multi-step analysis",
-		Family:      "o",
-		Knowledge:   "2024-06",
-		ReleaseDate: "2025-04-16",
-		LastUpdated: "2025-04-16",
-		Capabilities: profile.Capabilities{
-			Completion:  true,
-			Decision:    false,
-			Embedding:   false,
-			Attachment:  true,
-			Reasoning:   true,
-			ToolCall:    true,
-			Temperature: false,
-			ReasoningOptions: []profile.ReasoningOption{
-				{
-					Type: "effort",
-					Values: []string{
-						"low",
-						"medium",
-						"high",
-					},
-				},
-			},
-		},
-		Limits: profile.Limits{
-			Context: 200000,
-			Output:  100000,
-		},
-		Modalities: profile.Modalities{
-			Inputs: []profile.Modality{
-				profile.ModalityText,
-				profile.ModalityImage,
-				profile.ModalityPDF,
-			},
-			Outputs: []profile.Modality{
-				profile.ModalityText,
-			},
-		},
-		OpenWeights: false,
-		Pricing: profile.Pricing{
-			Input:      2,
-			Output:     8,
-			CacheRead:  0.5,
-			CacheWrite: 0,
-		},
-	},
-	"o3-pro": {
-		ID:          "o3-pro",
-		Name:        "o3-pro",
-		Description: "High-effort o3 tier for difficult technical reasoning and careful answers",
-		Family:      "o-pro",
-		Knowledge:   "2024-06",
-		ReleaseDate: "2025-06-10",
-		LastUpdated: "2025-06-10",
-		Capabilities: profile.Capabilities{
-			Completion:  true,
-			Decision:    false,
-			Embedding:   false,
-			Attachment:  true,
-			Reasoning:   true,
-			ToolCall:    true,
-			Temperature: false,
-			ReasoningOptions: []profile.ReasoningOption{
-				{
-					Type: "effort",
-					Values: []string{
-						"low",
-						"medium",
-						"high",
-					},
-				},
-			},
-		},
-		Limits: profile.Limits{
-			Context: 200000,
-			Output:  100000,
-		},
-		Modalities: profile.Modalities{
-			Inputs: []profile.Modality{
-				profile.ModalityText,
-				profile.ModalityImage,
-			},
-			Outputs: []profile.Modality{
-				profile.ModalityText,
-			},
-		},
-		OpenWeights: false,
-		Pricing: profile.Pricing{
-			Input:      20,
-			Output:     80,
 			CacheRead:  0,
 			CacheWrite: 0,
 		},

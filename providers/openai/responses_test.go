@@ -539,9 +539,12 @@ func TestShouldUseResponsesAPI(t *testing.T) {
 		"gpt-5.6-cyber",
 		"gpt-rosalind-research",
 		"gpt-6-astra-healthcare",
+		"gpt-6-luna-healthcare",
 		"gpt-6.1-sol-healthcare",
+		"gpt-6.1-terra-healthcare",
 		"gpt-6.2-astra-healthcare",
 		"gpt-6.2-sol-healthcare",
+		"gpt-6.3-astra-healthcare",
 		"gpt-6.2-astra-law",
 		"gpt-6.2-astra-law-2026-11-01",
 	} {

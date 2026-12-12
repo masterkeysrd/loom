@@ -1891,6 +1891,68 @@ var staticProfiles = map[string]profile.Profile{
 			},
 		},
 	},
+	"gpt-6.3-astra": {
+		ID:          "gpt-6.3-astra",
+		Name:        "GPT-6.3 Astra",
+		Description: "OpenAI's flagship reasoning model for complex coding, visual design, research and professional work, with native audio understanding.",
+		Family:      "gpt-astra",
+		Knowledge:   "2026-05-18",
+		ReleaseDate: "2026-12-11",
+		LastUpdated: "2026-12-11",
+		Capabilities: profile.Capabilities{
+			Completion:  true,
+			Decision:    false,
+			Embedding:   false,
+			Attachment:  true,
+			Reasoning:   true,
+			ToolCall:    true,
+			Temperature: false,
+			ReasoningOptions: []profile.ReasoningOption{
+				{
+					Type: "effort",
+					Values: []string{
+						"low",
+						"medium",
+						"high",
+						"xhigh",
+						"max",
+					},
+				},
+			},
+		},
+		Limits: profile.Limits{
+			Context: 1050000,
+			Output:  128000,
+		},
+		Modalities: profile.Modalities{
+			Inputs: []profile.Modality{
+				profile.ModalityText,
+				profile.ModalityImage,
+				profile.ModalityPDF,
+				profile.ModalityAudio,
+			},
+			Outputs: []profile.Modality{
+				profile.ModalityText,
+			},
+		},
+		OpenWeights: false,
+		Pricing: profile.Pricing{
+			Input:      8,
+			Output:     40,
+			CacheRead:  0.4,
+			CacheWrite: 10,
+			TieredLimits: []profile.TierPricing{
+				{
+					Label:      "context>272000",
+					Condition:  profile.TierCondition{Type: profile.TierConditionContext, Size: 272000},
+					Input:      16,
+					Output:     60,
+					CacheRead:  0.8,
+					CacheWrite: 20,
+				},
+			},
+		},
+	},
 	"gpt-daybreak-blue-latest": {
 		ID:          "gpt-daybreak-blue-latest",
 		Name:        "Daybreak Blue",

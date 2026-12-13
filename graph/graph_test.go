@@ -1757,3 +1757,15 @@ func TestSubgraph_MapNode_InterruptPropagation(t *testing.T) {
 		t.Errorf("expected ChildTotal 777, got %d", snap.State.ChildTotal)
 	}
 }
+
+func TestSnapshotIsDone(t *testing.T) {
+	if !(graph.Snapshot[TestState]{}).IsDone() {
+		t.Fatal("empty Next should be done")
+	}
+	if !(graph.Snapshot[TestState]{Next: []string{graph.END}}).IsDone() {
+		t.Fatal("Next=[END] should be done")
+	}
+	if (graph.Snapshot[TestState]{Next: []string{"node1"}}).IsDone() {
+		t.Fatal("Next=[node1] should not be done")
+	}
+}

@@ -20,9 +20,21 @@ type Snapshot[S State[S]] struct {
 	Metadata   json.RawMessage      `json:"metadata,omitempty"`
 }
 
-// IsDone reports whether the graph has reached a terminal state (no next nodes).
+// IsDone reports whether the graph has finished executing.
+// The graph is done when the Next slice is empty, or when every entry in Next
+// equals [END].
 func (s Snapshot[S]) IsDone() bool {
-	return len(s.Next) == 0
+	if len(s.Next) == 0 {
+		return true
+	}
+
+	for _, next := range s.Next {
+		if next != END {
+			return false
+		}
+	}
+
+	return true
 }
 
 // Copy returns a deep copy of the snapshot so mutations do not alias prior steps.

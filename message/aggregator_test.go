@@ -946,3 +946,76 @@ func TestAggregatorReturnsToolCallArgsErrorForTruncatedArguments(t *testing.T) {
 		t.Fatalf("expected offset %d for truncated input, got %d", len(raw), argsErr.Offset())
 	}
 }
+
+func TestAggregatorResetDiscardsPriorBlocksAndMetadata(t *testing.T) {
+	agg := NewAssistantAggregator()
+	agg.Add(&AssistantChunk{
+		BaseChunk: BaseChunk{ID: "msg_aborted"},
+		Metadata:  map[string]any{"attempt": 1},
+		Metrics:   &TokenMetrics{TotalTokens: 99},
+		Content: []Block{
+			&ThinkingBlock{Thinking: "stale thought"},
+			&TextBlock{Text: "stale text"},
+			&ToolCallChunk{Index: 6, ID: "tool_old", Name: "edit", ArgsChunk: `{"path": "/trunc`},
+		},
+	})
+
+	resetChunk := CloneAssistantChunk(AssistantChunk{
+		BaseChunk: BaseChunk{ID: "msg_retried"},
+		Reset:     true,
+	})
+	if !resetChunk.Reset {
+		t.Fatalf("expected CloneAssistantChunk to preserve Reset=true")
+	}
+	agg.Add(&resetChunk)
+	agg.Add(&AssistantChunk{
+		BaseChunk: BaseChunk{ID: "msg_retried"},
+		Metadata:  map[string]any{"attempt": 2},
+		Content: []Block{
+			&TextBlock{Text: "clean retry"},
+			&ToolCallChunk{Index: 1, ID: "tool_new", Name: "edit", ArgsChunk: `{"path": "/ok"}`},
+		},
+		Done:       true,
+		DoneReason: "tool_calls",
+	})
+
+	msg, err := agg.Build()
+	if err != nil {
+		t.Fatalf("Build failed after Reset: %v", err)
+	}
+	if msg.ID != "msg_retried" {
+		t.Fatalf("msg.ID = %q, want msg_retried", msg.ID)
+	}
+	if msg.Metadata["attempt"] != 2 {
+		t.Fatalf("msg.Metadata = %#v, want attempt=2", msg.Metadata)
+	}
+	if msg.Metrics != nil {
+		t.Fatalf("expected stale Metrics to be cleared on Reset, got %+v", msg.Metrics)
+	}
+	if got := msg.GetContent().Text(); got != "clean retry" {
+		t.Fatalf("text = %q, want %q", got, "clean retry")
+	}
+	calls := msg.ToolCalls()
+	if len(calls) != 1 || calls[0].ID != "tool_new" || calls[0].Index != 1 || calls[0].Args["path"] != "/ok" {
+		t.Fatalf("unexpected tool calls after Reset: %#v", calls)
+	}
+}
+
+func TestAggregatorResetClearsAnnotationError(t *testing.T) {
+	agg := NewAssistantAggregator()
+	agg.Add(&AssistantChunk{
+		Content: []Block{&TextAnnotationChunk{BlockIndex: 99}},
+	})
+	agg.Add(&AssistantChunk{
+		Reset:   true,
+		Content: []Block{&TextBlock{Text: "recovered"}},
+	})
+
+	msg, err := agg.Build()
+	if err != nil {
+		t.Fatalf("Build failed after Reset: %v", err)
+	}
+	if got := msg.GetContent().Text(); got != "recovered" {
+		t.Fatalf("text = %q, want %q", got, "recovered")
+	}
+}

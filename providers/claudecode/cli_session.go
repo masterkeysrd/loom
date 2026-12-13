@@ -962,15 +962,25 @@ func (s *cliSession) streamTurn(
 		name  string
 	}
 
+	type pendingToolBlock struct {
+		index int
+		id    string
+		name  string
+		args  strings.Builder
+	}
+
 	var (
 		msgID             string
 		resolvedModel     = req.Model
 		stopReason        string
 		streamedViaEvents bool
 		emittedAnyText    bool
+		emittedAnyChunk   bool
+		sawMessageStart   bool
 		expectedToolCalls int
 		sawToolStop       bool
 		streamedTools     []streamedTool
+		openTools         = make(map[int]*pendingToolBlock)
 		parkedCalls       []pendingMCPCall
 		turnNonce         = fmt.Sprintf("t%d", s.reqSeq.Add(1))
 		agg               = message.NewAssistantAggregator()
@@ -990,7 +1000,81 @@ func (s *cliSession) streamTurn(
 	emitChunk := func(chunk message.AssistantChunk) bool {
 		aggCopy := chunk
 		agg.Add(&aggCopy)
+		if chunk.Reset && len(chunk.Content) == 0 {
+			emittedAnyChunk = false
+		} else {
+			emittedAnyChunk = true
+		}
 		return yield(chunk, nil)
+	}
+
+	emitPendingTool := func(pt *pendingToolBlock) bool {
+		expectedToolCalls++
+		streamedTools = append(streamedTools, streamedTool{
+			index: pt.index,
+			id:    pt.id,
+			name:  pt.name,
+		})
+		return emitChunk(message.AssistantChunk{
+			BaseChunk: message.BaseChunk{ID: msgID},
+			Model:     resolvedModel,
+			Content: []message.Block{
+				&message.ToolCallChunk{
+					Index:     pt.index,
+					ID:        pt.id,
+					Name:      pt.name,
+					ArgsChunk: pt.args.String(),
+				},
+			},
+		})
+	}
+
+	flushOpenTools := func() bool {
+		if len(openTools) == 0 {
+			return true
+		}
+		indices := make([]int, 0, len(openTools))
+		for idx := range openTools {
+			indices = append(indices, idx)
+		}
+		slices.Sort(indices)
+		for _, idx := range indices {
+			pt := openTools[idx]
+			delete(openTools, idx)
+			if !emitPendingTool(pt) {
+				return false
+			}
+		}
+		return true
+	}
+
+	truncatedOpenToolErr := func() error {
+		indices := make([]int, 0, len(openTools))
+		for idx := range openTools {
+			indices = append(indices, idx)
+		}
+		slices.Sort(indices)
+		pt := openTools[indices[0]]
+		raw := pt.args.String()
+		var parseErr error
+		if raw != "" {
+			var parsed map[string]any
+			parseErr = json.Unmarshal([]byte(raw), &parsed)
+		}
+		if parseErr == nil {
+			parseErr = io.ErrUnexpectedEOF
+		}
+		return fmt.Errorf(
+			"claudecode: tool call truncated before completion (stop_reason=%q): %w",
+			stopReason,
+			&message.ToolCallArgsError{
+				Index:   pt.index,
+				ID:      pt.id,
+				Name:    pt.name,
+				RawArgs: raw,
+				Err:     parseErr,
+			},
+		)
 	}
 
 	buildTurnMeta := func(sid string) (string, string, map[string]any) {
@@ -1121,10 +1205,18 @@ func (s *cliSession) streamTurn(
 				s.closeResultWindow()
 
 				// A message that restarts before any tool_use stop was
-				// aborted and re-streamed; forget its partial tool calls.
-				if !sawToolStop {
+				// aborted and re-streamed; discard its partial state and
+				// tell downstream aggregators to reset.
+				restarted := (sawMessageStart || emittedAnyChunk || len(openTools) > 0) && !sawToolStop
+				sawMessageStart = true
+				if restarted {
+					clear(openTools)
 					streamedTools = nil
 					expectedToolCalls = 0
+					emittedAnyText = false
+					streamedViaEvents = false
+					stopReason = ""
+					msgID = ""
 				}
 				if se.Message != nil {
 					observePrompt(f.ParentToolUseID, se.Message.Usage)
@@ -1135,34 +1227,29 @@ func (s *cliSession) streamTurn(
 						resolvedModel = se.Message.Model
 					}
 				}
+				if restarted && emittedAnyChunk {
+					if !emitChunk(message.AssistantChunk{
+						BaseChunk: message.BaseChunk{ID: msgID},
+						Model:     resolvedModel,
+						Reset:     true,
+					}) {
+						onDone(turnResult{errored: true})
+						return
+					}
+				}
 
 			case "content_block_start":
 				if se.ContentBlock != nil && se.ContentBlock.Type == "tool_use" {
 					streamedViaEvents = true
-					expectedToolCalls++
 					normName := normalizeToolName(se.ContentBlock.Name)
 					callID := se.ContentBlock.ID
 					if callID == "" {
-						callID = fmt.Sprintf("call_%s_%d", turnNonce, expectedToolCalls)
+						callID = fmt.Sprintf("call_%s_%d", turnNonce, expectedToolCalls+len(openTools)+1)
 					}
-					streamedTools = append(streamedTools, streamedTool{
+					openTools[se.Index] = &pendingToolBlock{
 						index: se.Index,
 						id:    callID,
 						name:  normName,
-					})
-					if !emitChunk(message.AssistantChunk{
-						BaseChunk: message.BaseChunk{ID: msgID},
-						Model:     resolvedModel,
-						Content: []message.Block{
-							&message.ToolCallChunk{
-								Index: se.Index,
-								ID:    callID,
-								Name:  normName,
-							},
-						},
-					}) {
-						onDone(turnResult{errored: true})
-						return
 					}
 				}
 
@@ -1199,6 +1286,10 @@ func (s *cliSession) streamTurn(
 				case "input_json_delta":
 					if se.Delta.PartialJSON != "" {
 						streamedViaEvents = true
+						if pt, ok := openTools[se.Index]; ok {
+							pt.args.WriteString(se.Delta.PartialJSON)
+							continue
+						}
 						if !emitChunk(message.AssistantChunk{
 							BaseChunk: message.BaseChunk{ID: msgID},
 							Model:     resolvedModel,
@@ -1215,17 +1306,30 @@ func (s *cliSession) streamTurn(
 					}
 				}
 
+			case "content_block_stop":
+				if pt, ok := openTools[se.Index]; ok {
+					delete(openTools, se.Index)
+					if !emitPendingTool(pt) {
+						onDone(turnResult{errored: true})
+						return
+					}
+				}
+
 			case "message_delta":
 				if se.Delta != nil && se.Delta.StopReason != "" {
 					stopReason = se.Delta.StopReason
 					if stopReason == "tool_use" {
+						if !flushOpenTools() {
+							onDone(turnResult{errored: true})
+							return
+						}
 						sawToolStop = true
 					}
 				}
 			}
 
 		case "assistant":
-			if f.Message == nil {
+			if f.Message == nil || f.ParentToolUseID != "" {
 				continue
 			}
 			observePrompt(f.ParentToolUseID, f.Message.Usage)
@@ -1238,6 +1342,10 @@ func (s *cliSession) streamTurn(
 			if f.Message.StopReason != "" {
 				stopReason = f.Message.StopReason
 				if stopReason == "tool_use" {
+					if !flushOpenTools() {
+						onDone(turnResult{errored: true})
+						return
+					}
 					sawToolStop = true
 				}
 			}
@@ -1360,6 +1468,12 @@ func (s *cliSession) streamTurn(
 				}
 				onDone(turnResult{errored: true})
 				yield(message.AssistantChunk{}, errors.New(msg))
+				return
+			}
+			if len(openTools) > 0 {
+				err := truncatedOpenToolErr()
+				onDone(turnResult{errored: true})
+				yield(message.AssistantChunk{}, err)
 				return
 			}
 

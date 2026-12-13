@@ -601,6 +601,244 @@ func runMockClaudeCLI() {
 				continue
 			}
 
+			if strings.Contains(prompt, "RESTART_ABORTED_TOOL_SHIFTED_INDEX") {
+				// Attempt 1: streams text, a completed tool call at index 1, and a
+				// truncated tool call at index 6, then aborts before message_delta.
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":    "message_start",
+						"message": map[string]any{"id": "msg_aborted_1"},
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "content_block_delta",
+						"index": 0,
+						"delta": map[string]any{"type": "text_delta", "text": "aborted draft "},
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "content_block_start",
+						"index": 1,
+						"content_block": map[string]any{
+							"type": "tool_use",
+							"id":   "toolu_old_1",
+							"name": "mcp__loom__echo_tool",
+						},
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "content_block_delta",
+						"index": 1,
+						"delta": map[string]any{"type": "input_json_delta", "partial_json": `{"msg":"stale"}`},
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "content_block_stop",
+						"index": 1,
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "content_block_start",
+						"index": 6,
+						"content_block": map[string]any{
+							"type": "tool_use",
+							"id":   "toolu_old_6",
+							"name": "mcp__loom__echo_tool",
+						},
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "content_block_delta",
+						"index": 6,
+						"delta": map[string]any{"type": "input_json_delta", "partial_json": `{"msg":"half written`},
+					},
+				})
+				// Attempt 2: restarts with fewer blocks (never touches index 6).
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":    "message_start",
+						"message": map[string]any{"id": "msg_retried_1"},
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "content_block_delta",
+						"index": 0,
+						"delta": map[string]any{"type": "text_delta", "text": "clean retry"},
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "content_block_start",
+						"index": 2,
+						"content_block": map[string]any{
+							"type": "tool_use",
+							"id":   "toolu_new_2",
+							"name": "mcp__loom__echo_tool",
+						},
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "content_block_delta",
+						"index": 2,
+						"delta": map[string]any{"type": "input_json_delta", "partial_json": `{"msg":"ok"}`},
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "content_block_stop",
+						"index": 2,
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "message_delta",
+						"delta": map[string]any{"stop_reason": "tool_use"},
+					},
+				})
+				continue
+			}
+
+			if strings.Contains(prompt, "RESTART_ABORTED_TO_TEXT_ONLY") {
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":    "message_start",
+						"message": map[string]any{"id": "msg_aborted_2"},
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "content_block_delta",
+						"index": 0,
+						"delta": map[string]any{"type": "text_delta", "text": "stale text "},
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "content_block_start",
+						"index": 2,
+						"content_block": map[string]any{
+							"type": "tool_use",
+							"id":   "toolu_orphan_2",
+							"name": "mcp__loom__echo_tool",
+						},
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "content_block_delta",
+						"index": 2,
+						"delta": map[string]any{"type": "input_json_delta", "partial_json": `{"msg":"truncated`},
+					},
+				})
+				// Attempt 2 finishes cleanly with text only.
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":    "message_start",
+						"message": map[string]any{"id": "msg_final_text"},
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "content_block_delta",
+						"index": 0,
+						"delta": map[string]any{"type": "text_delta", "text": "recovered answer"},
+					},
+				})
+				emit(map[string]any{
+					"type":       "result",
+					"subtype":    "success",
+					"is_error":   false,
+					"session_id": sessionID,
+				})
+				continue
+			}
+
+			if strings.Contains(prompt, "TRUNCATED_TOOL_AT_RESULT") {
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":    "message_start",
+						"message": map[string]any{"id": "msg_trunc"},
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "content_block_start",
+						"index": 2,
+						"content_block": map[string]any{
+							"type": "tool_use",
+							"id":   "toolu_trunc_2",
+							"name": "mcp__loom__bash",
+						},
+					},
+				})
+				emit(map[string]any{
+					"type":       "stream_event",
+					"session_id": sessionID,
+					"event": map[string]any{
+						"type":  "content_block_delta",
+						"index": 2,
+						"delta": map[string]any{"type": "input_json_delta", "partial_json": `{"command":"git status --short","description":"List changed files`},
+					},
+				})
+				emit(map[string]any{
+					"type":       "result",
+					"subtype":    "success",
+					"is_error":   false,
+					"session_id": sessionID,
+				})
+				continue
+			}
+
 			if strings.Contains(prompt, "USE_TOOL") {
 				emitMessageStart("", 4, 1000, 20)
 				emit(map[string]any{
@@ -2320,4 +2558,82 @@ func TestProviderScrubbedEnvEndToEnd(t *testing.T) {
 		t.Fatalf("ListModels: %v", err)
 	}
 	assertScrubbedChildEnv(t, "ListModels")
+}
+
+func TestProviderAbortedStreamRestartDiscardsOrphanedBlocks(t *testing.T) {
+	t.Run("restarted message with shifted tool index discards stale blocks", func(t *testing.T) {
+		p, _ := newMockProvider(t)
+		model, err := llm.NewModel(p, "sonnet", nil)
+		if err != nil {
+			t.Fatalf("NewModel: %v", err)
+		}
+
+		resp, err := model.Invoke(context.Background(), message.MessageList{
+			&message.User{Content: message.Content{&message.TextBlock{Text: "RESTART_ABORTED_TOOL_SHIFTED_INDEX"}}},
+		})
+		if err != nil {
+			t.Fatalf("Invoke failed: %v", err)
+		}
+		if resp.ID != "msg_retried_1" {
+			t.Fatalf("resp.ID = %q, want msg_retried_1", resp.ID)
+		}
+		if got := resp.GetContent().Text(); got != "clean retry" {
+			t.Fatalf("text = %q, want %q", got, "clean retry")
+		}
+		calls := resp.ToolCalls()
+		if len(calls) != 1 {
+			t.Fatalf("expected 1 tool call, got %d (%#v)", len(calls), calls)
+		}
+		if calls[0].ID != "toolu_new_2" || calls[0].Index != 2 || calls[0].Args["msg"] != "ok" {
+			t.Fatalf("unexpected tool call: %#v", calls[0])
+		}
+	})
+
+	t.Run("restarted message finishing as text-only discards orphaned partial tool", func(t *testing.T) {
+		p, _ := newMockProvider(t)
+		model, err := llm.NewModel(p, "sonnet", nil)
+		if err != nil {
+			t.Fatalf("NewModel: %v", err)
+		}
+
+		resp, err := model.Invoke(context.Background(), message.MessageList{
+			&message.User{Content: message.Content{&message.TextBlock{Text: "RESTART_ABORTED_TO_TEXT_ONLY"}}},
+		})
+		if err != nil {
+			t.Fatalf("Invoke failed: %v", err)
+		}
+		if got := resp.GetContent().Text(); got != "recovered answer" {
+			t.Fatalf("text = %q, want %q", got, "recovered answer")
+		}
+		if len(resp.ToolCalls()) != 0 {
+			t.Fatalf("expected 0 tool calls, got %#v", resp.ToolCalls())
+		}
+	})
+
+	t.Run("unclosed tool call at result returns ToolCallArgsError", func(t *testing.T) {
+		p, _ := newMockProvider(t)
+		model, err := llm.NewModel(p, "sonnet", nil)
+		if err != nil {
+			t.Fatalf("NewModel: %v", err)
+		}
+
+		_, err = model.Invoke(context.Background(), message.MessageList{
+			&message.User{Content: message.Content{&message.TextBlock{Text: "TRUNCATED_TOOL_AT_RESULT"}}},
+		})
+		if err == nil {
+			t.Fatal("expected error for truncated open tool call, got nil")
+		}
+
+		var argsErr *message.ToolCallArgsError
+		if !errors.As(err, &argsErr) {
+			t.Fatalf("expected *message.ToolCallArgsError, got %v", err)
+		}
+		wantRaw := `{"command":"git status --short","description":"List changed files`
+		if argsErr.Name != "bash" || argsErr.Index != 2 || argsErr.RawArgs != wantRaw {
+			t.Fatalf("unexpected ToolCallArgsError: %+v", argsErr)
+		}
+		if argsErr.Offset() != len(wantRaw) {
+			t.Fatalf("Offset() = %d, want %d", argsErr.Offset(), len(wantRaw))
+		}
+	})
 }

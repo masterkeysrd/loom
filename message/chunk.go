@@ -24,6 +24,11 @@ type AssistantChunk struct {
 	Metrics  *TokenMetrics  `json:"metrics,omitempty"`
 	Metadata map[string]any `json:"metadata,omitempty"`
 
+	// Reset instructs aggregators and streaming consumers to discard any
+	// previously accumulated blocks and metadata for the current message
+	// before applying this chunk. Providers set Reset when an in-flight
+	// message is aborted and re-streamed from the beginning.
+	Reset      bool   `json:"reset,omitempty"`
 	Done       bool   `json:"done"`
 	DoneReason string `json:"done_reason,omitempty"`
 }

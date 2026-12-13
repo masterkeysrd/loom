@@ -30,9 +30,26 @@ func NewAssistantAggregator() *AssistantAggregator {
 	}
 }
 
+// Reset clears all accumulated blocks, metadata, metrics, and completion state
+// so the aggregator can accumulate a fresh message from scratch.
+func (a *AssistantAggregator) Reset() {
+	a.id = ""
+	a.metadata = nil
+	a.blocks = a.blocks[:0]
+	a.annotationErr = nil
+	a.metrics = nil
+	a.done = false
+	a.doneReason = ""
+}
+
 // Add incorporates all blocks from chunk into the aggregator.
+// If chunk.Reset is set, any previously accumulated message state is discarded first.
 // If the chunk carries non-nil Metrics they are accumulated into the running totals.
 func (a *AssistantAggregator) Add(chunk *AssistantChunk) {
+	if chunk.Reset {
+		a.Reset()
+	}
+
 	if a.id == "" {
 		a.id = chunk.ID
 	}

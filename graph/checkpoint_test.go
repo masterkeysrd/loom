@@ -3,6 +3,9 @@ package graph_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/masterkeysrd/loom/graph"
@@ -139,4 +142,248 @@ func TestChannelWrite_JSONRoundTrip(t *testing.T) {
 	if restored.Op != cw.Op || !bytes.Equal(restored.Value, cw.Value) {
 		t.Fatalf("mismatch after unmarshal: %+v", restored)
 	}
+}
+
+func TestApplyChannelWrites_ParityAndEdgeCases(t *testing.T) {
+	cases := []struct {
+		name    string
+		writes  []graph.ChannelWrite
+		wantErr bool
+	}{
+		{
+			name:   "empty",
+			writes: nil,
+		},
+		{
+			name: "single set",
+			writes: []graph.ChannelWrite{
+				{Op: graph.WriteOpSet, Value: []byte(`["a"]`)},
+			},
+		},
+		{
+			name: "chained appends",
+			writes: []graph.ChannelWrite{
+				{Op: graph.WriteOpSet, Value: []byte(`["msg0"]`)},
+				{Op: graph.WriteOpAppend, Value: []byte(`["msg1"]`)},
+				{Op: graph.WriteOpAppend, Value: []byte(`["msg2","msg3"]`)},
+			},
+		},
+		{
+			name: "empty array seed followed by appends",
+			writes: []graph.ChannelWrite{
+				{Op: graph.WriteOpSet, Value: []byte(`[]`)},
+				{Op: graph.WriteOpAppend, Value: []byte(`[]`)},
+				{Op: graph.WriteOpAppend, Value: []byte(`["first"]`)},
+				{Op: graph.WriteOpAppend, Value: []byte(`["second"]`)},
+			},
+		},
+		{
+			name: "empty append no-op preserves seed",
+			writes: []graph.ChannelWrite{
+				{Op: graph.WriteOpSet, Value: []byte(`{"k":1}`)},
+				{Op: graph.WriteOpAppend, Value: []byte(`[]`)},
+			},
+		},
+		{
+			name: "empty byte seed replaced by next append",
+			writes: []graph.ChannelWrite{
+				{Op: graph.WriteOpSet, Value: nil},
+				{Op: graph.WriteOpAppend, Value: []byte(`["a"]`)},
+				{Op: graph.WriteOpAppend, Value: []byte(`["b"]`)},
+			},
+		},
+		{
+			name: "mid-stream reset drops prior writes",
+			writes: []graph.ChannelWrite{
+				{Op: graph.WriteOpSet, Value: []byte(`["old1"]`)},
+				{Op: graph.WriteOpAppend, Value: []byte(`["old2"]`)},
+				{Op: graph.WriteOpSet, Value: []byte(`["summary"]`)},
+				{Op: graph.WriteOpAppend, Value: []byte(`["new1"]`)},
+			},
+		},
+		{
+			name: "invalid append delta",
+			writes: []graph.ChannelWrite{
+				{Op: graph.WriteOpSet, Value: []byte(`["a"]`)},
+				{Op: graph.WriteOpAppend, Value: []byte(`{"not":"array"}`)},
+			},
+			wantErr: true,
+		},
+		{
+			name: "append to non-array base",
+			writes: []graph.ChannelWrite{
+				{Op: graph.WriteOpSet, Value: []byte(`{"not":"array"}`)},
+				{Op: graph.WriteOpAppend, Value: []byte(`["a"]`)},
+			},
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var seq []byte
+			var seqErr error
+			for _, w := range tc.writes {
+				seq, seqErr = graph.ApplyChannelWrite(seq, w)
+				if seqErr != nil {
+					break
+				}
+			}
+
+			got, err := graph.ApplyChannelWrites(tc.writes)
+			if tc.wantErr {
+				if err == nil || seqErr == nil {
+					t.Fatalf("wantErr=true, got batchErr=%v seqErr=%v", err, seqErr)
+				}
+				return
+			}
+			if err != nil || seqErr != nil {
+				t.Fatalf("unexpected error: batchErr=%v seqErr=%v", err, seqErr)
+			}
+			if !bytes.Equal(got, seq) {
+				t.Fatalf("ApplyChannelWrites = %q, want %q", string(got), string(seq))
+			}
+		})
+	}
+}
+
+func makeBenchChannelWrites(steps, payloadSize int) []graph.ChannelWrite {
+	pad := strings.Repeat("x", payloadSize)
+	writes := make([]graph.ChannelWrite, steps)
+	writes[0] = graph.ChannelWrite{
+		Op:    graph.WriteOpSet,
+		Value: []byte(fmt.Sprintf(`[{"i":0,"body":%q}]`, pad)),
+	}
+	for i := 1; i < steps; i++ {
+		writes[i] = graph.ChannelWrite{
+			Op:    graph.WriteOpAppend,
+			Value: []byte(fmt.Sprintf(`[{"i":%d,"body":%q}]`, i, pad)),
+		}
+	}
+	return writes
+}
+
+func BenchmarkApplyChannelWrite_Sequential(b *testing.B) {
+	writes := makeBenchChannelWrites(200, 4096)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		var cur []byte
+		var err error
+		for _, w := range writes {
+			cur, err = graph.ApplyChannelWrite(cur, w)
+			if err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+}
+
+func BenchmarkApplyChannelWrites_Batch(b *testing.B) {
+	writes := makeBenchChannelWrites(200, 4096)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if _, err := graph.ApplyChannelWrites(writes); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+type customUnmarshalState struct {
+	Value string
+}
+
+func (c *customUnmarshalState) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Value string `json:"value"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	c.Value = "custom:" + raw.Value
+	return nil
+}
+
+func TestRecomposeState(t *testing.T) {
+	t.Run("struct with tags and ignored field", func(t *testing.T) {
+		type sample struct {
+			Step     int      `json:"step"`
+			Messages []string `json:"messages,omitempty"`
+			Ignored  int      `json:"-"`
+			unexp    string
+		}
+
+		orig := sample{
+			Step:     7,
+			Messages: []string{"a", "b"},
+			Ignored:  99,
+			unexp:    "secret",
+		}
+		channels, err := graph.DecomposeState(orig)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var got sample
+		if err := graph.RecomposeState(channels, &got); err != nil {
+			t.Fatal(err)
+		}
+		want := sample{Step: 7, Messages: []string{"a", "b"}}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("pointer to struct", func(t *testing.T) {
+		type ptrState struct {
+			Name string `json:"name"`
+		}
+		channels := graph.StateMap{"name": []byte(`"alice"`)}
+
+		var got *ptrState
+		if err := graph.RecomposeState(channels, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got == nil || got.Name != "alice" {
+			t.Fatalf("got %+v, want &{Name:alice}", got)
+		}
+	})
+
+	t.Run("non-struct root channel", func(t *testing.T) {
+		orig := map[string]int{"x": 42}
+		channels, err := graph.DecomposeState(orig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]int
+		if err := graph.RecomposeState(channels, &got); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, orig) {
+			t.Fatalf("got %v, want %v", got, orig)
+		}
+	})
+
+	t.Run("custom json.Unmarshaler fallback", func(t *testing.T) {
+		channels := graph.StateMap{"value": []byte(`"ok"`)}
+		var got customUnmarshalState
+		if err := graph.RecomposeState(channels, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Value != "custom:ok" {
+			t.Fatalf("got %q, want custom:ok", got.Value)
+		}
+	})
+
+	t.Run("empty state map", func(t *testing.T) {
+		type s struct{ N int }
+		var got s
+		if err := graph.RecomposeState(nil, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.N != 0 {
+			t.Fatalf("got %+v, want zero value", got)
+		}
+	})
 }

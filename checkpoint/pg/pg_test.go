@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
 	"testing"
@@ -529,5 +530,86 @@ func TestCompactionReplacementSeedReset(t *testing.T) {
 	expected2 := []string{"msg1", "msg2"}
 	if !reflect.DeepEqual(loadedState2.Messages, expected2) {
 		t.Fatalf("step 2 mismatch: got %v, want %v", loadedState2.Messages, expected2)
+	}
+}
+
+func TestCheckpointer_LoadMultiChannelManyAppends(t *testing.T) {
+	dsn := os.Getenv("POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("POSTGRES_DSN not set")
+	}
+
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	cp, err := pg.NewCheckpointer(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type MultiState struct {
+		Count    int      `json:"count"`
+		Messages []string `json:"messages"`
+		Notes    []string `json:"notes"`
+	}
+
+	ctx := context.Background()
+	threadID := "multi-channel-appends-" + uuid.Must(uuid.NewV7()).String()
+
+	var (
+		prevLoc *graph.Location
+		prevCh  graph.StateMap
+		want    MultiState
+	)
+
+	const steps = 60
+	for i := range steps {
+		want.Count = i + 1
+		want.Messages = append(want.Messages, fmt.Sprintf("msg-%03d", i))
+		if i%2 == 0 {
+			want.Notes = append(want.Notes, fmt.Sprintf("note-%03d", i))
+		}
+
+		ch, err := graph.DecomposeState(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loc := graph.Location{
+			ThreadID:     threadID,
+			CheckpointID: uuid.Must(uuid.NewV7()).String(),
+		}
+		if err := cp.Record(ctx, graph.Checkpoint{
+			Location:      loc,
+			Parent:        prevLoc,
+			State:         ch,
+			ChannelWrites: graph.DiffState(prevCh, ch),
+			Next:          []string{"next"},
+			Timestamp:     time.Now().UTC(),
+		}); err != nil {
+			t.Fatalf("record step %d: %v", i, err)
+		}
+		locCopy := loc
+		prevLoc = &locCopy
+		prevCh = ch
+	}
+
+	loaded, err := cp.Load(ctx, *prevLoc)
+	if err != nil {
+		t.Fatalf("load final checkpoint: %v", err)
+	}
+	raw, err := marshalStateMap(loaded.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got MultiState
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("reconstructed state mismatch:\ngot  count=%d msgs=%d notes=%d\nwant count=%d msgs=%d notes=%d",
+			got.Count, len(got.Messages), len(got.Notes), want.Count, len(want.Messages), len(want.Notes))
 	}
 }

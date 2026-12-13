@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 )
@@ -241,6 +242,94 @@ func ApplyChannelWrite(current []byte, w ChannelWrite) ([]byte, error) {
 	return out, nil
 }
 
+// ApplyChannelWrites applies a chronological sequence of writes for a single
+// channel in one O(n) pass. It produces the same result as invoking
+// [ApplyChannelWrite] for each write in order, while allocating a single
+// pre-sized output buffer for consecutive [WriteOpAppend] deltas instead of
+// copying the accumulated JSON array on every step.
+func ApplyChannelWrites(writes []ChannelWrite) ([]byte, error) {
+	if len(writes) == 0 {
+		return nil, nil
+	}
+
+	// Any non-append write resets the channel state, so only writes from the
+	// last reset onward contribute to the final value.
+	seedIdx := 0
+	for i, write := range slices.Backward(writes) {
+		if write.Op != WriteOpAppend {
+			seedIdx = i
+			break
+		}
+	}
+
+	// An empty seed is replaced by the next write (matching ApplyChannelWrite's
+	// len(current) == 0 branch).
+	for seedIdx < len(writes)-1 && len(writes[seedIdx].Value) == 0 {
+		seedIdx++
+	}
+
+	seed := writes[seedIdx].Value
+	if seedIdx == len(writes)-1 {
+		out := make([]byte, len(seed))
+		copy(out, seed)
+		return out, nil
+	}
+
+	trimmedSeed := bytes.TrimSpace(seed)
+	base := trimmedSeed
+	hasBase := !bytes.Equal(trimmedSeed, []byte("[]"))
+	replacedEmptySeed := false
+	validatedBase := false
+
+	appends := writes[seedIdx+1:]
+	deltas := make([][]byte, 0, len(appends))
+	extraLen := 0
+
+	for _, w := range appends {
+		val := bytes.TrimSpace(w.Value)
+		if bytes.Equal(val, []byte("[]")) {
+			continue
+		}
+		if len(val) <= 2 || val[0] != '[' || val[len(val)-1] != ']' {
+			return nil, fmt.Errorf("invalid append delta JSON array: %s", string(w.Value))
+		}
+		if !hasBase {
+			base = val
+			hasBase = true
+			replacedEmptySeed = true
+			validatedBase = true
+			continue
+		}
+		if !validatedBase {
+			if len(base) < 2 || base[0] != '[' || base[len(base)-1] != ']' {
+				return nil, fmt.Errorf("cannot append delta to non-array JSON: %s", string(seed))
+			}
+			validatedBase = true
+		}
+		deltas = append(deltas, val)
+		extraLen += len(val) - 1
+	}
+
+	if len(deltas) == 0 {
+		src := seed
+		if replacedEmptySeed {
+			src = base
+		}
+		out := make([]byte, len(src))
+		copy(out, src)
+		return out, nil
+	}
+
+	out := make([]byte, 0, len(base)+extraLen)
+	out = append(out, base[:len(base)-1]...)
+	for _, d := range deltas {
+		out = append(out, ',')
+		out = append(out, d[1:len(d)-1]...)
+	}
+	out = append(out, ']')
+	return out, nil
+}
+
 // DecomposeState decomposes the state into a map of channel names to JSON bytes.
 // Each exported field in the state struct represents a channel. If the state is not a struct,
 // it falls back to a single "__root__" channel.
@@ -292,4 +381,83 @@ func DecomposeState(state any) (StateMap, error) {
 	}
 
 	return channels, nil
+}
+
+var jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
+
+// RecomposeState populates dst (a non-nil pointer to the target state value)
+// directly from channels without marshaling channels back into a combined JSON
+// object. It is the inverse of [DecomposeState].
+func RecomposeState(channels StateMap, dst any) error {
+	if len(channels) == 0 {
+		return nil
+	}
+
+	rv := reflect.ValueOf(dst)
+	if rv.Kind() != reflect.Pointer || rv.IsNil() {
+		return fmt.Errorf("recompose state: dst must be a non-nil pointer")
+	}
+
+	// Custom UnmarshalJSON on the target type expects the combined JSON object.
+	if rv.Type().Implements(jsonUnmarshalerType) {
+		return recomposeFallback(channels, dst)
+	}
+
+	v := rv.Elem()
+	if v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			v.Set(reflect.New(v.Type().Elem()))
+		}
+		if v.Type().Implements(jsonUnmarshalerType) {
+			return recomposeFallback(channels, dst)
+		}
+		v = v.Elem()
+	}
+
+	if v.Kind() != reflect.Struct {
+		if root, ok := channels["__root__"]; ok {
+			return json.Unmarshal(root, dst)
+		}
+		return recomposeFallback(channels, dst)
+	}
+
+	t := v.Type()
+	for i := range v.NumField() {
+		field := t.Field(i)
+		if field.PkgPath != "" {
+			continue
+		}
+
+		tag := field.Tag.Get("json")
+		if tag == "-" {
+			continue
+		}
+
+		name := field.Name
+		if tag != "" {
+			parts := strings.Split(tag, ",")
+			if parts[0] != "" {
+				name = parts[0]
+			}
+		}
+
+		raw, ok := channels[name]
+		if !ok || len(raw) == 0 {
+			continue
+		}
+
+		if err := json.Unmarshal(raw, v.Field(i).Addr().Interface()); err != nil {
+			return fmt.Errorf("unmarshal field %q: %w", field.Name, err)
+		}
+	}
+
+	return nil
+}
+
+func recomposeFallback(channels StateMap, dst any) error {
+	data, err := json.Marshal(channels)
+	if err != nil {
+		return fmt.Errorf("marshal checkpoint state map: %w", err)
+	}
+	return json.Unmarshal(data, dst)
 }

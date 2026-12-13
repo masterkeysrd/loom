@@ -1,12 +1,12 @@
 // Package sqlcp provides the shared SQL checkpointer engine used by
-// dialect-specific [graph.Checkpointer] implementations (such as SQLite and
-// PostgreSQL).
+// dialect-specific [checkpoint.Checkpointer] implementations (such as SQLite
+// and PostgreSQL).
 //
 // [Store] persists and reconstructs graph execution snapshots over a shared
 // three-table schema (checkpoints, checkpoint_blobs, checkpoint_writes),
 // parameterized by dialect-specific [Queries]. During [Store.Load], channel
 // writes are streamed in (channel ASC, depth DESC) order and stitched per
-// channel in one O(n) pass via [graph.ApplyChannelWrites].
+// channel in one O(n) pass via [checkpoint.ApplyChannelWrites].
 package sqlcp
 
 import (
@@ -18,25 +18,34 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/masterkeysrd/loom/graph"
+	"github.com/masterkeysrd/loom/checkpoint"
 )
 
 // Queries holds the dialect-specific SQL statements required by [Store].
 type Queries struct {
-	SaveCheckpoint     string
-	SaveBlob           string
-	SaveWrite          string
-	LoadCheckpoint     string
-	LoadCheckpointByID string
-	LoadWrites         string
+	SaveCheckpoint             string
+	SaveBlob                   string
+	SaveWrite                  string
+	LoadCheckpoint             string
+	LoadCheckpointByID         string
+	LoadWrites                 string
+	ListCheckpoints            string
+	ListCheckpointsLimit       string
+	ListCheckpointsBefore      string
+	ListCheckpointsBeforeLimit string
+	DeleteWrites               string
+	DeleteBlobs                string
+	DeleteCheckpoints          string
 }
 
-// Store implements [graph.Checkpointer] over a SQL database using the shared
-// three-table schema (checkpoints, checkpoint_blobs, checkpoint_writes).
+// Store implements [checkpoint.Checkpointer] over a SQL database using the
+// shared three-table schema (checkpoints, checkpoint_blobs, checkpoint_writes).
 type Store struct {
 	db      *sql.DB
 	queries Queries
 }
+
+var _ checkpoint.Checkpointer = (*Store)(nil)
 
 // New returns a [Store] backed by db using the dialect-specific queries.
 func New(db *sql.DB, queries Queries) *Store {
@@ -47,25 +56,25 @@ func New(db *sql.DB, queries Queries) *Store {
 }
 
 // Record persists checkpoint writes, blobs, and metadata in a single transaction.
-// When checkpoint.ChannelWrites is provided, only modified channels are recorded,
+// When cp.ChannelWrites is provided, only modified channels are recorded,
 // applying WriteOpAppend for deltas and WriteOpSet for seeds.
-func (s *Store) Record(ctx context.Context, checkpoint graph.Checkpoint) error {
+func (s *Store) Record(ctx context.Context, cp checkpoint.Checkpoint) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
-	writes := checkpoint.ChannelWrites
+	writes := cp.ChannelWrites
 	if writes == nil {
-		if checkpoint.Parent != nil && checkpoint.Parent.CheckpointID != "" {
-			parentCP, err := s.Load(ctx, *checkpoint.Parent)
+		if cp.Parent != nil && cp.Parent.CheckpointID != "" {
+			parentCP, err := s.Load(ctx, *cp.Parent)
 			if err == nil && parentCP != nil {
-				writes = graph.DiffState(parentCP.State, checkpoint.State)
+				writes = checkpoint.DiffState(parentCP.State, cp.State)
 			}
 		}
 		if writes == nil {
-			writes = graph.DiffState(nil, checkpoint.State)
+			writes = checkpoint.DiffState(nil, cp.State)
 		}
 	}
 
@@ -73,8 +82,8 @@ func (s *Store) Record(ctx context.Context, checkpoint graph.Checkpoint) error {
 		blobID := hashValue(cw.Value)
 
 		if _, err := tx.ExecContext(ctx, s.queries.SaveBlob,
-			checkpoint.Location.ThreadID,
-			checkpoint.Location.CheckpointNS,
+			cp.Location.ThreadID,
+			cp.Location.CheckpointNS,
 			blobID,
 			cw.Value,
 		); err != nil {
@@ -82,9 +91,9 @@ func (s *Store) Record(ctx context.Context, checkpoint graph.Checkpoint) error {
 		}
 
 		if _, err := tx.ExecContext(ctx, s.queries.SaveWrite,
-			checkpoint.Location.ThreadID,
-			checkpoint.Location.CheckpointNS,
-			checkpoint.Location.CheckpointID,
+			cp.Location.ThreadID,
+			cp.Location.CheckpointNS,
+			cp.Location.CheckpointID,
 			channel,
 			blobID,
 			string(cw.Op),
@@ -94,8 +103,8 @@ func (s *Store) Record(ctx context.Context, checkpoint graph.Checkpoint) error {
 	}
 
 	meta := checkpointMetadata{
-		Next:      checkpoint.Next,
-		Timestamp: checkpoint.Timestamp,
+		Next:      cp.Next,
+		Timestamp: cp.Timestamp,
 	}
 	metaBytes, err := json.Marshal(meta)
 	if err != nil {
@@ -103,18 +112,18 @@ func (s *Store) Record(ctx context.Context, checkpoint graph.Checkpoint) error {
 	}
 
 	parentID := sql.NullString{}
-	if checkpoint.Parent != nil && checkpoint.Parent.CheckpointID != "" {
-		parentID.String = checkpoint.Parent.CheckpointID
+	if cp.Parent != nil && cp.Parent.CheckpointID != "" {
+		parentID.String = cp.Parent.CheckpointID
 		parentID.Valid = true
 	}
 
 	if _, err := tx.ExecContext(ctx, s.queries.SaveCheckpoint,
-		checkpoint.Location.ThreadID,
-		checkpoint.Location.CheckpointNS,
-		checkpoint.Location.CheckpointID,
+		cp.Location.ThreadID,
+		cp.Location.CheckpointNS,
+		cp.Location.CheckpointID,
 		parentID,
 		metaBytes,
-		checkpoint.Metadata,
+		cp.Metadata,
 	); err != nil {
 		return fmt.Errorf("save checkpoint: %w", err)
 	}
@@ -122,28 +131,18 @@ func (s *Store) Record(ctx context.Context, checkpoint graph.Checkpoint) error {
 	return tx.Commit()
 }
 
-// Load reconstructs the checkpoint state by streaming each channel's write
-// history from the latest WriteOpSet seed and stitching appends in one pass.
-func (s *Store) Load(ctx context.Context, location graph.Location) (*graph.Checkpoint, error) {
+// LoadMetadata retrieves the lightweight checkpoint header identified by loc
+// without reading or stitching channel state blobs.
+func (s *Store) LoadMetadata(ctx context.Context, loc checkpoint.Location) (*checkpoint.Info, error) {
 	query := s.queries.LoadCheckpoint
-	args := []any{location.ThreadID, location.CheckpointNS}
-	if location.CheckpointID != "" {
+	args := []any{loc.ThreadID, loc.CheckpointNS}
+	if loc.CheckpointID != "" {
 		query = s.queries.LoadCheckpointByID
-		args = append(args, location.CheckpointID)
+		args = append(args, loc.CheckpointID)
 	}
 
-	var threadID, checkpointNS, checkpointID string
-	var parentCheckpointID sql.NullString
-	var metaBytes, metadataBytes []byte
-
-	err := s.db.QueryRowContext(ctx, query, args...).Scan(
-		&threadID,
-		&checkpointNS,
-		&checkpointID,
-		&parentCheckpointID,
-		&metaBytes,
-		&metadataBytes,
-	)
+	row := s.db.QueryRowContext(ctx, query, args...)
+	info, err := scanInfo(row)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -151,16 +150,66 @@ func (s *Store) Load(ctx context.Context, location graph.Location) (*graph.Check
 		return nil, err
 	}
 
-	var meta checkpointMetadata
-	if err := json.Unmarshal(metaBytes, &meta); err != nil {
+	return info, nil
+}
+
+// List returns checkpoint headers matching opts ordered newest-first
+// (checkpoint_id DESC) without reading channel state blobs.
+func (s *Store) List(ctx context.Context, opts checkpoint.ListOptions) ([]checkpoint.Info, error) {
+	var (
+		query string
+		args  []any
+	)
+
+	switch {
+	case opts.Before != "" && opts.Limit > 0:
+		query = s.queries.ListCheckpointsBeforeLimit
+		args = []any{opts.ThreadID, opts.CheckpointNS, opts.Before, opts.Limit}
+	case opts.Before != "":
+		query = s.queries.ListCheckpointsBefore
+		args = []any{opts.ThreadID, opts.CheckpointNS, opts.Before}
+	case opts.Limit > 0:
+		query = s.queries.ListCheckpointsLimit
+		args = []any{opts.ThreadID, opts.CheckpointNS, opts.Limit}
+	default:
+		query = s.queries.ListCheckpoints
+		args = []any{opts.ThreadID, opts.CheckpointNS}
+	}
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list checkpoints: %w", err)
+	}
+	defer rows.Close()
+
+	var out []checkpoint.Info
+	for rows.Next() {
+		info, err := scanInfo(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan checkpoint info: %w", err)
+		}
+		out = append(out, *info)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list checkpoints rows: %w", err)
+	}
+
+	return out, nil
+}
+
+// Load reconstructs the checkpoint state by streaming each channel's write
+// history from the latest WriteOpSet seed and stitching appends in one pass.
+func (s *Store) Load(ctx context.Context, loc checkpoint.Location) (*checkpoint.Checkpoint, error) {
+	info, err := s.LoadMetadata(ctx, loc)
+	if err != nil || info == nil {
 		return nil, err
 	}
 
 	rows, err := s.db.QueryContext(ctx, s.queries.LoadWrites,
-		threadID, checkpointNS, checkpointID,
-		threadID, checkpointNS,
-		threadID, checkpointNS,
-		threadID, checkpointNS,
+		info.Location.ThreadID, info.Location.CheckpointNS, info.Location.CheckpointID,
+		info.Location.ThreadID, info.Location.CheckpointNS,
+		info.Location.ThreadID, info.Location.CheckpointNS,
+		info.Location.ThreadID, info.Location.CheckpointNS,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("load writes: %w", err)
@@ -172,45 +221,104 @@ func (s *Store) Load(ctx context.Context, location graph.Location) (*graph.Check
 		return nil, err
 	}
 
-	checkpoint := &graph.Checkpoint{
-		Location: graph.Location{
+	return &checkpoint.Checkpoint{
+		Location:  info.Location,
+		Parent:    info.Parent,
+		State:     stateMap,
+		Next:      info.Next,
+		Timestamp: info.Timestamp,
+		Metadata:  info.Metadata,
+	}, nil
+}
+
+// DeleteThread removes all checkpoints, writes, and blobs belonging to
+// threadID across all namespaces in a single transaction.
+func (s *Store) DeleteThread(ctx context.Context, threadID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	for _, step := range []struct {
+		name  string
+		query string
+	}{
+		{"checkpoint_writes", s.queries.DeleteWrites},
+		{"checkpoint_blobs", s.queries.DeleteBlobs},
+		{"checkpoints", s.queries.DeleteCheckpoints},
+	} {
+		if _, err := tx.ExecContext(ctx, step.query, threadID); err != nil {
+			return fmt.Errorf("delete %s for %q: %w", step.name, threadID, err)
+		}
+	}
+
+	return tx.Commit()
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanInfo(r rowScanner) (*checkpoint.Info, error) {
+	var threadID, checkpointNS, checkpointID string
+	var parentCheckpointID sql.NullString
+	var metaBytes, metadataBytes []byte
+
+	if err := r.Scan(
+		&threadID,
+		&checkpointNS,
+		&checkpointID,
+		&parentCheckpointID,
+		&metaBytes,
+		&metadataBytes,
+	); err != nil {
+		return nil, err
+	}
+
+	var meta checkpointMetadata
+	if err := json.Unmarshal(metaBytes, &meta); err != nil {
+		return nil, err
+	}
+
+	info := &checkpoint.Info{
+		Location: checkpoint.Location{
 			ThreadID:     threadID,
 			CheckpointNS: checkpointNS,
 			CheckpointID: checkpointID,
 		},
-		State:     stateMap,
 		Next:      meta.Next,
 		Timestamp: meta.Timestamp,
 		Metadata:  metadataBytes,
 	}
 
 	if parentCheckpointID.Valid {
-		checkpoint.Parent = &graph.Location{
+		info.Parent = &checkpoint.Location{
 			ThreadID:     threadID,
 			CheckpointNS: checkpointNS,
 			CheckpointID: parentCheckpointID.String,
 		}
 	}
 
-	return checkpoint, nil
+	return info, nil
 }
 
 // scanStateMap reconstructs channel states from rows ordered by
 // (channel ASC, depth DESC), flushing one channel at a time through
-// [graph.ApplyChannelWrites].
-func scanStateMap(rows *sql.Rows) (graph.StateMap, error) {
-	stateMap := make(graph.StateMap)
+// [checkpoint.ApplyChannelWrites].
+func scanStateMap(rows *sql.Rows) (checkpoint.StateMap, error) {
+	stateMap := make(checkpoint.StateMap)
 	var (
 		curChannel    string
 		hasChannel    bool
-		channelWrites []graph.ChannelWrite
+		channelWrites []checkpoint.ChannelWrite
 	)
 
 	flushChannel := func() error {
 		if !hasChannel {
 			return nil
 		}
-		val, err := graph.ApplyChannelWrites(channelWrites)
+		val, err := checkpoint.ApplyChannelWrites(channelWrites)
 		if err != nil {
 			return fmt.Errorf("apply channel write for %q: %w", curChannel, err)
 		}
@@ -233,8 +341,8 @@ func scanStateMap(rows *sql.Rows) (graph.StateMap, error) {
 		}
 		curChannel = channel
 		hasChannel = true
-		channelWrites = append(channelWrites, graph.ChannelWrite{
-			Op:    graph.WriteOp(op),
+		channelWrites = append(channelWrites, checkpoint.ChannelWrite{
+			Op:    checkpoint.WriteOp(op),
 			Value: value,
 		})
 	}

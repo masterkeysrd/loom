@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/masterkeysrd/loom/checkpoint"
 	internalctx "github.com/masterkeysrd/loom/internal/context"
 	"github.com/masterkeysrd/loom/store"
 	"github.com/masterkeysrd/loom/stream"
@@ -38,7 +39,7 @@ type Graph[S State[S]] struct {
 	name         string
 	nodes        map[string]Node[S]
 	edges        map[string][]Edge[S]
-	checkpointer Checkpointer
+	checkpointer checkpoint.Checkpointer
 	store        store.Store
 	maxSteps     int
 	middleware   []Middleware[S]
@@ -50,14 +51,14 @@ func (g *Graph[S]) Name() string {
 }
 
 // Checkpointer returns the checkpointer of the graph.
-func (g *Graph[S]) Checkpointer() Checkpointer {
+func (g *Graph[S]) Checkpointer() checkpoint.Checkpointer {
 	return g.checkpointer
 }
 
 // SetCheckpointer sets the checkpointer of the graph.
-func (g *Graph[S]) SetCheckpointer(cp Checkpointer) {
+func (g *Graph[S]) SetCheckpointer(cp checkpoint.Checkpointer) {
 	if cp == nil {
-		cp = NoopCheckpointer{}
+		cp = checkpoint.Noop{}
 	}
 	g.checkpointer = cp
 }
@@ -91,15 +92,15 @@ func (g *Graph[S]) SetMaxSteps(max int) {
 // first node runs.
 //
 // Execute is synchronous. For streaming token-by-token output, use [Graph.Stream].
-func (g *Graph[State]) Execute(ctx context.Context, input Command[State], loc *Location) (Snapshot[State], error) {
+func (g *Graph[State]) Execute(ctx context.Context, input Command[State], loc *checkpoint.Location) (Snapshot[State], error) {
 	snapshot := Snapshot[State]{}
-	var prevChannels StateMap
+	var prevChannels checkpoint.StateMap
 
 	if loc != nil {
 		snapshot.Location = *loc
 
 		snap, loadedChannels, err := g.loadWithChannels(ctx, *loc)
-		if err != nil && err != ErrCheckpointNotFound {
+		if err != nil && err != checkpoint.ErrNotFound {
 			return Snapshot[State]{}, fmt.Errorf("failed to load checkpoint: %w", err)
 		}
 
@@ -117,7 +118,7 @@ func (g *Graph[State]) Execute(ctx context.Context, input Command[State], loc *L
 
 	currentStep := 0
 	if len(snapshot.Metadata) > 0 {
-		var meta CheckpointMetadata
+		var meta checkpoint.Metadata
 		if err := json.Unmarshal(snapshot.Metadata, &meta); err == nil {
 			currentStep = meta.Step
 		}
@@ -155,7 +156,7 @@ func (g *Graph[State]) Execute(ctx context.Context, input Command[State], loc *L
 			return snapshot, fmt.Errorf("failed to generate checkpoint ID: %w", err)
 		}
 		checkpointID := nextCheckpointUUID.String()
-		stepLoc := Location{
+		stepLoc := checkpoint.Location{
 			ThreadID:     snapshot.Location.ThreadID,
 			CheckpointNS: snapshot.Location.CheckpointNS,
 			CheckpointID: checkpointID,
@@ -337,7 +338,7 @@ func (g *Graph[State]) Execute(ctx context.Context, input Command[State], loc *L
 // LLM token chunks are surfaced as EventLLMChunk events so callers can forward
 // them to clients in real time. The final event is either "completed" or
 // "interrupted", each carrying the current state as its Data field.
-func (g *Graph[State]) Stream(ctx context.Context, input Command[State], loc *Location) (iter.Seq2[StreamEvent, error], error) {
+func (g *Graph[State]) Stream(ctx context.Context, input Command[State], loc *checkpoint.Location) (iter.Seq2[StreamEvent, error], error) {
 	return func(yield func(StreamEvent, error) bool) {
 		adapter := &streamAdapter{
 			eventYield: yield,
@@ -374,34 +375,53 @@ func (g *Graph[State]) Stream(ctx context.Context, input Command[State], loc *Lo
 
 // Load retrieves a specific point-in-time snapshot without executing any nodes.
 // This is essential for UI rendering, history auditing, and time-travel debugging.
-func (g *Graph[State]) Load(ctx context.Context, loc Location) (*Snapshot[State], error) {
+func (g *Graph[State]) Load(ctx context.Context, loc checkpoint.Location) (*Snapshot[State], error) {
 	snap, _, err := g.loadWithChannels(ctx, loc)
 	return snap, err
 }
 
-func (g *Graph[State]) loadWithChannels(ctx context.Context, loc Location) (*Snapshot[State], StateMap, error) {
-	checkpoint, err := g.checkpointer.Load(ctx, loc)
+// LoadMetadata retrieves the lightweight checkpoint header at loc without
+// reconstructing channel state blobs.
+func (g *Graph[State]) LoadMetadata(ctx context.Context, loc checkpoint.Location) (*checkpoint.Info, error) {
+	info, err := g.checkpointer.LoadMetadata(ctx, loc)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load checkpoint metadata: %w", err)
+	}
+	if info == nil {
+		return nil, checkpoint.ErrNotFound
+	}
+	return info, nil
+}
+
+// ListCheckpoints returns checkpoint headers matching opts ordered newest-first
+// without reconstructing channel state blobs.
+func (g *Graph[State]) ListCheckpoints(ctx context.Context, opts checkpoint.ListOptions) ([]checkpoint.Info, error) {
+	return g.checkpointer.List(ctx, opts)
+}
+
+func (g *Graph[State]) loadWithChannels(ctx context.Context, loc checkpoint.Location) (*Snapshot[State], checkpoint.StateMap, error) {
+	cp, err := g.checkpointer.Load(ctx, loc)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to load checkpoint: %w", err)
 	}
 
-	if checkpoint == nil {
-		return nil, nil, ErrCheckpointNotFound
+	if cp == nil {
+		return nil, nil, checkpoint.ErrNotFound
 	}
 
 	var state State
-	if err := RecomposeState(checkpoint.State, &state); err != nil {
+	if err := checkpoint.RecomposeState(cp.State, &state); err != nil {
 		return nil, nil, fmt.Errorf("failed to unmarshal checkpoint state: %w", err)
 	}
 
 	return &Snapshot[State]{
 		State:      state,
-		Next:       checkpoint.Next,
-		Location:   checkpoint.Location,
-		Parent:     checkpoint.Parent,
-		CreateTime: checkpoint.Timestamp,
-		Metadata:   checkpoint.Metadata,
-	}, checkpoint.State, nil
+		Next:       cp.Next,
+		Location:   cp.Location,
+		Parent:     cp.Parent,
+		CreateTime: cp.Timestamp,
+		Metadata:   cp.Metadata,
+	}, cp.State, nil
 }
 
 // getNodes resolves a slice of node names into the corresponding [Node] values
@@ -434,7 +454,7 @@ func (g *Graph[State]) transition(ctx context.Context, current Snapshot[State], 
 	current.Parent = &parent
 	current.CreateTime = time.Now()
 
-	current.Location = Location{
+	current.Location = checkpoint.Location{
 		ThreadID:     parent.ThreadID,
 		CheckpointNS: parent.CheckpointNS,
 		CheckpointID: checkpointID,
@@ -492,30 +512,30 @@ const CheckpointSavedEvent = "on_checkpoint_saved"
 // [Checkpointer]. If no checkpointer is set, the call is a no-op.
 // After persisting, it emits a [CheckpointSavedEvent] on the [stream.Writer]
 // stored in ctx (if any).
-func (g *Graph[State]) recordCheckpoint(ctx context.Context, snapshot *Snapshot[State], beforeState State, beforeChannels StateMap, nodeName string, source string, step int) (StateMap, error) {
-	if _, ok := g.checkpointer.(NoopCheckpointer); ok || g.checkpointer == nil {
+func (g *Graph[State]) recordCheckpoint(ctx context.Context, snapshot *Snapshot[State], beforeState State, beforeChannels checkpoint.StateMap, nodeName string, source string, step int) (checkpoint.StateMap, error) {
+	if _, ok := g.checkpointer.(checkpoint.Noop); ok || g.checkpointer == nil {
 		return nil, nil // No persistent checkpointer, skip storing
 	}
 
 	var err error
 	if beforeChannels == nil {
-		beforeChannels, err = DecomposeState(beforeState)
+		beforeChannels, err = checkpoint.DecomposeState(beforeState)
 		if err != nil {
 			return nil, fmt.Errorf("failed to decompose before state: %w", err)
 		}
 	}
-	afterChannels, err := DecomposeState(snapshot.State)
+	afterChannels, err := checkpoint.DecomposeState(snapshot.State)
 	if err != nil {
 		return nil, fmt.Errorf("failed to decompose after state: %w", err)
 	}
 
-	var channelWrites map[string]ChannelWrite
-	var diffForMeta map[string]ChannelWrite
+	var channelWrites map[string]checkpoint.ChannelWrite
+	var diffForMeta map[string]checkpoint.ChannelWrite
 	if snapshot.Parent == nil || snapshot.Parent.CheckpointID == "" {
-		channelWrites = DiffState(nil, afterChannels)
-		diffForMeta = DiffState(beforeChannels, afterChannels)
+		channelWrites = checkpoint.DiffState(nil, afterChannels)
+		diffForMeta = checkpoint.DiffState(beforeChannels, afterChannels)
 	} else {
-		channelWrites = DiffState(beforeChannels, afterChannels)
+		channelWrites = checkpoint.DiffState(beforeChannels, afterChannels)
 		diffForMeta = channelWrites
 	}
 
@@ -547,7 +567,7 @@ func (g *Graph[State]) recordCheckpoint(ctx context.Context, snapshot *Snapshot[
 
 	snapshot.Metadata = metaBytes
 
-	checkpoint := Checkpoint{
+	cp := checkpoint.Checkpoint{
 		Location:      snapshot.Location,
 		Parent:        snapshot.Parent,
 		State:         afterChannels,
@@ -557,7 +577,7 @@ func (g *Graph[State]) recordCheckpoint(ctx context.Context, snapshot *Snapshot[
 		Metadata:      metaBytes,
 	}
 
-	if err := g.checkpointer.Record(ctx, checkpoint); err != nil {
+	if err := g.checkpointer.Record(ctx, cp); err != nil {
 		return nil, err
 	}
 

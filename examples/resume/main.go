@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/masterkeysrd/loom/checkpoint"
 	"github.com/masterkeysrd/loom/checkpoint/sqlite"
 	"github.com/masterkeysrd/loom/graph"
 	_ "modernc.org/sqlite"
@@ -47,9 +48,9 @@ func run(ctx context.Context, database string, approve bool) (string, error) {
 		return "", err
 	}
 
-	location := graph.Location{ThreadID: "release-notes"}
+	location := checkpoint.Location{ThreadID: "release-notes"}
 	previous, err := g.Load(ctx, location)
-	if err != nil && !errors.Is(err, graph.ErrCheckpointNotFound) {
+	if err != nil && !errors.Is(err, checkpoint.ErrNotFound) {
 		return "", err
 	}
 	var input graph.Update[Review]

@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"github.com/masterkeysrd/loom/checkpoint"
 	"sync"
 
 	"github.com/masterkeysrd/loom/message"
@@ -37,7 +38,7 @@ type ExecutionCtx struct {
 	GraphName string
 	NodeName  string
 	TaskID    string
-	Location  Location
+	Location  checkpoint.Location
 }
 
 type executionCtxKey struct{}

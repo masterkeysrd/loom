@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/masterkeysrd/loom/checkpoint"
 	"github.com/masterkeysrd/loom/telemetry"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -22,7 +23,7 @@ func newRecorder(graphName string) *recorder {
 	}
 }
 
-func (r *recorder) startGraph(ctx context.Context, loc Location) (context.Context, *recorder) {
+func (r *recorder) startGraph(ctx context.Context, loc checkpoint.Location) (context.Context, *recorder) {
 	r.startTime = time.Now()
 	ctx, r.span = telemetry.Start(ctx, "loom.graph.execute "+r.graphName, trace.WithSpanKind(trace.SpanKindInternal))
 	r.span.SetAttributes(
@@ -42,7 +43,7 @@ func (r *recorder) endGraph(ctx context.Context, err error) {
 	r.span.End()
 }
 
-func (r *recorder) startNode(ctx context.Context, nodeName string, loc Location) (context.Context, telemetry.Span) {
+func (r *recorder) startNode(ctx context.Context, nodeName string, loc checkpoint.Location) (context.Context, telemetry.Span) {
 	telemetry.RecordNodeInvocation(ctx, telemetry.WithLoomGraph(r.graphName), telemetry.WithLoomNode(nodeName))
 
 	ctx, span := telemetry.Start(ctx, "loom.node.execute "+nodeName, trace.WithSpanKind(trace.SpanKindInternal))

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/masterkeysrd/loom/checkpoint"
 	"github.com/masterkeysrd/loom/store"
 )
 
@@ -17,7 +18,7 @@ type Builder[S State[S]] struct {
 	name         string
 	nodes        map[string]Node[S]
 	edges        map[string][]Edge[S]
-	checkpointer Checkpointer
+	checkpointer checkpoint.Checkpointer
 	store        store.Store
 	maxSteps     int
 	middleware   []Middleware[S]
@@ -30,7 +31,7 @@ func New[S State[S]]() *Builder[S] {
 		name:         "default",
 		nodes:        make(map[string]Node[S]),
 		edges:        make(map[string][]Edge[S]),
-		checkpointer: NoopCheckpointer{},
+		checkpointer: checkpoint.Noop{},
 	}
 }
 
@@ -42,12 +43,12 @@ func (b *Builder[State]) WithName(name string) *Builder[State] {
 	return b
 }
 
-// WithCheckpointer attaches a [Checkpointer] to the graph.
+// WithCheckpointer attaches a [checkpoint.Checkpointer] to the graph.
 // When set, the graph persists a [Snapshot] to durable storage after each node
-// and can be resumed later via [Graph.Execute] with a [Location].
-func (b *Builder[State]) WithCheckpointer(checkpointer Checkpointer) *Builder[State] {
+// and can be resumed later via [Graph.Execute] with a [checkpoint.Location].
+func (b *Builder[State]) WithCheckpointer(checkpointer checkpoint.Checkpointer) *Builder[State] {
 	if checkpointer == nil {
-		checkpointer = NoopCheckpointer{}
+		checkpointer = checkpoint.Noop{}
 	}
 	b.checkpointer = checkpointer
 	return b

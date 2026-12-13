@@ -31,9 +31,9 @@
 //
 // # Checkpointing
 //
-// When a [Checkpointer] is attached, the graph saves a [Checkpoint] after
+// When a [checkpoint.Checkpointer] is attached, the graph saves a [checkpoint.Checkpoint] after
 // every node transition. Callers can resume a paused graph by passing the
-// [Location] from a previous [Snapshot] to Execute or Stream.
+// [checkpoint.Location] from a previous [Snapshot] to Execute or Stream.
 //
 // # Interrupts
 //

@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/masterkeysrd/loom/checkpoint"
 	"github.com/masterkeysrd/loom/checkpoint/sqlite"
-	"github.com/masterkeysrd/loom/graph"
 	"github.com/masterkeysrd/loom/message"
 	_ "modernc.org/sqlite"
 )
@@ -47,18 +47,18 @@ func TestCheckpointer(t *testing.T) {
 
 	// 1. Record initial checkpoint
 	state1 := TestState{Count: 1, Message: "hello", Tags: []string{"a"}}
-	loc1 := graph.Location{
+	loc1 := checkpoint.Location{
 		ThreadID:     threadID,
 		CheckpointNS: "",
 		CheckpointID: uuid.Must(uuid.NewV7()).String(),
 	}
 
-	channels1, err := graph.DecomposeState(state1)
+	channels1, err := checkpoint.DecomposeState(state1)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	cp1 := graph.Checkpoint{
+	cp1 := checkpoint.Checkpoint{
 		Location:  loc1,
 		State:     channels1,
 		Next:      []string{"node-2"},
@@ -94,18 +94,18 @@ func TestCheckpointer(t *testing.T) {
 	// 3. Record second checkpoint (update one field)
 	state2 := state1
 	state2.Count = 2 // Only Count changes
-	loc2 := graph.Location{
+	loc2 := checkpoint.Location{
 		ThreadID:     threadID,
 		CheckpointNS: "",
 		CheckpointID: uuid.Must(uuid.NewV7()).String(),
 	}
 
-	channels2, err := graph.DecomposeState(state2)
+	channels2, err := checkpoint.DecomposeState(state2)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	cp2 := graph.Checkpoint{
+	cp2 := checkpoint.Checkpoint{
 		Location:  loc2,
 		Parent:    &loc1,
 		State:     channels2,
@@ -187,7 +187,7 @@ func TestStructuredContent_SQLiteRoundTripDeterminism(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	loc := graph.Location{
+	loc := checkpoint.Location{
 		ThreadID:     "thread-tool-test",
 		CheckpointNS: "",
 		CheckpointID: uuid.Must(uuid.NewV7()).String(),
@@ -215,12 +215,12 @@ func TestStructuredContent_SQLiteRoundTripDeterminism(t *testing.T) {
 	}
 
 	// 2. Record checkpoint into SQLite
-	channels, err := graph.DecomposeState(state)
+	channels, err := checkpoint.DecomposeState(state)
 	if err != nil {
 		t.Fatalf("failed to decompose state: %v", err)
 	}
 
-	checkpoint := graph.Checkpoint{
+	checkpoint := checkpoint.Checkpoint{
 		Location:  loc,
 		State:     channels,
 		Next:      []string{"next-node"},
@@ -299,9 +299,9 @@ func TestArrayAppendDeltaDeduplication(t *testing.T) {
 	ctx := context.Background()
 	threadID := "thread-delta-test"
 
-	var locs []graph.Location
-	var prevChannels graph.StateMap
-	var prevLoc *graph.Location
+	var locs []checkpoint.Location
+	var prevChannels checkpoint.StateMap
+	var prevLoc *checkpoint.Location
 
 	var expectedHistory [][]string
 	currentMessages := []string{}
@@ -313,25 +313,25 @@ func TestArrayAppendDeltaDeduplication(t *testing.T) {
 		expectedHistory = append(expectedHistory, append([]string(nil), currentMessages...))
 
 		st := MessagesState{Messages: currentMessages}
-		channels, err := graph.DecomposeState(st)
+		channels, err := checkpoint.DecomposeState(st)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		var writes map[string]graph.ChannelWrite
+		var writes map[string]checkpoint.ChannelWrite
 		if prevLoc == nil {
-			writes = graph.DiffState(nil, channels)
+			writes = checkpoint.DiffState(nil, channels)
 		} else {
-			writes = graph.DiffState(prevChannels, channels)
+			writes = checkpoint.DiffState(prevChannels, channels)
 		}
 
-		loc := graph.Location{
+		loc := checkpoint.Location{
 			ThreadID:     threadID,
 			CheckpointNS: "",
 			CheckpointID: uuid.Must(uuid.NewV7()).String(),
 		}
 
-		checkpoint := graph.Checkpoint{
+		checkpoint := checkpoint.Checkpoint{
 			Location:      loc,
 			Parent:        prevLoc,
 			State:         channels,
@@ -401,12 +401,12 @@ func TestCompactionReplacementSeedReset(t *testing.T) {
 	// Steps 1 to 3: append messages
 	msgs := []string{"msg1"}
 	s1 := MessagesState{Messages: msgs}
-	ch1, _ := graph.DecomposeState(s1)
-	loc1 := graph.Location{ThreadID: threadID, CheckpointID: uuid.Must(uuid.NewV7()).String()}
-	if err := cp.Record(ctx, graph.Checkpoint{
+	ch1, _ := checkpoint.DecomposeState(s1)
+	loc1 := checkpoint.Location{ThreadID: threadID, CheckpointID: uuid.Must(uuid.NewV7()).String()}
+	if err := cp.Record(ctx, checkpoint.Checkpoint{
 		Location:      loc1,
 		State:         ch1,
-		ChannelWrites: graph.DiffState(nil, ch1),
+		ChannelWrites: checkpoint.DiffState(nil, ch1),
 		Next:          []string{"next"},
 		Timestamp:     time.Now().UTC(),
 	}); err != nil {
@@ -415,13 +415,13 @@ func TestCompactionReplacementSeedReset(t *testing.T) {
 
 	msgs = []string{"msg1", "msg2"}
 	s2 := MessagesState{Messages: msgs}
-	ch2, _ := graph.DecomposeState(s2)
-	loc2 := graph.Location{ThreadID: threadID, CheckpointID: uuid.Must(uuid.NewV7()).String()}
-	if err := cp.Record(ctx, graph.Checkpoint{
+	ch2, _ := checkpoint.DecomposeState(s2)
+	loc2 := checkpoint.Location{ThreadID: threadID, CheckpointID: uuid.Must(uuid.NewV7()).String()}
+	if err := cp.Record(ctx, checkpoint.Checkpoint{
 		Location:      loc2,
 		Parent:        &loc1,
 		State:         ch2,
-		ChannelWrites: graph.DiffState(ch1, ch2),
+		ChannelWrites: checkpoint.DiffState(ch1, ch2),
 		Next:          []string{"next"},
 		Timestamp:     time.Now().UTC(),
 	}); err != nil {
@@ -430,13 +430,13 @@ func TestCompactionReplacementSeedReset(t *testing.T) {
 
 	msgs = []string{"msg1", "msg2", "msg3"}
 	s3 := MessagesState{Messages: msgs}
-	ch3, _ := graph.DecomposeState(s3)
-	loc3 := graph.Location{ThreadID: threadID, CheckpointID: uuid.Must(uuid.NewV7()).String()}
-	if err := cp.Record(ctx, graph.Checkpoint{
+	ch3, _ := checkpoint.DecomposeState(s3)
+	loc3 := checkpoint.Location{ThreadID: threadID, CheckpointID: uuid.Must(uuid.NewV7()).String()}
+	if err := cp.Record(ctx, checkpoint.Checkpoint{
 		Location:      loc3,
 		Parent:        &loc2,
 		State:         ch3,
-		ChannelWrites: graph.DiffState(ch2, ch3),
+		ChannelWrites: checkpoint.DiffState(ch2, ch3),
 		Next:          []string{"next"},
 		Timestamp:     time.Now().UTC(),
 	}); err != nil {
@@ -446,14 +446,14 @@ func TestCompactionReplacementSeedReset(t *testing.T) {
 	// Step 4: Compaction / replacement with summary
 	msgs = []string{"summary_of_1_to_3"}
 	s4 := MessagesState{Messages: msgs}
-	ch4, _ := graph.DecomposeState(s4)
-	diff4 := graph.DiffState(ch3, ch4)
-	if diff4["messages"].Op != graph.WriteOpSet {
+	ch4, _ := checkpoint.DecomposeState(s4)
+	diff4 := checkpoint.DiffState(ch3, ch4)
+	if diff4["messages"].Op != checkpoint.WriteOpSet {
 		t.Fatalf("expected step 4 to record WriteOpSet for compacted messages, got %s", diff4["messages"].Op)
 	}
 
-	loc4 := graph.Location{ThreadID: threadID, CheckpointID: uuid.Must(uuid.NewV7()).String()}
-	if err := cp.Record(ctx, graph.Checkpoint{
+	loc4 := checkpoint.Location{ThreadID: threadID, CheckpointID: uuid.Must(uuid.NewV7()).String()}
+	if err := cp.Record(ctx, checkpoint.Checkpoint{
 		Location:      loc4,
 		Parent:        &loc3,
 		State:         ch4,
@@ -475,14 +475,14 @@ func TestCompactionReplacementSeedReset(t *testing.T) {
 	// Step 5: Append new message after compaction
 	msgs = []string{"summary_of_1_to_3", "msg5"}
 	s5 := MessagesState{Messages: msgs}
-	ch5, _ := graph.DecomposeState(s5)
-	diff5 := graph.DiffState(ch4, ch5)
-	if diff5["messages"].Op != graph.WriteOpAppend {
+	ch5, _ := checkpoint.DecomposeState(s5)
+	diff5 := checkpoint.DiffState(ch4, ch5)
+	if diff5["messages"].Op != checkpoint.WriteOpAppend {
 		t.Fatalf("expected step 5 to record WriteOpAppend, got %s", diff5["messages"].Op)
 	}
 
-	loc5 := graph.Location{ThreadID: threadID, CheckpointID: uuid.Must(uuid.NewV7()).String()}
-	if err := cp.Record(ctx, graph.Checkpoint{
+	loc5 := checkpoint.Location{ThreadID: threadID, CheckpointID: uuid.Must(uuid.NewV7()).String()}
+	if err := cp.Record(ctx, checkpoint.Checkpoint{
 		Location:      loc5,
 		Parent:        &loc4,
 		State:         ch5,
@@ -562,8 +562,8 @@ func TestCheckpointer_LoadMultiChannelManyAppends(t *testing.T) {
 	threadID := "multi-channel-appends"
 
 	var (
-		prevLoc *graph.Location
-		prevCh  graph.StateMap
+		prevLoc *checkpoint.Location
+		prevCh  checkpoint.StateMap
 		want    MultiState
 	)
 
@@ -575,19 +575,19 @@ func TestCheckpointer_LoadMultiChannelManyAppends(t *testing.T) {
 			want.Notes = append(want.Notes, fmt.Sprintf("note-%03d", i))
 		}
 
-		ch, err := graph.DecomposeState(want)
+		ch, err := checkpoint.DecomposeState(want)
 		if err != nil {
 			t.Fatal(err)
 		}
-		loc := graph.Location{
+		loc := checkpoint.Location{
 			ThreadID:     threadID,
 			CheckpointID: uuid.Must(uuid.NewV7()).String(),
 		}
-		if err := cp.Record(ctx, graph.Checkpoint{
+		if err := cp.Record(ctx, checkpoint.Checkpoint{
 			Location:      loc,
 			Parent:        prevLoc,
 			State:         ch,
-			ChannelWrites: graph.DiffState(prevCh, ch),
+			ChannelWrites: checkpoint.DiffState(prevCh, ch),
 			Next:          []string{"next"},
 			Timestamp:     time.Now().UTC(),
 		}); err != nil {
@@ -613,5 +613,108 @@ func TestCheckpointer_LoadMultiChannelManyAppends(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("reconstructed state mismatch:\ngot  count=%d msgs=%d notes=%d\nwant count=%d msgs=%d notes=%d",
 			got.Count, len(got.Messages), len(got.Notes), want.Count, len(want.Messages), len(want.Notes))
+	}
+}
+
+func TestCheckpointer_LoadMetadataListAndDeleteThread(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	cp, err := sqlite.NewCheckpointer(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	threadID := "meta-list-delete"
+	otherThread := "untouched-thread"
+
+	var locs []checkpoint.Location
+	var prev *checkpoint.Location
+	for i := range 4 {
+		loc := checkpoint.Location{
+			ThreadID:     threadID,
+			CheckpointID: uuid.Must(uuid.NewV7()).String(),
+		}
+		var next []string
+		if i == 3 {
+			next = []string{"tools"}
+		}
+		if err := cp.Record(ctx, checkpoint.Checkpoint{
+			Location: loc,
+			Parent:   prev,
+			State:    checkpoint.StateMap{"step": []byte(fmt.Sprintf("%d", i))},
+			Next:     next,
+			Metadata: json.RawMessage(fmt.Sprintf(`{"step":%d}`, i)),
+		}); err != nil {
+			t.Fatalf("record %d: %v", i, err)
+		}
+		locs = append(locs, loc)
+		locCopy := loc
+		prev = &locCopy
+	}
+
+	// Record an unrelated thread to verify DeleteThread scoping.
+	if err := cp.Record(ctx, checkpoint.Checkpoint{
+		Location: checkpoint.Location{
+			ThreadID:     otherThread,
+			CheckpointID: uuid.Must(uuid.NewV7()).String(),
+		},
+		State: checkpoint.StateMap{"step": []byte("99")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// LoadMetadata returns latest header including Next without loading blobs.
+	head, err := cp.LoadMetadata(ctx, checkpoint.Location{ThreadID: threadID})
+	if err != nil || head == nil {
+		t.Fatalf("LoadMetadata(latest) = %+v, %v", head, err)
+	}
+	if head.Location.CheckpointID != locs[3].CheckpointID || !reflect.DeepEqual(head.Next, []string{"tools"}) {
+		t.Fatalf("unexpected head metadata: %+v", head)
+	}
+
+	// LoadMetadata by explicit ID.
+	first, err := cp.LoadMetadata(ctx, locs[0])
+	if err != nil || first == nil || first.Location.CheckpointID != locs[0].CheckpointID || len(first.Next) != 0 {
+		t.Fatalf("LoadMetadata(locs[0]) = %+v, %v", first, err)
+	}
+
+	// List with Limit and Before pagination (newest first).
+	page1, err := cp.List(ctx, checkpoint.ListOptions{ThreadID: threadID, Limit: 2})
+	if err != nil || len(page1) != 2 {
+		t.Fatalf("List(limit=2) = %d, err=%v", len(page1), err)
+	}
+	if page1[0].Location.CheckpointID != locs[3].CheckpointID || page1[1].Location.CheckpointID != locs[2].CheckpointID {
+		t.Fatalf("unexpected page1 order: %+v", page1)
+	}
+
+	page2, err := cp.List(ctx, checkpoint.ListOptions{
+		ThreadID: threadID,
+		Before:   page1[1].Location.CheckpointID,
+		Limit:    2,
+	})
+	if err != nil || len(page2) != 2 {
+		t.Fatalf("List(before, limit=2) = %d, err=%v", len(page2), err)
+	}
+	if page2[0].Location.CheckpointID != locs[1].CheckpointID || page2[1].Location.CheckpointID != locs[0].CheckpointID {
+		t.Fatalf("unexpected page2 order: %+v", page2)
+	}
+
+	// DeleteThread removes all rows for threadID while preserving otherThread.
+	if err := cp.DeleteThread(ctx, threadID); err != nil {
+		t.Fatalf("DeleteThread: %v", err)
+	}
+	if gone, err := cp.LoadMetadata(ctx, checkpoint.Location{ThreadID: threadID}); err != nil || gone != nil {
+		t.Fatalf("LoadMetadata after DeleteThread = %+v, %v, want nil, nil", gone, err)
+	}
+	if list, err := cp.List(ctx, checkpoint.ListOptions{ThreadID: threadID}); err != nil || len(list) != 0 {
+		t.Fatalf("List after DeleteThread = %d, %v, want 0", len(list), err)
+	}
+	if other, err := cp.LoadMetadata(ctx, checkpoint.Location{ThreadID: otherThread}); err != nil || other == nil {
+		t.Fatalf("DeleteThread removed unrelated thread: %+v, %v", other, err)
 	}
 }

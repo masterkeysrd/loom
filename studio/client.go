@@ -12,6 +12,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"github.com/masterkeysrd/loom/checkpoint"
 	"github.com/masterkeysrd/loom/graph"
 	"github.com/masterkeysrd/loom/message"
 	"github.com/masterkeysrd/loom/stream"
@@ -28,9 +29,9 @@ type registryEntry struct {
 	displayName string
 	commands    []any
 	inputSchema *jsonschema.Schema
-	execute     func(ctx context.Context, cmdName string, payload []byte, loc *graph.Location) (any, error)
-	load        func(ctx context.Context, loc graph.Location) (any, error)
-	history     func(ctx context.Context, threadID string, ns string) ([]graph.Checkpoint, error)
+	execute     func(ctx context.Context, cmdName string, payload []byte, loc *checkpoint.Location) (any, error)
+	load        func(ctx context.Context, loc checkpoint.Location) (any, error)
+	history     func(ctx context.Context, threadID string, ns string) ([]checkpoint.Checkpoint, error)
 }
 
 var (
@@ -122,7 +123,7 @@ func RegisterGraph[S graph.State[S]](g *graph.Graph[S], opts GraphOptions) {
 		InspectSchema(inputSchema)
 	}
 
-	executeFunc := func(ctx context.Context, cmdName string, payload []byte, loc *graph.Location) (any, error) {
+	executeFunc := func(ctx context.Context, cmdName string, payload []byte, loc *checkpoint.Location) (any, error) {
 		var cmd graph.Command[S]
 
 		if cmdName == "" {
@@ -174,7 +175,7 @@ func RegisterGraph[S graph.State[S]](g *graph.Graph[S], opts GraphOptions) {
 		}
 
 		if loc == nil {
-			loc = &graph.Location{
+			loc = &checkpoint.Location{
 				ThreadID:     uuid.New().String(),
 				CheckpointID: uuid.New().String(),
 			}
@@ -191,13 +192,13 @@ func RegisterGraph[S graph.State[S]](g *graph.Graph[S], opts GraphOptions) {
 
 			switch ev.Event {
 			case "on_checkpoint_saved":
-				if loc, ok := ev.Data.(graph.Location); ok {
+				if loc, ok := ev.Data.(checkpoint.Location); ok {
 					if snap, err := g.Load(ctx, loc); err == nil && snap != nil {
-						decomposed, err := graph.DecomposeState(snap.State)
+						decomposed, err := checkpoint.DecomposeState(snap.State)
 						if err != nil {
 							continue
 						}
-						checkpoint := graph.Checkpoint{
+						checkpoint := checkpoint.Checkpoint{
 							Location:  snap.Location,
 							Parent:    snap.Parent,
 							State:     decomposed,
@@ -261,14 +262,14 @@ func RegisterGraph[S graph.State[S]](g *graph.Graph[S], opts GraphOptions) {
 		commands:    opts.Commands,
 		inputSchema: inputSchema,
 		execute:     executeFunc,
-		load: func(ctx context.Context, loc graph.Location) (any, error) {
+		load: func(ctx context.Context, loc checkpoint.Location) (any, error) {
 			snap, err := g.Load(ctx, loc)
 			if err != nil {
 				return nil, err
 			}
 			return snap.State, nil
 		},
-		history: func(ctx context.Context, threadID string, ns string) ([]graph.Checkpoint, error) {
+		history: func(ctx context.Context, threadID string, ns string) ([]checkpoint.Checkpoint, error) {
 			cp := g.Checkpointer()
 			if cp == nil {
 				return nil, fmt.Errorf("no checkpointer configured")
@@ -276,7 +277,7 @@ func RegisterGraph[S graph.State[S]](g *graph.Graph[S], opts GraphOptions) {
 
 			// We need to unwrap studioCheckpointer if present
 			type unwrapper interface {
-				Unwrap() graph.Checkpointer
+				Unwrap() checkpoint.Checkpointer
 			}
 			actualCP := cp
 			for {
@@ -293,9 +294,9 @@ func RegisterGraph[S graph.State[S]](g *graph.Graph[S], opts GraphOptions) {
 				return nil, fmt.Errorf("no checkpointer configured")
 			}
 
-			var list []graph.Checkpoint
+			var list []checkpoint.Checkpoint
 			// Start with the latest checkpoint (empty CheckpointID)
-			loc := graph.Location{
+			loc := checkpoint.Location{
 				ThreadID:     threadID,
 				CheckpointNS: ns,
 			}
@@ -492,9 +493,9 @@ func handleIncomingMessage(ctx context.Context, msg Message, send chan<- Message
 		}
 
 		go func() {
-			var loc *graph.Location
+			var loc *checkpoint.Location
 			if execPayload.ThreadID != "" {
-				loc = &graph.Location{
+				loc = &checkpoint.Location{
 					ThreadID:     execPayload.ThreadID,
 					CheckpointID: execPayload.CheckpointID,
 					CheckpointNS: execPayload.CheckpointNS,
@@ -521,7 +522,7 @@ func handleIncomingMessage(ctx context.Context, msg Message, send chan<- Message
 		}
 
 		go func() {
-			loc := graph.Location{
+			loc := checkpoint.Location{
 				ThreadID:     payload.ThreadID,
 				CheckpointID: payload.CheckpointID,
 				CheckpointNS: payload.CheckpointNS,
@@ -651,21 +652,42 @@ func buildGraphManifestFromEntry(name string, entry registryEntry) (GraphManifes
 }
 
 type studioCheckpointer struct {
-	original graph.Checkpointer
+	original checkpoint.Checkpointer
 }
 
-func (sc *studioCheckpointer) Unwrap() graph.Checkpointer {
+func (sc *studioCheckpointer) Unwrap() checkpoint.Checkpointer {
 	return sc.original
 }
 
-func (sc *studioCheckpointer) Load(ctx context.Context, loc graph.Location) (*graph.Checkpoint, error) {
+func (sc *studioCheckpointer) Load(ctx context.Context, loc checkpoint.Location) (*checkpoint.Checkpoint, error) {
 	if sc.original == nil {
-		return nil, graph.ErrCheckpointNotFound
+		return nil, checkpoint.ErrNotFound
 	}
 	return sc.original.Load(ctx, loc)
 }
 
-func (sc *studioCheckpointer) Record(ctx context.Context, cp graph.Checkpoint) error {
+func (sc *studioCheckpointer) LoadMetadata(ctx context.Context, loc checkpoint.Location) (*checkpoint.Info, error) {
+	if sc.original == nil {
+		return nil, checkpoint.ErrNotFound
+	}
+	return sc.original.LoadMetadata(ctx, loc)
+}
+
+func (sc *studioCheckpointer) List(ctx context.Context, opts checkpoint.ListOptions) ([]checkpoint.Info, error) {
+	if sc.original == nil {
+		return nil, nil
+	}
+	return sc.original.List(ctx, opts)
+}
+
+func (sc *studioCheckpointer) DeleteThread(ctx context.Context, threadID string) error {
+	if sc.original == nil {
+		return nil
+	}
+	return sc.original.DeleteThread(ctx, threadID)
+}
+
+func (sc *studioCheckpointer) Record(ctx context.Context, cp checkpoint.Checkpoint) error {
 	var err error
 	if sc.original != nil {
 		err = sc.original.Record(ctx, cp)

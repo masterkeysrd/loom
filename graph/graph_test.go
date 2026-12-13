@@ -12,15 +12,16 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/masterkeysrd/loom/checkpoint"
 	"github.com/masterkeysrd/loom/graph"
 )
 
 type mockCheckpointer struct {
 	mu          sync.Mutex
-	checkpoints map[string]graph.Checkpoint
+	checkpoints map[string]checkpoint.Checkpoint
 }
 
-func (m *mockCheckpointer) Load(ctx context.Context, loc graph.Location) (*graph.Checkpoint, error) {
+func (m *mockCheckpointer) Load(ctx context.Context, loc checkpoint.Location) (*checkpoint.Checkpoint, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if loc.CheckpointID != "" {
@@ -31,7 +32,7 @@ func (m *mockCheckpointer) Load(ctx context.Context, loc graph.Location) (*graph
 		return &cp, nil
 	}
 	// When CheckpointID is empty, find the most recent checkpoint matching ThreadID and CheckpointNS
-	var latest *graph.Checkpoint
+	var latest *checkpoint.Checkpoint
 	for _, cp := range m.checkpoints {
 		if cp.Location.ThreadID == loc.ThreadID && cp.Location.CheckpointNS == loc.CheckpointNS {
 			if latest == nil || cp.Timestamp.After(latest.Timestamp) {
@@ -43,10 +44,57 @@ func (m *mockCheckpointer) Load(ctx context.Context, loc graph.Location) (*graph
 	return latest, nil
 }
 
-func (m *mockCheckpointer) Record(ctx context.Context, cp graph.Checkpoint) error {
+func (m *mockCheckpointer) Record(ctx context.Context, cp checkpoint.Checkpoint) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.checkpoints[cp.Location.CheckpointID] = cp
+	return nil
+}
+
+func (m *mockCheckpointer) LoadMetadata(ctx context.Context, loc checkpoint.Location) (*checkpoint.Info, error) {
+	cp, err := m.Load(ctx, loc)
+	if err != nil || cp == nil {
+		return nil, err
+	}
+	return &checkpoint.Info{
+		Location:  cp.Location,
+		Parent:    cp.Parent,
+		Next:      cp.Next,
+		Timestamp: cp.Timestamp,
+		Metadata:  cp.Metadata,
+	}, nil
+}
+
+func (m *mockCheckpointer) List(_ context.Context, opts checkpoint.ListOptions) ([]checkpoint.Info, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []checkpoint.Info
+	for _, cp := range m.checkpoints {
+		if cp.Location.ThreadID != opts.ThreadID || cp.Location.CheckpointNS != opts.CheckpointNS {
+			continue
+		}
+		if opts.Before != "" && cp.Location.CheckpointID >= opts.Before {
+			continue
+		}
+		out = append(out, checkpoint.Info{
+			Location:  cp.Location,
+			Parent:    cp.Parent,
+			Next:      cp.Next,
+			Timestamp: cp.Timestamp,
+			Metadata:  cp.Metadata,
+		})
+	}
+	return out, nil
+}
+
+func (m *mockCheckpointer) DeleteThread(_ context.Context, threadID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, cp := range m.checkpoints {
+		if cp.Location.ThreadID == threadID {
+			delete(m.checkpoints, id)
+		}
+	}
 	return nil
 }
 
@@ -87,13 +135,13 @@ func TestGraphMetadata(t *testing.T) {
 	}
 
 	cp := &mockCheckpointer{
-		checkpoints: make(map[string]graph.Checkpoint),
+		checkpoints: make(map[string]checkpoint.Checkpoint),
 	}
 	g.SetCheckpointer(cp)
 
 	ctx := context.Background()
 	// Run the graph
-	loc := &graph.Location{
+	loc := &checkpoint.Location{
 		ThreadID:     "thread-123",
 		CheckpointNS: "",
 		CheckpointID: uuid.NewString(),
@@ -120,7 +168,7 @@ func TestGraphMetadata(t *testing.T) {
 		t.Fatalf("expected 3 checkpoints, got %d", len(cp.checkpoints))
 	}
 
-	var startCp, node1Cp, node2Cp *graph.Checkpoint
+	var startCp, node1Cp, node2Cp *checkpoint.Checkpoint
 
 	// Find startCp (its parent is not in cp.checkpoints)
 	for _, c := range cp.checkpoints {
@@ -163,7 +211,7 @@ func TestGraphMetadata(t *testing.T) {
 	}
 
 	// Verify START metadata: source should be "input", step 1, writes should reflect input Count = 5
-	var startMeta graph.CheckpointMetadata
+	var startMeta checkpoint.Metadata
 	if err := json.Unmarshal(startCp.Metadata, &startMeta); err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +227,7 @@ func TestGraphMetadata(t *testing.T) {
 	}
 
 	// Verify node1 metadata: source "loop", step 2, writes Count = 42, Message = "hello from node1"
-	var node1Meta graph.CheckpointMetadata
+	var node1Meta checkpoint.Metadata
 	if err := json.Unmarshal(node1Cp.Metadata, &node1Meta); err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +243,7 @@ func TestGraphMetadata(t *testing.T) {
 	}
 
 	// Verify node2 metadata: source "loop", step 3, writes Count = 100
-	var node2Meta graph.CheckpointMetadata
+	var node2Meta checkpoint.Metadata
 	if err := json.Unmarshal(node2Cp.Metadata, &node2Meta); err != nil {
 		t.Fatal(err)
 	}
@@ -1130,7 +1178,7 @@ func TestParallelExecution_Stream(t *testing.T) {
 }
 
 func TestSubgraph_LocationScoping(t *testing.T) {
-	var observedLoc graph.Location
+	var observedLoc checkpoint.Location
 
 	childBuilder := graph.New[TestState]().WithName("child")
 	childBuilder.AddNode("child_node", graph.NodeFunc(func(ctx context.Context, s TestState) (graph.Command[TestState], error) {
@@ -1157,7 +1205,7 @@ func TestSubgraph_LocationScoping(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	initialLoc := &graph.Location{
+	initialLoc := &checkpoint.Location{
 		ThreadID:     "thread-abc",
 		CheckpointNS: "parent_ns",
 	}
@@ -1182,7 +1230,7 @@ func TestSubgraph_LocationScoping(t *testing.T) {
 	}
 
 	// 2-level nested subgraphs: should produce "sub1:<task_id_1>|sub2:<task_id_2>"
-	var leafLoc graph.Location
+	var leafLoc checkpoint.Location
 	leafBuilder := graph.New[TestState]().WithName("leaf_graph")
 	leafBuilder.AddNode("leaf", graph.NodeFunc(func(ctx context.Context, s TestState) (graph.Command[TestState], error) {
 		if rt, ok := graph.RuntimeFromContext(ctx); ok {
@@ -1215,7 +1263,7 @@ func TestSubgraph_LocationScoping(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = topGraph.Execute(context.Background(), nil, &graph.Location{ThreadID: "t-nested", CheckpointNS: ""})
+	_, err = topGraph.Execute(context.Background(), nil, &checkpoint.Location{ThreadID: "t-nested", CheckpointNS: ""})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1253,7 +1301,7 @@ func (s LoopState) Copy() LoopState {
 
 func TestSubgraph_InterruptResumeSameTaskID(t *testing.T) {
 	cp := &mockCheckpointer{
-		checkpoints: make(map[string]graph.Checkpoint),
+		checkpoints: make(map[string]checkpoint.Checkpoint),
 	}
 
 	var childRuns []string
@@ -1313,7 +1361,7 @@ func TestSubgraph_InterruptResumeSameTaskID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	initLoc := &graph.Location{ThreadID: "t-resume", CheckpointNS: ""}
+	initLoc := &checkpoint.Location{ThreadID: "t-resume", CheckpointNS: ""}
 	snap1, err := parentGraph.Execute(context.Background(), nil, initLoc)
 	if err != nil {
 		t.Fatalf("first run error: %v", err)

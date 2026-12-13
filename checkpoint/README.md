@@ -1,6 +1,6 @@
 # checkpoint
 
-The `checkpoint` package provides implementations of the `graph.Checkpointer` interface for persistent storage of graph execution state.
+The `checkpoint` package defines the `Checkpointer` persistence interface, channel state codecs, and SQL backend implementations for durable graph execution state.
 
 ## Available Implementations
 

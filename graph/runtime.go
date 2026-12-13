@@ -5,6 +5,7 @@ import (
 	"maps"
 	"sync"
 
+	"github.com/masterkeysrd/loom/checkpoint"
 	"github.com/masterkeysrd/loom/store"
 	"github.com/masterkeysrd/loom/stream"
 )
@@ -15,7 +16,7 @@ type Runtime struct {
 	TaskID   string
 	NodeName string
 	Step     int
-	Location Location
+	Location checkpoint.Location
 
 	// Shared Resources
 	State  any           // The untyped graph state

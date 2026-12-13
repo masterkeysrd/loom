@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"fmt"
+	"github.com/masterkeysrd/loom/checkpoint"
 
 	"github.com/google/uuid"
 )
@@ -22,7 +23,7 @@ func computeTaskID(threadID, checkpointNS string, step int, nodeName string) str
 // and preserves interrupt semantics if the subgraph pauses before completion.
 func (g *Graph[State]) AsNode() Node[State] {
 	return NodeFunc(func(ctx context.Context, state State) (Command[State], error) {
-		var childLoc *Location
+		var childLoc *checkpoint.Location
 		if rt, ok := RuntimeFromContext(ctx); ok {
 			ns := rt.Location.CheckpointNS
 			if rt.NodeName != "" {
@@ -36,7 +37,7 @@ func (g *Graph[State]) AsNode() Node[State] {
 					ns = seg
 				}
 			}
-			childLoc = &Location{
+			childLoc = &checkpoint.Location{
 				ThreadID:     rt.Location.ThreadID,
 				CheckpointNS: ns,
 			}

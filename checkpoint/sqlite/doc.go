@@ -1,4 +1,4 @@
-// Package sqlite provides a SQLite-backed implementation of [graph.Checkpointer].
+// Package sqlite provides a SQLite-backed implementation of [checkpoint.Checkpointer].
 //
 // [Checkpointer] persists graph execution snapshots in a checkpoints table,
 // enabling durable pause-and-resume workflows across process restarts or

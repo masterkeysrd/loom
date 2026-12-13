@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/masterkeysrd/loom/checkpoint"
 	"github.com/masterkeysrd/loom/graph"
 	"github.com/masterkeysrd/loom/message"
 	"github.com/masterkeysrd/loom/stream"
@@ -146,15 +147,27 @@ func TestRegisterAndConnect(t *testing.T) {
 }
 
 type mockCheckpointer struct {
-	recorded []graph.Checkpoint
+	recorded []checkpoint.Checkpoint
 }
 
-func (m *mockCheckpointer) Load(ctx context.Context, loc graph.Location) (*graph.Checkpoint, error) {
+func (m *mockCheckpointer) Load(ctx context.Context, loc checkpoint.Location) (*checkpoint.Checkpoint, error) {
 	return nil, nil
 }
 
-func (m *mockCheckpointer) Record(ctx context.Context, cp graph.Checkpoint) error {
+func (m *mockCheckpointer) Record(ctx context.Context, cp checkpoint.Checkpoint) error {
 	m.recorded = append(m.recorded, cp)
+	return nil
+}
+
+func (m *mockCheckpointer) LoadMetadata(context.Context, checkpoint.Location) (*checkpoint.Info, error) {
+	return nil, nil
+}
+
+func (m *mockCheckpointer) List(context.Context, checkpoint.ListOptions) ([]checkpoint.Info, error) {
+	return nil, nil
+}
+
+func (m *mockCheckpointer) DeleteThread(context.Context, string) error {
 	return nil
 }
 
@@ -173,8 +186,8 @@ func TestStudioCheckpointerAndGlobalStreamWriter(t *testing.T) {
 	mockCP := &mockCheckpointer{}
 	sc := &studioCheckpointer{original: mockCP}
 
-	cp := graph.Checkpoint{
-		Location: graph.Location{
+	cp := checkpoint.Checkpoint{
+		Location: checkpoint.Location{
 			ThreadID:     "t1",
 			CheckpointNS: "ns1",
 			CheckpointID: "c1",
@@ -197,7 +210,7 @@ func TestStudioCheckpointerAndGlobalStreamWriter(t *testing.T) {
 		if msg.Type != "on_checkpoint" {
 			t.Errorf("Expected msg.Type to be 'on_checkpoint', got %s", msg.Type)
 		}
-		var receivedCP graph.Checkpoint
+		var receivedCP checkpoint.Checkpoint
 		if err := json.Unmarshal(msg.Data, &receivedCP); err != nil {
 			t.Fatalf("Failed to unmarshal received checkpoint: %v", err)
 		}
@@ -234,7 +247,7 @@ func TestStudioCheckpointerAndGlobalStreamWriter(t *testing.T) {
 	execCtx := graph.WithExecutionCtx(ctx, graph.ExecutionCtx{
 		GraphName: "G",
 		NodeName:  "N",
-		Location: graph.Location{
+		Location: checkpoint.Location{
 			ThreadID: "t1",
 		},
 	})

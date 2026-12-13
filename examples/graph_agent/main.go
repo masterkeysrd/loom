@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/masterkeysrd/loom/checkpoint"
 	"github.com/masterkeysrd/loom/checkpoint/sqlite"
 	"github.com/masterkeysrd/loom/graph"
 	"github.com/masterkeysrd/loom/llm"
@@ -237,7 +238,7 @@ func main() {
 		})
 
 		// Execute the graph. We pass a location with a thread ID for telemetry tracking.
-		loc := &graph.Location{
+		loc := &checkpoint.Location{
 			ThreadID: fmt.Sprintf("graph-session-%d", time.Now().Unix()),
 		}
 		snapshot, err := agentGraph.Execute(ctx, initialCmd, loc)

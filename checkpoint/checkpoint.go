@@ -1,9 +1,10 @@
-package graph
+package checkpoint
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -11,34 +12,99 @@ import (
 	"time"
 )
 
-// ErrCheckpointNotFound is returned by [Checkpointer.Load] when no checkpoint
-// exists for the requested [Location].
-var ErrCheckpointNotFound = fmt.Errorf("checkpoint not found")
+// ErrNotFound is returned when no checkpoint exists for the requested [Location].
+var ErrNotFound = errors.New("checkpoint not found")
+
+// Location is a composite key that uniquely identifies a single checkpoint
+// within a thread. When CheckpointID is empty, the most recent checkpoint in
+// the thread and namespace is targeted.
+type Location struct {
+	// ThreadID is the ID of the thread that this checkpoint belongs to.
+	ThreadID string `json:"thread_id"`
+
+	// CheckpointNS is the namespace of the checkpoint (empty for the root graph).
+	CheckpointNS string `json:"checkpoint_ns"`
+
+	// CheckpointID is the unique identifier (UUIDv7) of the checkpoint.
+	CheckpointID string `json:"checkpoint_id"`
+}
+
+// Info holds the lightweight metadata envelope of a checkpoint without
+// reconstructing its channel State blobs.
+type Info struct {
+	Location  Location        `json:"location"`
+	Parent    *Location       `json:"parent,omitempty"`
+	Next      []string        `json:"next"`
+	Timestamp time.Time       `json:"timestamp"`
+	Metadata  json.RawMessage `json:"metadata,omitempty"`
+}
+
+// ListOptions configures [Checkpointer.List] queries.
+type ListOptions struct {
+	ThreadID     string
+	CheckpointNS string
+	// Before restricts results to checkpoints strictly older than this
+	// checkpoint ID (exclusive cursor for pagination).
+	Before string
+	// Limit caps the number of returned headers. Non-positive returns all
+	// matching checkpoints.
+	Limit int
+}
 
 // Checkpointer is the persistence interface for graph execution state.
 // Implementations are responsible for durable storage of each checkpoint so
 // that a graph can be resumed after a process restart or an interrupt.
 type Checkpointer interface {
-	// Load retrieves the checkpoint identified by the given Location.
-	// It returns nil, nil when no matching checkpoint is found.
-	Load(context.Context, Location) (*Checkpoint, error)
+	// Load retrieves the full checkpoint (including reconstructed channel
+	// state) identified by loc. Returns nil, nil when no matching checkpoint
+	// is found.
+	Load(ctx context.Context, loc Location) (*Checkpoint, error)
+
+	// LoadMetadata retrieves the lightweight checkpoint header identified by
+	// loc without reading or stitching channel state blobs. Returns nil, nil
+	// when no matching checkpoint is found.
+	LoadMetadata(ctx context.Context, loc Location) (*Info, error)
+
+	// List returns checkpoint headers matching opts ordered newest-first
+	// (checkpoint_id DESC) without reading channel state blobs.
+	List(ctx context.Context, opts ListOptions) ([]Info, error)
 
 	// Record persists a checkpoint created during graph execution.
-	Record(context.Context, Checkpoint) error
+	Record(ctx context.Context, cp Checkpoint) error
+
+	// DeleteThread removes all checkpoints, writes, and blobs belonging to
+	// threadID across all namespaces.
+	DeleteThread(ctx context.Context, threadID string) error
 }
 
-// NoopCheckpointer is the default [Checkpointer] used when no persistent
-// checkpointer is configured. Load always reports no checkpoint found and
-// Record is a no-op.
-type NoopCheckpointer struct{}
+// Noop is the default [Checkpointer] used when no persistent checkpointer is
+// configured. Reads report no checkpoints and writes/deletes are no-ops.
+type Noop struct{}
+
+var _ Checkpointer = Noop{}
 
 // Load implements [Checkpointer] and always returns nil, nil.
-func (NoopCheckpointer) Load(context.Context, Location) (*Checkpoint, error) {
+func (Noop) Load(context.Context, Location) (*Checkpoint, error) {
+	return nil, nil
+}
+
+// LoadMetadata implements [Checkpointer] and always returns nil, nil.
+func (Noop) LoadMetadata(context.Context, Location) (*Info, error) {
+	return nil, nil
+}
+
+// List implements [Checkpointer] and always returns nil, nil.
+func (Noop) List(context.Context, ListOptions) ([]Info, error) {
 	return nil, nil
 }
 
 // Record implements [Checkpointer] and is a no-op.
-func (NoopCheckpointer) Record(context.Context, Checkpoint) error {
+func (Noop) Record(context.Context, Checkpoint) error {
+	return nil
+}
+
+// DeleteThread implements [Checkpointer] and is a no-op.
+func (Noop) DeleteThread(context.Context, string) error {
 	return nil
 }
 
@@ -117,9 +183,9 @@ func (sm *StateMap) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Checkpoint is the serializable form of a [Snapshot], written to and read
-// from a [Checkpointer]. State is stored as raw JSON so that the checkpointer
-// implementation remains decoupled from the concrete State type.
+// Checkpoint is the serializable form of a graph snapshot, written to and read
+// from a [Checkpointer]. State is stored as raw JSON so checkpointer backends
+// remain decoupled from the concrete graph State type.
 type Checkpoint struct {
 	Location      Location                `json:"location"`
 	Parent        *Location               `json:"parent,omitempty"`
@@ -130,8 +196,8 @@ type Checkpoint struct {
 	Metadata      json.RawMessage         `json:"metadata,omitempty"`
 }
 
-// CheckpointMetadata holds execution metadata for a checkpoint.
-type CheckpointMetadata struct {
+// Metadata holds execution metadata for a checkpoint.
+type Metadata struct {
 	Node   string         `json:"node,omitempty"`
 	Source string         `json:"source"`
 	Writes map[string]any `json:"writes"`

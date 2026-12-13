@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 
+	"github.com/masterkeysrd/loom/checkpoint"
 	"github.com/masterkeysrd/loom/checkpoint/internal/sqlcp"
-	"github.com/masterkeysrd/loom/graph"
 )
 
 var queries = sqlcp.Queries{
@@ -66,6 +66,35 @@ JOIN checkpoint_blobs b
 WHERE ws.seed_depth IS NOT NULL AND ws.depth <= ws.seed_depth
 ORDER BY ws.channel ASC, ws.depth DESC
 `,
+	ListCheckpoints: `
+SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, checkpoint, metadata
+FROM checkpoints
+WHERE thread_id = ? AND checkpoint_ns = ?
+ORDER BY checkpoint_id DESC
+`,
+	ListCheckpointsLimit: `
+SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, checkpoint, metadata
+FROM checkpoints
+WHERE thread_id = ? AND checkpoint_ns = ?
+ORDER BY checkpoint_id DESC
+LIMIT ?
+`,
+	ListCheckpointsBefore: `
+SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, checkpoint, metadata
+FROM checkpoints
+WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id < ?
+ORDER BY checkpoint_id DESC
+`,
+	ListCheckpointsBeforeLimit: `
+SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, checkpoint, metadata
+FROM checkpoints
+WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id < ?
+ORDER BY checkpoint_id DESC
+LIMIT ?
+`,
+	DeleteWrites:      `DELETE FROM checkpoint_writes WHERE thread_id = ?`,
+	DeleteBlobs:       `DELETE FROM checkpoint_blobs WHERE thread_id = ?`,
+	DeleteCheckpoints: `DELETE FROM checkpoints WHERE thread_id = ?`,
 }
 
 // Checkpointer persists graph checkpoints in a SQLite database using a
@@ -73,6 +102,8 @@ ORDER BY ws.channel ASC, ws.depth DESC
 type Checkpointer struct {
 	store *sqlcp.Store
 }
+
+var _ checkpoint.Checkpointer = (*Checkpointer)(nil)
 
 // NewCheckpointer opens a connection to db, runs any pending schema migrations,
 // and returns a ready-to-use [Checkpointer].
@@ -84,15 +115,31 @@ func NewCheckpointer(db *sql.DB) (*Checkpointer, error) {
 	return &Checkpointer{store: sqlcp.New(db, queries)}, nil
 }
 
-// Record records checkpoint writes into SQLite. When checkpoint.ChannelWrites
-// is provided, only modified channels are recorded, applying WriteOpAppend for deltas
-// and WriteOpSet for seeds.
-func (c *Checkpointer) Record(ctx context.Context, checkpoint graph.Checkpoint) error {
-	return c.store.Record(ctx, checkpoint)
+// Record records checkpoint writes into SQLite. When cp.ChannelWrites
+// is provided, only modified channels are recorded, applying WriteOpAppend for
+// deltas and WriteOpSet for seeds.
+func (c *Checkpointer) Record(ctx context.Context, cp checkpoint.Checkpoint) error {
+	return c.store.Record(ctx, cp)
 }
 
 // Load reconstructs the state by collecting the latest version of each channel
 // from the thread's history.
-func (c *Checkpointer) Load(ctx context.Context, location graph.Location) (*graph.Checkpoint, error) {
+func (c *Checkpointer) Load(ctx context.Context, location checkpoint.Location) (*checkpoint.Checkpoint, error) {
 	return c.store.Load(ctx, location)
+}
+
+// LoadMetadata retrieves the checkpoint header without reading channel blobs.
+func (c *Checkpointer) LoadMetadata(ctx context.Context, location checkpoint.Location) (*checkpoint.Info, error) {
+	return c.store.LoadMetadata(ctx, location)
+}
+
+// List returns checkpoint headers matching opts ordered newest-first without
+// reading channel blobs.
+func (c *Checkpointer) List(ctx context.Context, opts checkpoint.ListOptions) ([]checkpoint.Info, error) {
+	return c.store.List(ctx, opts)
+}
+
+// DeleteThread removes all checkpoints, writes, and blobs for threadID.
+func (c *Checkpointer) DeleteThread(ctx context.Context, threadID string) error {
+	return c.store.DeleteThread(ctx, threadID)
 }

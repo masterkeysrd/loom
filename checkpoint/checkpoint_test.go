@@ -1,4 +1,4 @@
-package graph_test
+package checkpoint_test
 
 import (
 	"bytes"
@@ -8,37 +8,37 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/masterkeysrd/loom/graph"
+	"github.com/masterkeysrd/loom/checkpoint"
 )
 
 func TestDiffState_EmptyBefore(t *testing.T) {
-	after := graph.StateMap{
+	after := checkpoint.StateMap{
 		"count":    []byte("1"),
 		"messages": []byte(`["hello"]`),
 	}
-	diff := graph.DiffState(nil, after)
+	diff := checkpoint.DiffState(nil, after)
 	if len(diff) != 2 {
 		t.Fatalf("expected 2 writes, got %d", len(diff))
 	}
-	if diff["count"].Op != graph.WriteOpSet || string(diff["count"].Value) != "1" {
+	if diff["count"].Op != checkpoint.WriteOpSet || string(diff["count"].Value) != "1" {
 		t.Errorf("unexpected count write: %+v", diff["count"])
 	}
-	if diff["messages"].Op != graph.WriteOpSet || string(diff["messages"].Value) != `["hello"]` {
+	if diff["messages"].Op != checkpoint.WriteOpSet || string(diff["messages"].Value) != `["hello"]` {
 		t.Errorf("unexpected messages write: %+v", diff["messages"])
 	}
 }
 
 func TestDiffState_ArrayAppend(t *testing.T) {
-	before := graph.StateMap{
+	before := checkpoint.StateMap{
 		"count":    []byte("1"),
 		"messages": []byte(`[{"role":"user","content":"hi"}]`),
 	}
-	after := graph.StateMap{
+	after := checkpoint.StateMap{
 		"count":    []byte("1"),
 		"messages": []byte(`[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"}]`),
 	}
 
-	diff := graph.DiffState(before, after)
+	diff := checkpoint.DiffState(before, after)
 	if len(diff) != 1 {
 		t.Fatalf("expected 1 write (messages only), got %d", len(diff))
 	}
@@ -46,7 +46,7 @@ func TestDiffState_ArrayAppend(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected messages in diff")
 	}
-	if w.Op != graph.WriteOpAppend {
+	if w.Op != checkpoint.WriteOpAppend {
 		t.Fatalf("expected op append, got %s", w.Op)
 	}
 	expectedDelta := `[{"role":"assistant","content":"hello"}]`
@@ -55,7 +55,7 @@ func TestDiffState_ArrayAppend(t *testing.T) {
 	}
 
 	// ApplyChannelWrite verification
-	stitched, err := graph.ApplyChannelWrite(before["messages"], w)
+	stitched, err := checkpoint.ApplyChannelWrite(before["messages"], w)
 	if err != nil {
 		t.Fatalf("failed to apply channel write: %v", err)
 	}
@@ -65,26 +65,26 @@ func TestDiffState_ArrayAppend(t *testing.T) {
 }
 
 func TestDiffState_ArrayCompactedOrReset(t *testing.T) {
-	before := graph.StateMap{
+	before := checkpoint.StateMap{
 		"messages": []byte(`[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"}]`),
 	}
-	after := graph.StateMap{
+	after := checkpoint.StateMap{
 		"messages": []byte(`[{"role":"system","content":"summary"}]`),
 	}
 
-	diff := graph.DiffState(before, after)
+	diff := checkpoint.DiffState(before, after)
 	if len(diff) != 1 {
 		t.Fatalf("expected 1 write, got %d", len(diff))
 	}
 	w := diff["messages"]
-	if w.Op != graph.WriteOpSet {
+	if w.Op != checkpoint.WriteOpSet {
 		t.Fatalf("expected op set for compacted array, got %s", w.Op)
 	}
 	if !bytes.Equal(w.Value, after["messages"]) {
 		t.Fatalf("expected value to be full after array")
 	}
 
-	stitched, err := graph.ApplyChannelWrite(before["messages"], w)
+	stitched, err := checkpoint.ApplyChannelWrite(before["messages"], w)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,11 +96,11 @@ func TestDiffState_ArrayCompactedOrReset(t *testing.T) {
 func TestApplyChannelWrite_ChainedAppends(t *testing.T) {
 	step0 := []byte(`["msg0"]`)
 
-	delta1 := graph.ChannelWrite{
-		Op:    graph.WriteOpAppend,
+	delta1 := checkpoint.ChannelWrite{
+		Op:    checkpoint.WriteOpAppend,
 		Value: []byte(`["msg1"]`),
 	}
-	step1, err := graph.ApplyChannelWrite(step0, delta1)
+	step1, err := checkpoint.ApplyChannelWrite(step0, delta1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,11 +108,11 @@ func TestApplyChannelWrite_ChainedAppends(t *testing.T) {
 		t.Fatalf("unexpected step1: %s", string(step1))
 	}
 
-	delta2 := graph.ChannelWrite{
-		Op:    graph.WriteOpAppend,
+	delta2 := checkpoint.ChannelWrite{
+		Op:    checkpoint.WriteOpAppend,
 		Value: []byte(`["msg2","msg3"]`),
 	}
-	step2, err := graph.ApplyChannelWrite(step1, delta2)
+	step2, err := checkpoint.ApplyChannelWrite(step1, delta2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,8 +122,8 @@ func TestApplyChannelWrite_ChainedAppends(t *testing.T) {
 }
 
 func TestChannelWrite_JSONRoundTrip(t *testing.T) {
-	cw := graph.ChannelWrite{
-		Op:    graph.WriteOpAppend,
+	cw := checkpoint.ChannelWrite{
+		Op:    checkpoint.WriteOpAppend,
 		Value: []byte(`[{"id":1}]`),
 	}
 	data, err := json.Marshal(cw)
@@ -135,7 +135,7 @@ func TestChannelWrite_JSONRoundTrip(t *testing.T) {
 		t.Fatalf("expected %s, got %s", expectedJSON, string(data))
 	}
 
-	var restored graph.ChannelWrite
+	var restored checkpoint.ChannelWrite
 	if err := json.Unmarshal(data, &restored); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestChannelWrite_JSONRoundTrip(t *testing.T) {
 func TestApplyChannelWrites_ParityAndEdgeCases(t *testing.T) {
 	cases := []struct {
 		name    string
-		writes  []graph.ChannelWrite
+		writes  []checkpoint.ChannelWrite
 		wantErr bool
 	}{
 		{
@@ -156,64 +156,64 @@ func TestApplyChannelWrites_ParityAndEdgeCases(t *testing.T) {
 		},
 		{
 			name: "single set",
-			writes: []graph.ChannelWrite{
-				{Op: graph.WriteOpSet, Value: []byte(`["a"]`)},
+			writes: []checkpoint.ChannelWrite{
+				{Op: checkpoint.WriteOpSet, Value: []byte(`["a"]`)},
 			},
 		},
 		{
 			name: "chained appends",
-			writes: []graph.ChannelWrite{
-				{Op: graph.WriteOpSet, Value: []byte(`["msg0"]`)},
-				{Op: graph.WriteOpAppend, Value: []byte(`["msg1"]`)},
-				{Op: graph.WriteOpAppend, Value: []byte(`["msg2","msg3"]`)},
+			writes: []checkpoint.ChannelWrite{
+				{Op: checkpoint.WriteOpSet, Value: []byte(`["msg0"]`)},
+				{Op: checkpoint.WriteOpAppend, Value: []byte(`["msg1"]`)},
+				{Op: checkpoint.WriteOpAppend, Value: []byte(`["msg2","msg3"]`)},
 			},
 		},
 		{
 			name: "empty array seed followed by appends",
-			writes: []graph.ChannelWrite{
-				{Op: graph.WriteOpSet, Value: []byte(`[]`)},
-				{Op: graph.WriteOpAppend, Value: []byte(`[]`)},
-				{Op: graph.WriteOpAppend, Value: []byte(`["first"]`)},
-				{Op: graph.WriteOpAppend, Value: []byte(`["second"]`)},
+			writes: []checkpoint.ChannelWrite{
+				{Op: checkpoint.WriteOpSet, Value: []byte(`[]`)},
+				{Op: checkpoint.WriteOpAppend, Value: []byte(`[]`)},
+				{Op: checkpoint.WriteOpAppend, Value: []byte(`["first"]`)},
+				{Op: checkpoint.WriteOpAppend, Value: []byte(`["second"]`)},
 			},
 		},
 		{
 			name: "empty append no-op preserves seed",
-			writes: []graph.ChannelWrite{
-				{Op: graph.WriteOpSet, Value: []byte(`{"k":1}`)},
-				{Op: graph.WriteOpAppend, Value: []byte(`[]`)},
+			writes: []checkpoint.ChannelWrite{
+				{Op: checkpoint.WriteOpSet, Value: []byte(`{"k":1}`)},
+				{Op: checkpoint.WriteOpAppend, Value: []byte(`[]`)},
 			},
 		},
 		{
 			name: "empty byte seed replaced by next append",
-			writes: []graph.ChannelWrite{
-				{Op: graph.WriteOpSet, Value: nil},
-				{Op: graph.WriteOpAppend, Value: []byte(`["a"]`)},
-				{Op: graph.WriteOpAppend, Value: []byte(`["b"]`)},
+			writes: []checkpoint.ChannelWrite{
+				{Op: checkpoint.WriteOpSet, Value: nil},
+				{Op: checkpoint.WriteOpAppend, Value: []byte(`["a"]`)},
+				{Op: checkpoint.WriteOpAppend, Value: []byte(`["b"]`)},
 			},
 		},
 		{
 			name: "mid-stream reset drops prior writes",
-			writes: []graph.ChannelWrite{
-				{Op: graph.WriteOpSet, Value: []byte(`["old1"]`)},
-				{Op: graph.WriteOpAppend, Value: []byte(`["old2"]`)},
-				{Op: graph.WriteOpSet, Value: []byte(`["summary"]`)},
-				{Op: graph.WriteOpAppend, Value: []byte(`["new1"]`)},
+			writes: []checkpoint.ChannelWrite{
+				{Op: checkpoint.WriteOpSet, Value: []byte(`["old1"]`)},
+				{Op: checkpoint.WriteOpAppend, Value: []byte(`["old2"]`)},
+				{Op: checkpoint.WriteOpSet, Value: []byte(`["summary"]`)},
+				{Op: checkpoint.WriteOpAppend, Value: []byte(`["new1"]`)},
 			},
 		},
 		{
 			name: "invalid append delta",
-			writes: []graph.ChannelWrite{
-				{Op: graph.WriteOpSet, Value: []byte(`["a"]`)},
-				{Op: graph.WriteOpAppend, Value: []byte(`{"not":"array"}`)},
+			writes: []checkpoint.ChannelWrite{
+				{Op: checkpoint.WriteOpSet, Value: []byte(`["a"]`)},
+				{Op: checkpoint.WriteOpAppend, Value: []byte(`{"not":"array"}`)},
 			},
 			wantErr: true,
 		},
 		{
 			name: "append to non-array base",
-			writes: []graph.ChannelWrite{
-				{Op: graph.WriteOpSet, Value: []byte(`{"not":"array"}`)},
-				{Op: graph.WriteOpAppend, Value: []byte(`["a"]`)},
+			writes: []checkpoint.ChannelWrite{
+				{Op: checkpoint.WriteOpSet, Value: []byte(`{"not":"array"}`)},
+				{Op: checkpoint.WriteOpAppend, Value: []byte(`["a"]`)},
 			},
 			wantErr: true,
 		},
@@ -224,13 +224,13 @@ func TestApplyChannelWrites_ParityAndEdgeCases(t *testing.T) {
 			var seq []byte
 			var seqErr error
 			for _, w := range tc.writes {
-				seq, seqErr = graph.ApplyChannelWrite(seq, w)
+				seq, seqErr = checkpoint.ApplyChannelWrite(seq, w)
 				if seqErr != nil {
 					break
 				}
 			}
 
-			got, err := graph.ApplyChannelWrites(tc.writes)
+			got, err := checkpoint.ApplyChannelWrites(tc.writes)
 			if tc.wantErr {
 				if err == nil || seqErr == nil {
 					t.Fatalf("wantErr=true, got batchErr=%v seqErr=%v", err, seqErr)
@@ -247,16 +247,16 @@ func TestApplyChannelWrites_ParityAndEdgeCases(t *testing.T) {
 	}
 }
 
-func makeBenchChannelWrites(steps, payloadSize int) []graph.ChannelWrite {
+func makeBenchChannelWrites(steps, payloadSize int) []checkpoint.ChannelWrite {
 	pad := strings.Repeat("x", payloadSize)
-	writes := make([]graph.ChannelWrite, steps)
-	writes[0] = graph.ChannelWrite{
-		Op:    graph.WriteOpSet,
+	writes := make([]checkpoint.ChannelWrite, steps)
+	writes[0] = checkpoint.ChannelWrite{
+		Op:    checkpoint.WriteOpSet,
 		Value: []byte(fmt.Sprintf(`[{"i":0,"body":%q}]`, pad)),
 	}
 	for i := 1; i < steps; i++ {
-		writes[i] = graph.ChannelWrite{
-			Op:    graph.WriteOpAppend,
+		writes[i] = checkpoint.ChannelWrite{
+			Op:    checkpoint.WriteOpAppend,
 			Value: []byte(fmt.Sprintf(`[{"i":%d,"body":%q}]`, i, pad)),
 		}
 	}
@@ -271,7 +271,7 @@ func BenchmarkApplyChannelWrite_Sequential(b *testing.B) {
 		var cur []byte
 		var err error
 		for _, w := range writes {
-			cur, err = graph.ApplyChannelWrite(cur, w)
+			cur, err = checkpoint.ApplyChannelWrite(cur, w)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -284,7 +284,7 @@ func BenchmarkApplyChannelWrites_Batch(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		if _, err := graph.ApplyChannelWrites(writes); err != nil {
+		if _, err := checkpoint.ApplyChannelWrites(writes); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -320,13 +320,13 @@ func TestRecomposeState(t *testing.T) {
 			Ignored:  99,
 			unexp:    "secret",
 		}
-		channels, err := graph.DecomposeState(orig)
+		channels, err := checkpoint.DecomposeState(orig)
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		var got sample
-		if err := graph.RecomposeState(channels, &got); err != nil {
+		if err := checkpoint.RecomposeState(channels, &got); err != nil {
 			t.Fatal(err)
 		}
 		want := sample{Step: 7, Messages: []string{"a", "b"}}
@@ -339,10 +339,10 @@ func TestRecomposeState(t *testing.T) {
 		type ptrState struct {
 			Name string `json:"name"`
 		}
-		channels := graph.StateMap{"name": []byte(`"alice"`)}
+		channels := checkpoint.StateMap{"name": []byte(`"alice"`)}
 
 		var got *ptrState
-		if err := graph.RecomposeState(channels, &got); err != nil {
+		if err := checkpoint.RecomposeState(channels, &got); err != nil {
 			t.Fatal(err)
 		}
 		if got == nil || got.Name != "alice" {
@@ -352,12 +352,12 @@ func TestRecomposeState(t *testing.T) {
 
 	t.Run("non-struct root channel", func(t *testing.T) {
 		orig := map[string]int{"x": 42}
-		channels, err := graph.DecomposeState(orig)
+		channels, err := checkpoint.DecomposeState(orig)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var got map[string]int
-		if err := graph.RecomposeState(channels, &got); err != nil {
+		if err := checkpoint.RecomposeState(channels, &got); err != nil {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(got, orig) {
@@ -366,9 +366,9 @@ func TestRecomposeState(t *testing.T) {
 	})
 
 	t.Run("custom json.Unmarshaler fallback", func(t *testing.T) {
-		channels := graph.StateMap{"value": []byte(`"ok"`)}
+		channels := checkpoint.StateMap{"value": []byte(`"ok"`)}
 		var got customUnmarshalState
-		if err := graph.RecomposeState(channels, &got); err != nil {
+		if err := checkpoint.RecomposeState(channels, &got); err != nil {
 			t.Fatal(err)
 		}
 		if got.Value != "custom:ok" {
@@ -379,7 +379,7 @@ func TestRecomposeState(t *testing.T) {
 	t.Run("empty state map", func(t *testing.T) {
 		type s struct{ N int }
 		var got s
-		if err := graph.RecomposeState(nil, &got); err != nil {
+		if err := checkpoint.RecomposeState(nil, &got); err != nil {
 			t.Fatal(err)
 		}
 		if got.N != 0 {

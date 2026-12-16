@@ -7,57 +7,6 @@ package loomcopilot
 import "github.com/masterkeysrd/loom/profile"
 
 var staticProfiles = map[string]profile.Profile{
-	"claude-fable-5": {
-		ID:          "claude-fable-5",
-		Name:        "Claude Fable 5",
-		Description: "Claude model for creative writing, analysis, and controlled agent workflows",
-		Family:      "claude-fable",
-		Knowledge:   "2026-01-31",
-		ReleaseDate: "2026-06-09",
-		LastUpdated: "2026-06-09",
-		Capabilities: profile.Capabilities{
-			Completion:  true,
-			Decision:    false,
-			Embedding:   false,
-			Attachment:  true,
-			Reasoning:   true,
-			ToolCall:    true,
-			Temperature: false,
-			ReasoningOptions: []profile.ReasoningOption{
-				{
-					Type: "effort",
-					Values: []string{
-						"low",
-						"medium",
-						"high",
-						"xhigh",
-						"max",
-					},
-				},
-			},
-		},
-		Limits: profile.Limits{
-			Context: 1000000,
-			Output:  128000,
-		},
-		Modalities: profile.Modalities{
-			Inputs: []profile.Modality{
-				profile.ModalityText,
-				profile.ModalityImage,
-				profile.ModalityPDF,
-			},
-			Outputs: []profile.Modality{
-				profile.ModalityText,
-			},
-		},
-		OpenWeights: false,
-		Pricing: profile.Pricing{
-			Input:      10,
-			Output:     50,
-			CacheRead:  1,
-			CacheWrite: 12.5,
-		},
-	},
 	"claude-fable-5.1": {
 		ID:          "claude-fable-5.1",
 		Name:        "Claude Fable 5.1",
@@ -524,103 +473,6 @@ var staticProfiles = map[string]profile.Profile{
 			Output:     10,
 			CacheRead:  0.1,
 			CacheWrite: 2.5,
-		},
-	},
-	"gemini-3.8-flash": {
-		ID:          "gemini-3.8-flash",
-		Name:        "Gemini 3.8 Flash",
-		Description: "Google's most intelligent Flash model, engineered for long-horizon software engineering, autonomous agents, and complex enterprise workflows",
-		Family:      "gemini-flash",
-		ReleaseDate: "2026-09-02",
-		LastUpdated: "2026-09-02",
-		Capabilities: profile.Capabilities{
-			Completion:  true,
-			Decision:    false,
-			Embedding:   false,
-			Attachment:  true,
-			Reasoning:   true,
-			ToolCall:    true,
-			Temperature: true,
-			ReasoningOptions: []profile.ReasoningOption{
-				{
-					Type: "effort",
-					Values: []string{
-						"low",
-						"medium",
-						"high",
-					},
-				},
-			},
-		},
-		Limits: profile.Limits{
-			Context: 1000000,
-			Output:  64000,
-		},
-		Modalities: profile.Modalities{
-			Inputs: []profile.Modality{
-				profile.ModalityText,
-				profile.ModalityImage,
-				profile.ModalityPDF,
-			},
-			Outputs: []profile.Modality{
-				profile.ModalityText,
-			},
-		},
-		OpenWeights: false,
-		Pricing: profile.Pricing{
-			Input:      0.75,
-			Output:     3.75,
-			CacheRead:  0.075,
-			CacheWrite: 0,
-		},
-	},
-	"gemini-4-argon": {
-		ID:          "gemini-4-argon",
-		Name:        "Gemini 4 Argon",
-		Description: "Google's flagship reasoning model for complex software engineering, deep math and science, and long-horizon autonomous agents",
-		Family:      "gemini",
-		Knowledge:   "2026-03",
-		ReleaseDate: "2026-10-13",
-		LastUpdated: "2026-10-13",
-		Capabilities: profile.Capabilities{
-			Completion:  true,
-			Decision:    false,
-			Embedding:   false,
-			Attachment:  true,
-			Reasoning:   true,
-			ToolCall:    true,
-			Temperature: false,
-			ReasoningOptions: []profile.ReasoningOption{
-				{
-					Type: "effort",
-					Values: []string{
-						"low",
-						"medium",
-						"high",
-					},
-				},
-			},
-		},
-		Limits: profile.Limits{
-			Context: 1048576,
-			Output:  65536,
-		},
-		Modalities: profile.Modalities{
-			Inputs: []profile.Modality{
-				profile.ModalityText,
-				profile.ModalityImage,
-				profile.ModalityPDF,
-			},
-			Outputs: []profile.Modality{
-				profile.ModalityText,
-			},
-		},
-		OpenWeights: false,
-		Pricing: profile.Pricing{
-			Input:      4,
-			Output:     20,
-			CacheRead:  0.2,
-			CacheWrite: 0,
 		},
 	},
 	"gemini-4-carbon": {
@@ -1544,65 +1396,6 @@ var staticProfiles = map[string]profile.Profile{
 			},
 		},
 	},
-	"grok-4.6": {
-		ID:          "grok-4.6",
-		Name:        "Grok 4.6",
-		Description: "xAI's frontier model for long-running agents, coding, knowledge work, and visual projects",
-		Family:      "grok",
-		Knowledge:   "2026-02-01",
-		ReleaseDate: "2026-08-12",
-		LastUpdated: "2026-08-12",
-		Capabilities: profile.Capabilities{
-			Completion:  true,
-			Decision:    false,
-			Embedding:   false,
-			Attachment:  true,
-			Reasoning:   true,
-			ToolCall:    true,
-			Temperature: true,
-			ReasoningOptions: []profile.ReasoningOption{
-				{
-					Type: "effort",
-					Values: []string{
-						"low",
-						"medium",
-						"high",
-						"xhigh",
-					},
-				},
-			},
-		},
-		Limits: profile.Limits{
-			Context: 500000,
-			Output:  128000,
-		},
-		Modalities: profile.Modalities{
-			Inputs: []profile.Modality{
-				profile.ModalityText,
-				profile.ModalityImage,
-			},
-			Outputs: []profile.Modality{
-				profile.ModalityText,
-			},
-		},
-		OpenWeights: false,
-		Pricing: profile.Pricing{
-			Input:      2,
-			Output:     6,
-			CacheRead:  0.5,
-			CacheWrite: 0,
-			TieredLimits: []profile.TierPricing{
-				{
-					Label:      "context>200000",
-					Condition:  profile.TierCondition{Type: profile.TierConditionContext, Size: 200000},
-					Input:      4,
-					Output:     12,
-					CacheRead:  1,
-					CacheWrite: 0,
-				},
-			},
-		},
-	},
 	"grok-4.7": {
 		ID:          "grok-4.7",
 		Name:        "Grok 4.7",
@@ -1706,6 +1499,53 @@ var staticProfiles = map[string]profile.Profile{
 			Input:      3,
 			Output:     15,
 			CacheRead:  0.3,
+			CacheWrite: 0,
+		},
+	},
+	"kimi-k3.1-pro": {
+		ID:          "kimi-k3.1-pro",
+		Name:        "Kimi K3.1 Pro",
+		Description: "Multimodal Kimi model with a 1M-token context window and always-on reasoning, for coding, 3D creation and financial research",
+		Family:      "kimi-pro",
+		ReleaseDate: "2026-10-23",
+		LastUpdated: "2026-10-23",
+		Capabilities: profile.Capabilities{
+			Completion:  true,
+			Decision:    false,
+			Embedding:   false,
+			Attachment:  true,
+			Reasoning:   true,
+			ToolCall:    true,
+			Temperature: false,
+			ReasoningOptions: []profile.ReasoningOption{
+				{
+					Type: "effort",
+					Values: []string{
+						"low",
+						"high",
+						"max",
+					},
+				},
+			},
+		},
+		Limits: profile.Limits{
+			Context: 1048576,
+			Output:  1048576,
+		},
+		Modalities: profile.Modalities{
+			Inputs: []profile.Modality{
+				profile.ModalityText,
+				profile.ModalityImage,
+			},
+			Outputs: []profile.Modality{
+				profile.ModalityText,
+			},
+		},
+		OpenWeights: true,
+		Pricing: profile.Pricing{
+			Input:      2,
+			Output:     10,
+			CacheRead:  0.2,
 			CacheWrite: 0,
 		},
 	},

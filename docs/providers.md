@@ -12,6 +12,8 @@ Start with the service or account you already use. Each guide covers authenticat
 | Sign in with an eligible ChatGPT account | [Codex](./guides/providers/codex.md) |
 | Use a Claude Code or GitHub Copilot account | [Claude Code](./guides/providers/claudecode.md) or [GitHub Copilot](./guides/providers/copilot.md) |
 | Connect to Google Antigravity | [Antigravity](./guides/providers/antigravity.md) |
+| Generate or edit images | [Image guide](./guides/image.md) ([OpenAI](./guides/providers/openai.md), [Google Gemini](./guides/providers/google.md), [Antigravity](./guides/providers/antigravity.md)) |
+| Synthesize speech, generate music, or transcribe audio | [Audio guide](./guides/audio.md) ([OpenAI](./guides/providers/openai.md), [Google Gemini](./guides/providers/google.md), [Antigravity](./guides/providers/antigravity.md)) |
 | Classify or route input with a decision model | [TypeSafe AI](./guides/providers/typesafe.md) |
 
 Once you can send a request, use the [model API guide](./guides/llm-package.md) to configure the model in your Go application.

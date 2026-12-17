@@ -145,6 +145,8 @@ Explore runnable end-to-end examples in the [`examples/`](./examples/) directory
 | **GraphRAG Agent** | [`examples/graph_rag`](./examples/graph_rag) | Schema-guided knowledge graph extraction into SQLite (`graphstore/sqlite`), 2-hop traversal (`retriever.FromGraphStore`), and hybrid RRF retrieval. |
 | **Graph Agent** | [`examples/graph_agent`](./examples/graph_agent) | Directed agent loop with tool invocation, conditional routing, and state checkpointing. |
 | **Decision Models** | [`examples/decision`](./examples/decision) | Ultra-fast System One probabilistic classification and graph routing without LLM token overhead. |
+| **Image Generation** | [`examples/image_gen`](./examples/image_gen) | Conversational and dedicated image generation & editing across OpenAI (Responses & Images API), Google Gemini (Nano Banana & Imagen), and Antigravity. |
+| **Audio & Music Generation** | [`examples/audio_gen`](./examples/audio_gen) | Conversational audio/music (Lyria 3, Gemini TTS, OpenAI Chat Audio) and stream-first dedicated TTS & STT across OpenAI, Google Gemini, and Antigravity. |
 | **Tool Streaming** | [`examples/tool-streaming`](./examples/tool-streaming) | Real-time token streaming and interactive tool calling. |
 | **Tool Search** | [`examples/tool_search`](./examples/tool_search) | Tool-driven web search with RRF fusion across BM25, regex, and server backends. |
 | **Claude Code** | [`examples/claudecode`](./examples/claudecode) | Interactive REPL backed by the Claude Code CLI (`claude`) with session snapshot/fork for parallel graph branches. |
@@ -168,13 +170,13 @@ Explore runnable end-to-end examples in the [`examples/`](./examples/) directory
 
 ## How Loom Compares
 
-| Library | Language | Orchestration | Checkpoints & HITL | RAG & GraphRAG | Local UI |
-| --- | --- | --- | --- | --- | --- |
-| **Loom** | Go | Typed `Graph[State]` | Built-in (SQLite, PG) | Built-in + GraphRAG | `loom studio` |
-| **Google ADK** | Go, Py, TS, Java | Agent hierarchy + A2A | Sessions + approvals | Vertex / custom | ADK Web |
-| **CloudWeGo Eino** | Go | `Graph` & `Chain` | Built-in hooks | `eino-ext` plugins | OTel / Coze Loop |
-| **LangChainGo** | Go | Chains & agents | Memory only | Vector connectors | None |
-| **LangGraph** | Python, TS | Cyclic `StateGraph` | Built-in + `interrupt()` | External packages | LangGraph Studio |
+| Library | Language | Orchestration | Checkpoints & HITL | RAG & GraphRAG | Multimodal & Media | Local UI |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Loom** | Go | Typed `Graph[State]` | Built-in (SQLite, PG) | Built-in + GraphRAG | Built-in `image` + streaming `audio` + chat media | `loom studio` |
+| **Google ADK** | Go, Py, TS, Java | Agent hierarchy + A2A | Sessions + approvals | Vertex / custom | Multimodal chat + Gemini Live | ADK Web |
+| **CloudWeGo Eino** | Go | `Graph` & `Chain` | Built-in hooks | `eino-ext` plugins | Multimodal chat (plugins for media) | OTel / Coze Loop |
+| **LangChainGo** | Go | Chains & agents | Memory only | Vector connectors | Multimodal inputs + tool wrappers | None |
+| **LangGraph** | Python, TS | Cyclic `StateGraph` | Built-in + `interrupt()` | External packages | Via LangChain tools / chat models | LangGraph Studio |
 
 See **[Compare Loom](./docs/comparison.md)** ([docs site](https://masterkeysrd.github.io/loom/comparison/)) for head-to-head breakdowns (including Firebase Genkit) and guidance on when each library fits best.
 

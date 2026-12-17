@@ -1,0 +1,1001 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Loom Live Voice Console</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0f17;
+      --panel: #121826;
+      --panel-2: #192234;
+      --border: #263248;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a855f7;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+
+    .meta-chips {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .chip {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--mono);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+      display: inline-block;
+    }
+
+    .status-dot.connected { background: var(--green); }
+    .status-dot.connecting { background: var(--amber); }
+    .status-dot.error { background: var(--red); }
+
+    .vad-badge {
+      border-color: var(--border);
+      color: var(--muted);
+      transition: all 120ms ease;
+    }
+
+    .vad-badge.speaking {
+      border-color: rgba(34, 197, 94, 0.6);
+      background: rgba(34, 197, 94, 0.14);
+      color: #86efac;
+    }
+
+    .vad-badge.speaking .status-dot {
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+    }
+
+    main {
+      flex: 1;
+      max-width: 960px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 16px 20px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .controls {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    button {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 0.875rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
+    }
+
+    button:hover:not(:disabled) {
+      background: #222d44;
+      border-color: #364766;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    button.danger {
+      background: rgba(239, 68, 68, 0.16);
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+    }
+
+    button.danger:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.28);
+    }
+
+    button.mic-active {
+      background: rgba(34, 197, 94, 0.18);
+      border-color: rgba(34, 197, 94, 0.55);
+      color: #86efac;
+    }
+
+    .audio-stats {
+      margin-left: auto;
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    .log {
+      flex: 1;
+      min-height: 360px;
+      max-height: calc(100vh - 260px);
+      overflow-y: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .empty-state {
+      margin: auto;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.9rem;
+      line-height: 1.5;
+    }
+
+    .entry {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-width: 85%;
+    }
+
+    .entry.user {
+      align-self: flex-end;
+      align-items: flex-end;
+    }
+
+    .entry.assistant {
+      align-self: flex-start;
+      align-items: flex-start;
+    }
+
+    .entry.system {
+      align-self: center;
+      align-items: center;
+      max-width: 100%;
+    }
+
+    .entry-label {
+      font-size: 0.72rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .bubble {
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 0.92rem;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+    }
+
+    .entry.user .bubble {
+      background: rgba(59, 130, 246, 0.16);
+      border-color: rgba(59, 130, 246, 0.4);
+    }
+
+    .entry.assistant .bubble {
+      background: var(--panel-2);
+    }
+
+    .entry.streaming .bubble {
+      border-style: dashed;
+      opacity: 0.9;
+    }
+
+    .badge {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 0.78rem;
+      font-family: var(--mono);
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    .badge.tool-call {
+      border-color: rgba(168, 85, 247, 0.45);
+      background: rgba(168, 85, 247, 0.12);
+      color: #d8b4fe;
+    }
+
+    .badge.tool-result {
+      border-color: rgba(34, 197, 94, 0.45);
+      background: rgba(34, 197, 94, 0.1);
+      color: #bbf7d0;
+    }
+
+    .badge.tool-error, .badge.error {
+      border-color: rgba(239, 68, 68, 0.5);
+      background: rgba(239, 68, 68, 0.12);
+      color: #fca5a5;
+    }
+
+    .badge.warn {
+      border-color: rgba(245, 158, 11, 0.5);
+      background: rgba(245, 158, 11, 0.12);
+      color: #fcd34d;
+    }
+
+    .composer {
+      display: flex;
+      gap: 8px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+    }
+
+    .composer input {
+      flex: 1;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.92rem;
+      outline: none;
+    }
+
+    .composer input:focus {
+      border-color: var(--accent);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>Loom Live Voice Console</h1>
+      <div class="meta-chips">
+        <span class="chip" id="providerChip">provider: -</span>
+        <span class="chip" id="modelChip">model: -</span>
+        <span class="chip" id="voiceChip">voice: -</span>
+      </div>
+    </div>
+    <div class="meta-chips">
+      <span class="chip vad-badge" id="vadBadge">
+        <span class="status-dot"></span>
+        <span id="vadLabel">VAD idle</span>
+      </span>
+      <span class="chip" id="statusBadge">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusLabel">Disconnected</span>
+      </span>
+    </div>
+  </header>
+
+  <main>
+    <div class="controls">
+      <button id="connectBtn" class="primary">Connect</button>
+      <button id="micBtn" disabled>Start Mic</button>
+      <button id="interruptBtn" class="danger" disabled>Interrupt</button>
+      <button id="commitBtn" disabled>Commit Turn</button>
+      <button id="clearBtn">Clear Log</button>
+      <span class="audio-stats" id="audioRates">in: - Hz | out: - Hz</span>
+    </div>
+
+    <div class="log" id="log">
+      <div class="empty-state" id="emptyState">
+        Click <strong>Connect</strong> to open a live session, then <strong>Start Mic</strong> or send a text message below.
+      </div>
+    </div>
+
+    <form class="composer" id="composerForm">
+      <input id="textInput" type="text" placeholder="Type a message and press Enter..." autocomplete="off" disabled />
+      <button id="sendBtn" type="submit" class="primary" disabled>Send</button>
+    </form>
+  </main>
+
+  <script>
+    (() => {
+      const connectBtn = document.getElementById("connectBtn");
+      const micBtn = document.getElementById("micBtn");
+      const interruptBtn = document.getElementById("interruptBtn");
+      const commitBtn = document.getElementById("commitBtn");
+      const clearBtn = document.getElementById("clearBtn");
+      const textInput = document.getElementById("textInput");
+      const sendBtn = document.getElementById("sendBtn");
+      const composerForm = document.getElementById("composerForm");
+      const logEl = document.getElementById("log");
+      const providerChip = document.getElementById("providerChip");
+      const modelChip = document.getElementById("modelChip");
+      const voiceChip = document.getElementById("voiceChip");
+      const vadBadge = document.getElementById("vadBadge");
+      const vadLabel = document.getElementById("vadLabel");
+      const statusDot = document.getElementById("statusDot");
+      const statusLabel = document.getElementById("statusLabel");
+      const audioRates = document.getElementById("audioRates");
+
+      let ws = null;
+      let inputRate = 16000;
+      let outputRate = 24000;
+
+      let playCtx = null;
+      let nextPlayTime = 0;
+      const activeSources = [];
+
+      let micCtx = null;
+      let micStream = null;
+      let micSource = null;
+      let micNode = null;
+      let micSink = null;
+      let micActive = false;
+      let pcmAccumulator = [];
+      let pcmAccumulatorLen = 0;
+
+      const activeTranscripts = { user: null, assistant: null };
+      let activeAssistantText = null;
+
+      function setStatus(state, label) {
+        statusDot.className = "status-dot" + (state ? " " + state : "");
+        statusLabel.textContent = label;
+      }
+
+      function setVAD(speaking) {
+        vadBadge.classList.toggle("speaking", Boolean(speaking));
+        vadLabel.textContent = speaking ? "VAD speaking" : "VAD idle";
+      }
+
+      function updateRates() {
+        audioRates.textContent = `in: ${inputRate} Hz | out: ${outputRate} Hz`;
+      }
+
+      function updateControls(connected) {
+        connectBtn.textContent = connected ? "Disconnect" : "Connect";
+        connectBtn.classList.toggle("primary", !connected);
+        micBtn.disabled = !connected;
+        interruptBtn.disabled = !connected;
+        commitBtn.disabled = !connected;
+        textInput.disabled = !connected;
+        sendBtn.disabled = !connected;
+        if (!connected) {
+          setVAD(false);
+        }
+      }
+
+      function clearEmptyState() {
+        const empty = document.getElementById("emptyState");
+        if (empty) {
+          empty.remove();
+        }
+      }
+
+      function scrollLog() {
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      function appendBadge(text, kind) {
+        clearEmptyState();
+        const row = document.createElement("div");
+        row.className = "entry system";
+        const badge = document.createElement("span");
+        badge.className = "badge" + (kind ? " " + kind : "");
+        badge.textContent = text;
+        row.appendChild(badge);
+        logEl.appendChild(row);
+        scrollLog();
+      }
+
+      function createBubble(role, labelText, initialText, streaming) {
+        clearEmptyState();
+        const row = document.createElement("div");
+        row.className = `entry ${role}` + (streaming ? " streaming" : "");
+        const label = document.createElement("span");
+        label.className = "entry-label";
+        label.textContent = labelText;
+        const bubble = document.createElement("div");
+        bubble.className = "bubble";
+        bubble.textContent = initialText || "";
+        row.appendChild(label);
+        row.appendChild(bubble);
+        logEl.appendChild(row);
+        scrollLog();
+        return { row, bubble, text: initialText || "" };
+      }
+
+      function finalizeAssistantText() {
+        if (activeAssistantText) {
+          activeAssistantText.row.classList.remove("streaming");
+          activeAssistantText = null;
+        }
+      }
+
+      function finalizeTranscript(role) {
+        if (activeTranscripts[role]) {
+          activeTranscripts[role].row.classList.remove("streaming");
+          activeTranscripts[role] = null;
+        }
+      }
+
+      function handleTranscript(role, text, isFinal) {
+        const normRole = role === "user" ? "user" : "assistant";
+        const label = normRole === "user" ? "You (transcript)" : "Assistant (transcript)";
+        let entry = activeTranscripts[normRole];
+        if (!entry) {
+          entry = createBubble(normRole, label, "", !isFinal);
+          activeTranscripts[normRole] = entry;
+        }
+
+        if (isFinal) {
+          if (text) {
+            if (entry.text && text.startsWith(entry.text)) {
+              entry.text = text;
+            } else {
+              entry.text += text;
+            }
+          }
+          entry.bubble.textContent = entry.text;
+          finalizeTranscript(normRole);
+        } else if (text) {
+          entry.text += text;
+          entry.bubble.textContent = entry.text;
+        }
+        scrollLog();
+      }
+
+      function ensurePlayContext() {
+        if (!playCtx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          playCtx = new AudioCtx();
+        }
+        if (playCtx.state === "suspended") {
+          playCtx.resume().catch(() => {});
+        }
+      }
+
+      function stopPlayback() {
+        const sources = activeSources.splice(0, activeSources.length);
+        for (const src of sources) {
+          try {
+            src.onended = null;
+            src.stop();
+            src.disconnect();
+          } catch (_) {
+            // Source may have already finished.
+          }
+        }
+        nextPlayTime = 0;
+      }
+
+      function schedulePCM16Playback(arrayBuffer) {
+        ensurePlayContext();
+        const sampleCount = Math.floor(arrayBuffer.byteLength / 2);
+        if (sampleCount === 0) {
+          return;
+        }
+
+        const view = new DataView(arrayBuffer);
+        const float32 = new Float32Array(sampleCount);
+        for (let i = 0; i < sampleCount; i++) {
+          float32[i] = view.getInt16(i * 2, true) / 32768;
+        }
+
+        const audioBuf = playCtx.createBuffer(1, sampleCount, outputRate);
+        audioBuf.getChannelData(0).set(float32);
+
+        const src = playCtx.createBufferSource();
+        src.buffer = audioBuf;
+        src.connect(playCtx.destination);
+
+        const now = playCtx.currentTime;
+        if (nextPlayTime < now) {
+          nextPlayTime = now + 0.02;
+        }
+
+        activeSources.push(src);
+        src.onended = () => {
+          const idx = activeSources.indexOf(src);
+          if (idx !== -1) {
+            activeSources.splice(idx, 1);
+          }
+        };
+        src.start(nextPlayTime);
+        nextPlayTime += audioBuf.duration;
+      }
+
+      function resampleLinear(input, srcRate, dstRate) {
+        if (srcRate === dstRate || input.length === 0) {
+          return input;
+        }
+        const ratio = srcRate / dstRate;
+        const outLength = Math.max(1, Math.floor(input.length / ratio));
+        const output = new Float32Array(outLength);
+        for (let i = 0; i < outLength; i++) {
+          const pos = i * ratio;
+          const idx = Math.floor(pos);
+          const frac = pos - idx;
+          const s0 = input[idx] || 0;
+          const s1 = input[Math.min(idx + 1, input.length - 1)] || s0;
+          output[i] = s0 + (s1 - s0) * frac;
+        }
+        return output;
+      }
+
+      function floatToPCM16(float32) {
+        const pcm = new Int16Array(float32.length);
+        for (let i = 0; i < float32.length; i++) {
+          const s = Math.max(-1, Math.min(1, float32[i]));
+          pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+        }
+        return pcm;
+      }
+
+      function sendPCMChunk(samples) {
+        if (!ws || ws.readyState !== WebSocket.OPEN || samples.length === 0) {
+          return;
+        }
+        const buf = new ArrayBuffer(samples.length * 2);
+        const view = new DataView(buf);
+        for (let i = 0; i < samples.length; i++) {
+          view.setInt16(i * 2, samples[i], true);
+        }
+        ws.send(buf);
+      }
+
+      function flushMicAccumulator(force) {
+        const targetSamples = Math.max(1, Math.round(inputRate * 0.1));
+        if (pcmAccumulatorLen === 0) {
+          return;
+        }
+        if (!force && pcmAccumulatorLen < targetSamples) {
+          return;
+        }
+
+        const merged = new Int16Array(pcmAccumulatorLen);
+        let offset = 0;
+        for (const chunk of pcmAccumulator) {
+          merged.set(chunk, offset);
+          offset += chunk.length;
+        }
+        pcmAccumulator = [];
+        pcmAccumulatorLen = 0;
+
+        if (force) {
+          sendPCMChunk(merged);
+          return;
+        }
+
+        let pos = 0;
+        while (pos + targetSamples <= merged.length) {
+          sendPCMChunk(merged.subarray(pos, pos + targetSamples));
+          pos += targetSamples;
+        }
+        if (pos < merged.length) {
+          const rem = merged.subarray(pos);
+          pcmAccumulator.push(rem);
+          pcmAccumulatorLen = rem.length;
+        }
+      }
+
+      function handleMicAudio(float32Frame, srcRate) {
+        if (!micActive || !ws || ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
+        const resampled = resampleLinear(float32Frame, srcRate, inputRate);
+        const pcm16 = floatToPCM16(resampled);
+        pcmAccumulator.push(pcm16);
+        pcmAccumulatorLen += pcm16.length;
+        flushMicAccumulator(false);
+      }
+
+      async function startMic() {
+        if (micActive) {
+          return;
+        }
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          appendBadge("Microphone access requires a secure browser context (localhost or HTTPS).", "error");
+          return;
+        }
+
+        try {
+          micStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+              channelCount: 1,
+            },
+          });
+
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          micCtx = new AudioCtx();
+          if (micCtx.state === "suspended") {
+            await micCtx.resume();
+          }
+
+          micSource = micCtx.createMediaStreamSource(micStream);
+          micSink = micCtx.createGain();
+          micSink.gain.value = 0;
+          micSink.connect(micCtx.destination);
+
+          let usedWorklet = false;
+          if (micCtx.audioWorklet && typeof Blob !== "undefined" && typeof URL.createObjectURL === "function") {
+            const workletCode = `
+              class PCMCaptureProcessor extends AudioWorkletProcessor {
+                process(inputs) {
+                  const input = inputs[0];
+                  if (input && input[0] && input[0].length > 0) {
+                    this.port.postMessage(new Float32Array(input[0]));
+                  }
+                  return true;
+                }
+              }
+              registerProcessor("pcm-capture-processor", PCMCaptureProcessor);
+            `;
+            const blobUrl = URL.createObjectURL(new Blob([workletCode], { type: "application/javascript" }));
+            try {
+              await micCtx.audioWorklet.addModule(blobUrl);
+              const workletNode = new AudioWorkletNode(micCtx, "pcm-capture-processor");
+              workletNode.port.onmessage = (e) => {
+                handleMicAudio(e.data, micCtx.sampleRate);
+              };
+              micSource.connect(workletNode);
+              workletNode.connect(micSink);
+              micNode = workletNode;
+              usedWorklet = true;
+            } catch (_) {
+              usedWorklet = false;
+            } finally {
+              URL.revokeObjectURL(blobUrl);
+            }
+          }
+
+          if (!usedWorklet) {
+            const scriptNode = micCtx.createScriptProcessor(4096, 1, 1);
+            scriptNode.onaudioprocess = (e) => {
+              const ch = e.inputBuffer.getChannelData(0);
+              handleMicAudio(new Float32Array(ch), micCtx.sampleRate);
+            };
+            micSource.connect(scriptNode);
+            scriptNode.connect(micSink);
+            micNode = scriptNode;
+          }
+
+          micActive = true;
+          micBtn.textContent = "Stop Mic";
+          micBtn.classList.add("mic-active");
+        } catch (err) {
+          stopMic();
+          appendBadge(`Microphone error: ${err.message || err}`, "error");
+        }
+      }
+
+      function stopMic() {
+        micActive = false;
+        flushMicAccumulator(true);
+        pcmAccumulator = [];
+        pcmAccumulatorLen = 0;
+
+        if (micNode) {
+          try {
+            if (micNode.port) {
+              micNode.port.onmessage = null;
+            }
+            if (micNode.onaudioprocess) {
+              micNode.onaudioprocess = null;
+            }
+            micNode.disconnect();
+          } catch (_) {}
+          micNode = null;
+        }
+        if (micSource) {
+          try { micSource.disconnect(); } catch (_) {}
+          micSource = null;
+        }
+        if (micSink) {
+          try { micSink.disconnect(); } catch (_) {}
+          micSink = null;
+        }
+        if (micStream) {
+          for (const track of micStream.getTracks()) {
+            track.stop();
+          }
+          micStream = null;
+        }
+        if (micCtx) {
+          micCtx.close().catch(() => {});
+          micCtx = null;
+        }
+        micBtn.textContent = "Start Mic";
+        micBtn.classList.remove("mic-active");
+      }
+
+      function handleServerMessage(msg) {
+        switch (msg.type) {
+          case "config":
+            providerChip.textContent = `provider: ${msg.provider || "-"}`;
+            modelChip.textContent = `model: ${msg.model || "-"}`;
+            voiceChip.textContent = `voice: ${msg.voice || "-"}`;
+            if (msg.input_rate) inputRate = msg.input_rate;
+            if (msg.output_rate) outputRate = msg.output_rate;
+            updateRates();
+            break;
+
+          case "ready":
+            setStatus("connected", "Ready");
+            appendBadge(`Session ready${msg.session_id ? ": " + msg.session_id : ""}`);
+            break;
+
+          case "audio_format":
+            if (msg.rate) {
+              outputRate = msg.rate;
+              updateRates();
+            }
+            break;
+
+          case "text":
+            if (!activeAssistantText) {
+              activeAssistantText = createBubble("assistant", "Assistant", "", true);
+            }
+            activeAssistantText.text += msg.text || "";
+            activeAssistantText.bubble.textContent = activeAssistantText.text;
+            scrollLog();
+            break;
+
+          case "transcript":
+            handleTranscript(msg.role, msg.text || "", Boolean(msg.final));
+            break;
+
+          case "vad":
+            setVAD(Boolean(msg.speaking));
+            break;
+
+          case "interrupted":
+            stopPlayback();
+            finalizeAssistantText();
+            finalizeTranscript("assistant");
+            appendBadge(`Interrupted${msg.reason ? ": " + msg.reason : ""}`, "warn");
+            break;
+
+          case "tool_call": {
+            finalizeAssistantText();
+            const argsText = msg.args ? JSON.stringify(msg.args) : "{}";
+            appendBadge(`Tool call: ${msg.name}(${argsText})`, "tool-call");
+            break;
+          }
+
+          case "tool_result": {
+            const results = Array.isArray(msg.results) ? msg.results : [];
+            if (results.length === 0) {
+              appendBadge(`Tool results: ${msg.count || 0}`, "tool-result");
+              break;
+            }
+            for (const res of results) {
+              const cls = res.is_error ? "tool-error" : "tool-result";
+              const state = res.is_error ? "error" : "ok";
+              appendBadge(`Tool result [${res.name} / ${state}]: ${res.output || ""}`, cls);
+            }
+            break;
+          }
+
+          case "turn_complete": {
+            finalizeAssistantText();
+            finalizeTranscript("user");
+            finalizeTranscript("assistant");
+            if (msg.metrics && msg.metrics.tokens) {
+              const t = msg.metrics.tokens;
+              const total = msg.metrics.total_tokens || 0;
+              appendBadge(`Turn complete • Tokens: in=${t.input || 0}, out=${t.output || 0}, total=${total}`);
+            }
+            break;
+          }
+
+          case "go_away":
+            appendBadge(`Server go-away notice (time left: ${msg.time_left || "unknown"})`, "warn");
+            break;
+
+          case "error":
+            appendBadge(`Error: ${msg.message || "unknown error"}`, "error");
+            setStatus("error", "Error");
+            break;
+        }
+      }
+
+      function disconnect() {
+        stopMic();
+        stopPlayback();
+        finalizeAssistantText();
+        finalizeTranscript("user");
+        finalizeTranscript("assistant");
+        if (ws) {
+          const cur = ws;
+          ws = null;
+          if (cur.readyState === WebSocket.OPEN || cur.readyState === WebSocket.CONNECTING) {
+            cur.close();
+          }
+        }
+        updateControls(false);
+        setStatus("", "Disconnected");
+      }
+
+      function connect() {
+        if (ws) {
+          disconnect();
+          return;
+        }
+        ensurePlayContext();
+        setStatus("connecting", "Connecting...");
+
+        const proto = location.protocol === "https:" ? "wss:" : "ws:";
+        const socket = new WebSocket(`${proto}//${location.host}/ws`);
+        socket.binaryType = "arraybuffer";
+        ws = socket;
+
+        socket.onopen = () => {
+          setStatus("connected", "Connected");
+          updateControls(true);
+        };
+
+        socket.onmessage = (event) => {
+          if (typeof event.data === "string") {
+            try {
+              handleServerMessage(JSON.parse(event.data));
+            } catch (err) {
+              appendBadge(`Invalid server message: ${err.message}`, "error");
+            }
+            return;
+          }
+          if (event.data instanceof ArrayBuffer) {
+            schedulePCM16Playback(event.data);
+          }
+        };
+
+        socket.onerror = () => {
+          setStatus("error", "Socket error");
+        };
+
+        socket.onclose = () => {
+          if (ws === socket) {
+            ws = null;
+            stopMic();
+            stopPlayback();
+            finalizeAssistantText();
+            finalizeTranscript("user");
+            finalizeTranscript("assistant");
+            updateControls(false);
+            setStatus("", "Disconnected");
+          }
+        };
+      }
+
+      connectBtn.addEventListener("click", () => {
+        if (ws) {
+          disconnect();
+        } else {
+          connect();
+        }
+      });
+
+      micBtn.addEventListener("click", () => {
+        if (micActive) {
+          stopMic();
+        } else {
+          startMic();
+        }
+      });
+
+      interruptBtn.addEventListener("click", () => {
+        stopPlayback();
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "interrupt" }));
+        }
+      });
+
+      commitBtn.addEventListener("click", () => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "commit" }));
+          appendBadge("Turn committed");
+        }
+      });
+
+      clearBtn.addEventListener("click", () => {
+        activeTranscripts.user = null;
+        activeTranscripts.assistant = null;
+        activeAssistantText = null;
+        logEl.innerHTML = "";
+      });
+
+      composerForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const text = textInput.value.trim();
+        if (!text || !ws || ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
+        ensurePlayContext();
+        createBubble("user", "You", text, false);
+        ws.send(JSON.stringify({ type: "text", text }));
+        textInput.value = "";
+      });
+
+      updateRates();
+      updateControls(false);
+    })();
+  </script>
+</body>
+</html>

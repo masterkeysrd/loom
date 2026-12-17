@@ -179,6 +179,45 @@ For provider-specific configuration and options, see:
 - [OpenAI](./providers/openai.md) (`loomopenai.WithImageGeneration`)
 - [Google Antigravity](./providers/antigravity.md) (`loomantigravity.ImageGeneration`)
 
+### Conversational Audio & Music Generation
+
+Loom represents generated speech, sound, and music uniformly across providers via `*message.AudioBlock` while handling streaming coalescing and multi-turn audio replay.
+
+#### Discovering Audio-Capable Models
+
+Check a `profile.Profile` before invoking a model to see whether it declares audio output support (for example, `lyria-3-clip-preview`, `lyria-3-pro-preview`, or `gemini-3.1-flash-tts-preview`):
+
+```go
+if prof.HasOutputModalities() && prof.SupportsOutputModality(profile.ModalityAudio) {
+    // Model declares native audio output support
+}
+```
+
+#### Reading Generated Audio
+
+Use `assistant.Audio()` to read all `*message.AudioBlock` values from a `*message.Assistant` response in order:
+
+```go
+for _, aud := range assistant.Audio() {
+    // aud.Data holds raw audio bytes (or aud.URL when URL-backed)
+    // aud.MIMEType holds e.g. "audio/L16;codec=pcm;rate=24000" or "audio/mpeg"
+    // aud.ID holds the server-side audio ID (when supported, e.g. OpenAI Chat Audio)
+    // aud.Transcript holds any spoken transcript accompanying the audio
+    fmt.Printf("Generated audio: %s (%d bytes)\n", aud.MIMEType, len(aud.Data))
+}
+```
+
+#### Streaming Coalescing
+
+During `Stream()`, `message.AssistantAggregator` automatically coalesces audio chunks so `Invoke()` and `agg.Build()` yield complete audio blocks:
+- Chunks sharing a non-empty `AudioBlock.ID` (such as OpenAI Chat Audio) are merged in place, appending `Data`, concatenating `Transcript`, and merging `Extras`.
+- Consecutive chunks without an `ID` are coalesced when they share a raw or frame-streamable MIME type (such as `audio/L16;codec=pcm;rate=24000`, `audio/pcm`, or `audio/mpeg`), while container formats like `.wav` (`audio/wav`) are kept separate so headers are never corrupted.
+
+For provider-specific configuration and options, see:
+- [Google GenAI](./providers/google.md) (`loomgenai.AudioGeneration`)
+- [OpenAI](./providers/openai.md) (`loomopenai.WithAudioOutput`)
+- [Google Antigravity](./providers/antigravity.md) (`loomantigravity.AudioGeneration`)
+
 ## 3. Managing History (MessageList)
 
 A `MessageList` is a specialized slice of messages that provides critical functionality for state management and persistence. **Always use `MessageList` instead of a raw `[]message.Message` when storing history in your Graph State.**

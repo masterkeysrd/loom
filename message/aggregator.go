@@ -3,9 +3,26 @@ package message
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/masterkeysrd/loom/internal/collection"
 )
+
+// IsStreamableAudioMIME reports whether mimeType identifies a raw or
+// frame-streamable audio format whose consecutive chunks can be concatenated
+// directly by appending raw bytes. Container formats with file headers (such as
+// WAV, FLAC, or MP4) return false.
+func IsStreamableAudioMIME(mimeType string) bool {
+	lower := strings.ToLower(strings.TrimSpace(mimeType))
+	base, _, _ := strings.Cut(lower, ";")
+	base = strings.TrimSpace(base)
+	switch base {
+	case "audio/l16", "audio/pcm", "audio/mpeg", "audio/mp3", "audio/aac", "audio/ogg", "audio/opus":
+		return true
+	default:
+		return false
+	}
+}
 
 // AssistantAggregator accumulates a stream of [AssistantChunk] values into
 // coherent content blocks. Consecutive text chunks are merged into a single
@@ -105,7 +122,7 @@ func (a *AssistantAggregator) GetBlocks() ([]Block, error) {
 	blocks := make([]Block, len(a.blocks))
 	for i, b := range a.blocks {
 		switch block := b.(type) {
-		case *TextBlock, *ThinkingBlock:
+		case *TextBlock, *ThinkingBlock, *AudioBlock:
 			blocks[i] = CloneBlock(block)
 		case *ToolCallChunk:
 			tc, err := block.ToToolCall()
@@ -239,6 +256,44 @@ func (a *AssistantAggregator) upsert(incoming Block) {
 					a.blocks[i] = CloneBlock(incoming)
 					return
 				}
+			}
+		}
+		a.blocks = append(a.blocks, CloneBlock(incoming))
+	case *AudioBlock:
+		if incoming == nil {
+			return
+		}
+		if incoming.ID != "" {
+			for _, existing := range slices.Backward(a.blocks) {
+				audio, ok := existing.(*AudioBlock)
+				if ok && audio.ID == incoming.ID {
+					if len(incoming.Data) > 0 {
+						audio.Data = append(audio.Data, incoming.Data...)
+					}
+					if audio.MIMEType == "" && incoming.MIMEType != "" {
+						audio.MIMEType = incoming.MIMEType
+					}
+					if audio.URL == "" && incoming.URL != "" {
+						audio.URL = incoming.URL
+					}
+					if incoming.Transcript != "" {
+						audio.Transcript += incoming.Transcript
+					}
+					audio.Extras = collection.MergeMap(audio.Extras, incoming.Extras)
+					return
+				}
+			}
+		} else if n := len(a.blocks); n > 0 {
+			if prev, ok := a.blocks[n-1].(*AudioBlock); ok &&
+				prev.ID == "" &&
+				prev.URL == "" &&
+				incoming.URL == "" &&
+				IsStreamableAudioMIME(prev.MIMEType) &&
+				strings.EqualFold(prev.MIMEType, incoming.MIMEType) {
+				prev.Data = append(prev.Data, incoming.Data...)
+				prev.Transcript += incoming.Transcript
+				prev.Extras = collection.MergeMap(prev.Extras, incoming.Extras)
+				return
 			}
 		}
 		a.blocks = append(a.blocks, CloneBlock(incoming))

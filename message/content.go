@@ -202,10 +202,12 @@ func (b *ImageBlock) isBlock() {}
 
 // AudioBlock carries audio data or a URL to an audio file.
 type AudioBlock struct {
-	Data     []byte         `json:"data,omitempty"`
-	MIMEType string         `json:"mime_type,omitempty"`
-	URL      string         `json:"url,omitempty"`
-	Extras   map[string]any `json:"extras,omitempty"`
+	ID         string         `json:"id,omitempty"`
+	Data       []byte         `json:"data,omitempty"`
+	MIMEType   string         `json:"mime_type,omitempty"`
+	URL        string         `json:"url,omitempty"`
+	Transcript string         `json:"transcript,omitempty"`
+	Extras     map[string]any `json:"extras,omitempty"`
 }
 
 // Kind returns [BlockKindAudio], identifying this block in serialised content.

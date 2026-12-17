@@ -94,3 +94,30 @@ func (a *Assistant) Images() []*ImageBlock {
 	}
 	return images
 }
+
+// Audio returns all [AudioBlock] values present in the assistant's content,
+// including audio blocks nested inside [ServerToolResult] content blocks, in order.
+func (a *Assistant) Audio() []*AudioBlock {
+	if a == nil {
+		return nil
+	}
+	var audio []*AudioBlock
+	for _, b := range a.Content {
+		switch blk := b.(type) {
+		case *AudioBlock:
+			if blk != nil {
+				audio = append(audio, blk)
+			}
+		case *ServerToolResult:
+			if blk == nil {
+				continue
+			}
+			for _, nested := range blk.Content {
+				if aud, ok := nested.(*AudioBlock); ok && aud != nil {
+					audio = append(audio, aud)
+				}
+			}
+		}
+	}
+	return audio
+}

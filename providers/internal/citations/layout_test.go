@@ -179,3 +179,48 @@ func TestLayoutCoalescesServerToolResultsByToolCallID(t *testing.T) {
 		}
 	}
 }
+
+func TestLayoutTracksAudioCoalescing(t *testing.T) {
+	blocks := message.Content{
+		&message.TextBlock{Text: "intro"},
+		&message.AudioBlock{ID: "aud_1", MIMEType: "audio/pcm"},
+		&message.AudioBlock{ID: "aud_1", Data: []byte("part1"), Transcript: "hello"},
+		&message.AudioBlock{ID: "aud_2", Data: []byte("other"), MIMEType: "audio/pcm"},
+		&message.AudioBlock{ID: "aud_1", Data: []byte("part2"), Transcript: " world"},
+		&message.AudioBlock{Data: []byte{1, 2}, MIMEType: "audio/L16;codec=pcm;rate=24000"},
+		&message.AudioBlock{Data: []byte{3, 4}, MIMEType: "audio/l16;codec=pcm;rate=24000"},
+		&message.AudioBlock{Data: []byte("wav-1"), MIMEType: "audio/wav"},
+		&message.AudioBlock{Data: []byte("wav-2"), MIMEType: "audio/wav"},
+		&message.TextBlock{Text: "outro"},
+	}
+
+	var layout citations.Layout
+	aggregator := message.NewAssistantAggregator()
+	var indices []int
+	for _, block := range blocks {
+		index, start := layout.Observe(block)
+		indices = append(indices, index)
+		aggregator.Add(&message.AssistantChunk{Content: message.Content{block}})
+
+		if fragment, ok := block.(*message.TextBlock); ok {
+			answer, err := aggregator.Build()
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := len(answer.Content) - 1
+			if index != last {
+				t.Fatalf("fragment %q: target = %d, want %d", fragment.Text, index, last)
+			}
+			if start != 0 {
+				t.Errorf("fragment %q: starts at byte %d, want 0", fragment.Text, start)
+			}
+		}
+	}
+
+	wantIndices := []int{0, 1, 1, 2, 1, 3, 3, 4, 5, 6}
+	for i, want := range wantIndices {
+		if indices[i] != want {
+			t.Errorf("block %d: Observe index = %d, want %d", i, indices[i], want)
+		}
+	}
+}

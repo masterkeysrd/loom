@@ -55,10 +55,12 @@ func CloneBlock(block Block) Block {
 		}
 	case *AudioBlock:
 		return &AudioBlock{
-			Data:     slices.Clone(current.Data),
-			MIMEType: current.MIMEType,
-			URL:      current.URL,
-			Extras:   maps.Clone(current.Extras),
+			ID:         current.ID,
+			Data:       slices.Clone(current.Data),
+			MIMEType:   current.MIMEType,
+			URL:        current.URL,
+			Transcript: current.Transcript,
+			Extras:     maps.Clone(current.Extras),
 		}
 	case *VideoBlock:
 		return &VideoBlock{

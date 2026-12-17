@@ -177,3 +177,68 @@ func TestAssistantImages(t *testing.T) {
 		}
 	})
 }
+
+func TestAssistantAudio(t *testing.T) {
+	t.Run("nil assistant", func(t *testing.T) {
+		var msg *Assistant
+		if audio := msg.Audio(); len(audio) != 0 {
+			t.Fatalf("expected 0 audio blocks, got %d", len(audio))
+		}
+	})
+
+	t.Run("empty when no audio", func(t *testing.T) {
+		msg := &Assistant{
+			Content: Content{
+				&TextBlock{Text: "hello"},
+				&ServerToolResult{
+					ToolCallID: "search_1",
+					Name:       "web_search",
+					Content:    Content{&TextBlock{Text: "results"}},
+				},
+			},
+		}
+		if audio := msg.Audio(); len(audio) != 0 {
+			t.Fatalf("expected 0 audio blocks, got %d", len(audio))
+		}
+	})
+
+	t.Run("collects top-level and nested server tool result audio in order", func(t *testing.T) {
+		aud1 := &AudioBlock{ID: "a1", Data: []byte("top-1"), MIMEType: "audio/wav", Transcript: "one"}
+		aud2 := &AudioBlock{ID: "a2", Data: []byte("nested-1"), MIMEType: "audio/mpeg"}
+		aud3 := &AudioBlock{URL: "https://example.com/nested-2.ogg", MIMEType: "audio/ogg"}
+		aud4 := &AudioBlock{Data: []byte("top-2"), MIMEType: "audio/pcm"}
+
+		var nilAudio *AudioBlock
+		var nilResult *ServerToolResult
+
+		msg := &Assistant{
+			Content: Content{
+				nil,
+				nilAudio,
+				nilResult,
+				&TextBlock{Text: "intro"},
+				aud1,
+				&ServerToolResult{
+					ToolCallID: "tts_1",
+					Name:       "text_to_speech",
+					Content: Content{
+						nil,
+						nilAudio,
+						&TextBlock{Text: "caption"},
+						aud2,
+						aud3,
+					},
+				},
+				aud4,
+			},
+		}
+
+		audio := msg.Audio()
+		if len(audio) != 4 {
+			t.Fatalf("expected 4 audio blocks, got %d", len(audio))
+		}
+		if audio[0] != aud1 || audio[1] != aud2 || audio[2] != aud3 || audio[3] != aud4 {
+			t.Fatalf("audio blocks out of order or mismatched: %#v", audio)
+		}
+	})
+}

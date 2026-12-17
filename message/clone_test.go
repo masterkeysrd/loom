@@ -341,3 +341,34 @@ func TestCloneBlock_ServerToolResultPartial(t *testing.T) {
 		}
 	}
 }
+
+func TestCloneBlock_AudioBlock(t *testing.T) {
+	orig := &AudioBlock{
+		ID:         "audio_1",
+		Data:       []byte("pcm-bytes"),
+		MIMEType:   "audio/wav",
+		URL:        "https://example.com/audio.wav",
+		Transcript: "hello world",
+		Extras:     map[string]any{"expires_at": int64(1700000000)},
+	}
+
+	cloned := CloneBlock(orig).(*AudioBlock)
+	if cloned == orig {
+		t.Fatal("expected new pointer for AudioBlock")
+	}
+	if !reflect.DeepEqual(cloned, orig) {
+		t.Fatalf("cloned AudioBlock mismatch: got %#v, want %#v", cloned, orig)
+	}
+	if cloned.ID != orig.ID || cloned.Transcript != orig.Transcript || cloned.MIMEType != orig.MIMEType || cloned.URL != orig.URL {
+		t.Fatalf("AudioBlock fields mismatch: got %+v, want %+v", cloned, orig)
+	}
+
+	cloned.Data[0] = 'X'
+	if orig.Data[0] == 'X' {
+		t.Error("AudioBlock.Data was not deep copied")
+	}
+	cloned.Extras["expires_at"] = int64(0)
+	if orig.Extras["expires_at"] != int64(1700000000) {
+		t.Error("AudioBlock.Extras was not deep copied")
+	}
+}

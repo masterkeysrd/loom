@@ -17,6 +17,7 @@ type Layout struct {
 	blocks    int
 	last      blockKey
 	textBytes int
+	audioMIME string
 	byKey     map[blockKey]int
 }
 
@@ -52,6 +53,18 @@ func (l *Layout) Observe(block message.Block) (blockIndex, byteOffset int) {
 			return l.appendBlock(key), 0
 		}
 		key.id = b.ToolCallID
+	case *message.AudioBlock:
+		if b.ID != "" {
+			key.id = b.ID
+		} else if key == l.last && b.URL == "" && message.IsStreamableAudioMIME(b.MIMEType) && strings.EqualFold(l.audioMIME, b.MIMEType) {
+			return l.blocks - 1, 0
+		} else {
+			index := l.appendBlock(key)
+			if b.URL == "" {
+				l.audioMIME = b.MIMEType
+			}
+			return index, 0
+		}
 	default:
 		return l.appendBlock(key), 0
 	}
@@ -71,6 +84,7 @@ func (l *Layout) appendBlock(key blockKey) int {
 	l.blocks++
 	l.last = key
 	l.textBytes = 0
+	l.audioMIME = ""
 	return l.blocks - 1
 }
 

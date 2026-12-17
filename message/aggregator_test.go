@@ -1176,3 +1176,222 @@ func TestServerToolResultPartialJSONRoundTrip(t *testing.T) {
 		t.Fatalf("decoded[1] = %#v, want Partial=false for img_final", decoded[1])
 	}
 }
+
+func TestIsStreamableAudioMIME(t *testing.T) {
+	streamable := []string{
+		"audio/l16",
+		"audio/L16;codec=pcm;rate=24000",
+		"  audio/PCM ; rate=16000 ",
+		"audio/mpeg",
+		"audio/mp3",
+		"audio/aac",
+		"audio/ogg",
+		"audio/opus",
+	}
+	for _, mime := range streamable {
+		if !IsStreamableAudioMIME(mime) {
+			t.Errorf("IsStreamableAudioMIME(%q) = false, want true", mime)
+		}
+	}
+
+	nonStreamable := []string{
+		"",
+		"audio/wav",
+		"audio/x-wav",
+		"audio/flac",
+		"audio/mp4",
+		"audio/webm",
+		"image/png",
+	}
+	for _, mime := range nonStreamable {
+		if IsStreamableAudioMIME(mime) {
+			t.Errorf("IsStreamableAudioMIME(%q) = true, want false", mime)
+		}
+	}
+}
+
+func TestAggregatorAudioByID(t *testing.T) {
+	agg := NewAssistantAggregator()
+	agg.Add(&AssistantChunk{
+		Content: Content{
+			&AudioBlock{ID: "audio_1", MIMEType: "audio/pcm"},
+		},
+	})
+	agg.Add(&AssistantChunk{
+		Content: Content{
+			&AudioBlock{ID: "audio_1", Data: []byte("chunk1-"), Transcript: "Hello "},
+		},
+	})
+
+	midBlocks, err := agg.GetBlocks()
+	if err != nil {
+		t.Fatalf("GetBlocks mid-stream: %v", err)
+	}
+	midAudio := midBlocks[0].(*AudioBlock)
+	if string(midAudio.Data) != "chunk1-" || midAudio.Transcript != "Hello " {
+		t.Fatalf("mid-stream audio = %+v", midAudio)
+	}
+
+	agg.Add(&AssistantChunk{
+		Content: Content{
+			&AudioBlock{ID: "audio_1", Data: []byte("chunk2"), Transcript: "world."},
+		},
+	})
+	agg.Add(&AssistantChunk{
+		Content: Content{
+			&AudioBlock{
+				ID:     "audio_1",
+				URL:    "https://example.com/audio_1.pcm",
+				Extras: map[string]any{"expires_at": int64(1700000100)},
+			},
+		},
+	})
+
+	if string(midAudio.Data) != "chunk1-" || midAudio.Transcript != "Hello " {
+		t.Fatalf("GetBlocks mid-stream pointer was mutated by subsequent chunks: %+v", midAudio)
+	}
+
+	msg := builtAssistant(t, agg)
+	if len(msg.Content) != 1 {
+		t.Fatalf("expected 1 coalesced audio block, got %d", len(msg.Content))
+	}
+	aud := msg.Content[0].(*AudioBlock)
+	if aud.ID != "audio_1" {
+		t.Errorf("ID = %q, want audio_1", aud.ID)
+	}
+	if string(aud.Data) != "chunk1-chunk2" {
+		t.Errorf("Data = %q, want chunk1-chunk2", aud.Data)
+	}
+	if aud.MIMEType != "audio/pcm" {
+		t.Errorf("MIMEType = %q, want audio/pcm", aud.MIMEType)
+	}
+	if aud.URL != "https://example.com/audio_1.pcm" {
+		t.Errorf("URL = %q, want https://example.com/audio_1.pcm", aud.URL)
+	}
+	if aud.Transcript != "Hello world." {
+		t.Errorf("Transcript = %q, want %q", aud.Transcript, "Hello world.")
+	}
+	if aud.Extras["expires_at"] != int64(1700000100) {
+		t.Errorf("Extras[expires_at] = %v, want 1700000100", aud.Extras["expires_at"])
+	}
+}
+
+func TestAggregatorAudioDistinctIDsRemainSeparate(t *testing.T) {
+	agg := NewAssistantAggregator()
+	agg.Add(&AssistantChunk{
+		Content: Content{
+			&AudioBlock{ID: "audio_1", Data: []byte("a"), MIMEType: "audio/pcm", Transcript: "first"},
+			&AudioBlock{ID: "audio_2", Data: []byte("b"), MIMEType: "audio/pcm", Transcript: "second"},
+			&AudioBlock{ID: "audio_1", Data: []byte("c"), Transcript: " continued"},
+		},
+	})
+
+	msg := builtAssistant(t, agg)
+	if len(msg.Content) != 2 {
+		t.Fatalf("expected 2 audio blocks, got %d", len(msg.Content))
+	}
+	a0 := msg.Content[0].(*AudioBlock)
+	a1 := msg.Content[1].(*AudioBlock)
+	if a0.ID != "audio_1" || string(a0.Data) != "ac" || a0.Transcript != "first continued" {
+		t.Errorf("block 0 unexpected: %+v", a0)
+	}
+	if a1.ID != "audio_2" || string(a1.Data) != "b" || a1.Transcript != "second" {
+		t.Errorf("block 1 unexpected: %+v", a1)
+	}
+}
+
+func TestAggregatorAudioIDLessStreamableCoalescesAndContainerDoesNot(t *testing.T) {
+	t.Run("raw PCM and MP3 coalesce", func(t *testing.T) {
+		agg := NewAssistantAggregator()
+		agg.Add(&AssistantChunk{
+			Content: Content{
+				&AudioBlock{Data: []byte{1, 2}, MIMEType: "audio/L16;codec=pcm;rate=24000", Transcript: "hi "},
+			},
+		})
+		agg.Add(&AssistantChunk{
+			Content: Content{
+				&AudioBlock{Data: []byte{3, 4}, MIMEType: "audio/l16;codec=pcm;rate=24000", Transcript: "there"},
+			},
+		})
+		agg.Add(&AssistantChunk{
+			Content: Content{
+				&AudioBlock{Data: []byte("mp3-1"), MIMEType: "audio/mpeg"},
+			},
+		})
+		agg.Add(&AssistantChunk{
+			Content: Content{
+				&AudioBlock{Data: []byte("mp3-2"), MIMEType: "audio/mpeg"},
+			},
+		})
+
+		msg := builtAssistant(t, agg)
+		if len(msg.Content) != 2 {
+			t.Fatalf("expected 2 coalesced audio blocks, got %d", len(msg.Content))
+		}
+		pcm := msg.Content[0].(*AudioBlock)
+		if string(pcm.Data) != string([]byte{1, 2, 3, 4}) || pcm.Transcript != "hi there" {
+			t.Errorf("PCM block = %+v", pcm)
+		}
+		mp3 := msg.Content[1].(*AudioBlock)
+		if string(mp3.Data) != "mp3-1mp3-2" || mp3.MIMEType != "audio/mpeg" {
+			t.Errorf("MP3 block = %+v", mp3)
+		}
+	})
+
+	t.Run("WAV container blocks stay separate", func(t *testing.T) {
+		agg := NewAssistantAggregator()
+		agg.Add(&AssistantChunk{
+			Content: Content{
+				&AudioBlock{Data: []byte("RIFF-1"), MIMEType: "audio/wav", Transcript: "one"},
+				&AudioBlock{Data: []byte("RIFF-2"), MIMEType: "audio/wav", Transcript: "two"},
+			},
+		})
+
+		msg := builtAssistant(t, agg)
+		if len(msg.Content) != 2 {
+			t.Fatalf("expected 2 separate WAV blocks, got %d", len(msg.Content))
+		}
+		if string(msg.Content[0].(*AudioBlock).Data) != "RIFF-1" || string(msg.Content[1].(*AudioBlock).Data) != "RIFF-2" {
+			t.Errorf("WAV blocks corrupted: %+v", msg.Content)
+		}
+	})
+}
+
+func TestAudioBlockJSONRoundTripWithIDAndTranscript(t *testing.T) {
+	orig := Content{
+		&AudioBlock{
+			ID:         "aud_123",
+			Data:       []byte("audio-bytes"),
+			MIMEType:   "audio/wav",
+			URL:        "https://example.com/clip.wav",
+			Transcript: "spoken text",
+			Extras:     map[string]any{"voice": "alloy"},
+		},
+	}
+
+	raw, err := json.Marshal(orig)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+
+	var decoded Content
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal failed: %v", err)
+	}
+	if len(decoded) != 1 {
+		t.Fatalf("decoded length = %d, want 1", len(decoded))
+	}
+	aud, ok := decoded[0].(*AudioBlock)
+	if !ok {
+		t.Fatalf("decoded[0] = %T, want *AudioBlock", decoded[0])
+	}
+	if aud.ID != "aud_123" || aud.Transcript != "spoken text" || aud.MIMEType != "audio/wav" || aud.URL != "https://example.com/clip.wav" {
+		t.Errorf("decoded AudioBlock mismatch: %+v", aud)
+	}
+	if string(aud.Data) != "audio-bytes" {
+		t.Errorf("decoded Data = %q, want audio-bytes", aud.Data)
+	}
+	if aud.Extras["voice"] != "alloy" {
+		t.Errorf("decoded Extras[voice] = %v, want alloy", aud.Extras["voice"])
+	}
+}

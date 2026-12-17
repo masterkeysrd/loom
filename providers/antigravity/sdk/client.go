@@ -227,7 +227,7 @@ func (c *Client) doLoadCodeAssist(ctx context.Context, token string) (string, in
 	if err != nil {
 		return "", 0, fmt.Errorf("antigravity: loadCodeAssist: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return "", resp.StatusCode, fmt.Errorf("antigravity: loadCodeAssist: %w", readAPIError(resp))
@@ -341,12 +341,12 @@ func (c *Client) StreamGenerateContent(
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		return nil, fmt.Errorf("antigravity: streamGenerateContent: %w", readAPIError(resp))
 	}
 
 	return func(yield func(*ResponseEnvelope, error) bool) {
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		scanner := bufio.NewScanner(resp.Body)
 		// Allocate a generous buffer for large JSON chunks (up to 10MB).
@@ -405,7 +405,7 @@ func (c *Client) FetchAvailableModels(ctx context.Context) ([]AvailableModel, er
 	if err != nil {
 		return nil, fmt.Errorf("antigravity: fetch models: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("antigravity: fetch models: %w", readAPIError(resp))
@@ -445,7 +445,7 @@ func (c *Client) RetrieveUserQuotaSummary(ctx context.Context) (*UserQuotaSummar
 	if err != nil {
 		return nil, fmt.Errorf("antigravity: retrieveUserQuotaSummary: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("antigravity: retrieveUserQuotaSummary: %w", readAPIError(resp))
@@ -486,7 +486,7 @@ func (c *Client) CountTokens(ctx context.Context, req CountTokensRequest) (*Coun
 	if err != nil {
 		return nil, fmt.Errorf("antigravity: post count tokens request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("antigravity: count tokens: %w", readAPIError(resp))

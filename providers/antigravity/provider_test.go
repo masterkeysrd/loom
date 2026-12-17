@@ -121,22 +121,22 @@ func TestProvider_Stream(t *testing.T) {
 
 		// Send chunk 1: text part
 		chunk1 := `{"response":{"candidates":[{"content":{"parts":[{"text":"Hello, "}]}}]}}`
-		fmt.Fprintf(w, "data: %s\n\n", chunk1)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk1)
 		flusher.Flush()
 
 		// Send chunk 2: thinking block
 		chunk2 := `{"response":{"candidates":[{"content":{"parts":[{"text":"Thinking hard...","thought":true}]}}]}}`
-		fmt.Fprintf(w, "data: %s\n\n", chunk2)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk2)
 		flusher.Flush()
 
 		// Send chunk 3: tool call
 		chunk3 := `{"response":{"candidates":[{"content":{"parts":[{"functionCall":{"id":"call_123","name":"get_weather","args":{"city":"SF"}}}]}}]}}`
-		fmt.Fprintf(w, "data: %s\n\n", chunk3)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk3)
 		flusher.Flush()
 
 		// Send chunk 4: finish reason + usage metrics
 		chunk4 := `{"response":{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"totalTokenCount":30,"cachedContentTokenCount":5,"thoughtsTokenCount":8}}}`
-		fmt.Fprintf(w, "data: %s\n\n", chunk4)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk4)
 		flusher.Flush()
 	}))
 	defer server.Close()
@@ -252,9 +252,9 @@ func newReplayTransportForTarget(t *testing.T, target string) *replayTransport {
 			if err != nil {
 				return nil, err
 			}
-			fmt.Fprintf(response, "data: %s\n\n", data)
+			_, _ = fmt.Fprintf(response, "data: %s\n\n", data)
 		}
-		fmt.Fprint(response, "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n")
+		_, _ = fmt.Fprint(response, "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n")
 		return response.Result(), nil
 	})}
 	p, err := NewProvider(&Config{
@@ -1375,7 +1375,7 @@ func TestCountTokens(t *testing.T) {
 			t.Errorf("expected 2 contents, got %d", len(env.Request.Contents))
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"totalTokens": 42}`)
+		_, _ = fmt.Fprintf(w, `{"totalTokens": 42}`)
 	}))
 	defer server.Close()
 
@@ -1566,7 +1566,7 @@ func TestUserAgent_DefaultAndOverrides(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&env)
 		gotBodyUA = env.UserAgent
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprintf(w, "data: {\"response\":{\"candidates\":[{\"finishReason\":\"STOP\"}]}}\n\n")
+		_, _ = fmt.Fprintf(w, "data: {\"response\":{\"candidates\":[{\"finishReason\":\"STOP\"}]}}\n\n")
 	}))
 	defer server.Close()
 
@@ -1575,7 +1575,10 @@ func TestUserAgent_DefaultAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StreamGenerateContent failed: %v", err)
 	}
-	for range stream {
+	for _, err := range stream {
+		if err != nil {
+			t.Fatalf("stream error: %v", err)
+		}
 	}
 	if gotHeaderUA != DefaultUserAgent || gotBodyUA != DefaultUserAgent {
 		t.Errorf("expected header/body UA %q, got header=%q body=%q", DefaultUserAgent, gotHeaderUA, gotBodyUA)
@@ -1660,7 +1663,7 @@ func TestLoadCodeAssist_CompanionProjectAndHeaders(t *testing.T) {
 			gotStreamProject = env.Project
 
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprintf(w, "data: {\"response\":{\"candidates\":[{\"finishReason\":\"STOP\"}]}}\n\n")
+			_, _ = fmt.Fprintf(w, "data: {\"response\":{\"candidates\":[{\"finishReason\":\"STOP\"}]}}\n\n")
 
 		default:
 			http.NotFound(w, r)
@@ -1688,7 +1691,10 @@ func TestLoadCodeAssist_CompanionProjectAndHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stream failed: %v", err)
 	}
-	for range stream {
+	for _, err := range stream {
+		if err != nil {
+			t.Fatalf("Stream chunk error: %v", err)
+		}
 	}
 
 	// Second stream with same token must NOT call loadCodeAssist again
@@ -1699,7 +1705,10 @@ func TestLoadCodeAssist_CompanionProjectAndHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stream 2 failed: %v", err)
 	}
-	for range stream2 {
+	for _, err := range stream2 {
+		if err != nil {
+			t.Fatalf("Stream 2 chunk error: %v", err)
+		}
 	}
 
 	if got := loadCalls.Load(); got != 1 {
@@ -1725,7 +1734,10 @@ func TestLoadCodeAssist_CompanionProjectAndHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stream 3 failed: %v", err)
 	}
-	for range stream3 {
+	for _, err := range stream3 {
+		if err != nil {
+			t.Fatalf("Stream 3 chunk error: %v", err)
+		}
 	}
 	if got := loadCalls.Load(); got != 2 {
 		t.Errorf("expected loadCodeAssist to be called once more on token change, got %d", got)
@@ -1751,7 +1763,10 @@ func TestLoadCodeAssist_CompanionProjectAndHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stream 4 failed: %v", err)
 	}
-	for range stream4 {
+	for _, err := range stream4 {
+		if err != nil {
+			t.Fatalf("Stream 4 chunk error: %v", err)
+		}
 	}
 	if got := loadCalls.Load(); got != 2 {
 		t.Errorf("expected explicit CompanionProject to skip loadCodeAssist, got %d total calls", got)
@@ -1805,7 +1820,7 @@ func TestResolveModel_ColdCacheAndNoEffortFallback(t *testing.T) {
 			seenThinkingLevels = append(seenThinkingLevels, lvl)
 
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprintf(w, "data: {\"response\":{\"candidates\":[{\"finishReason\":\"STOP\"}]}}\n\n")
+			_, _ = fmt.Fprintf(w, "data: {\"response\":{\"candidates\":[{\"finishReason\":\"STOP\"}]}}\n\n")
 
 		default:
 			http.NotFound(w, r)
@@ -1902,7 +1917,10 @@ func TestResolveModel_ColdCacheAndNoEffortFallback(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: Stream failed: %v", tc.name, err)
 		}
-		for range stream {
+		for _, err := range stream {
+			if err != nil {
+				t.Fatalf("%s: stream chunk error: %v", tc.name, err)
+			}
 		}
 		if seenModels[i] != tc.expectedModel {
 			t.Errorf("%s: expected resolved model %q, got %q", tc.name, tc.expectedModel, seenModels[i])
@@ -2115,7 +2133,7 @@ func TestSessionExtensionWiring(t *testing.T) {
 		rawEnvelopes = append(rawEnvelopes, raw)
 
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprintf(w, "data: {\"response\":{\"candidates\":[{\"finishReason\":\"STOP\"}]}}\n\n")
+		_, _ = fmt.Fprintf(w, "data: {\"response\":{\"candidates\":[{\"finishReason\":\"STOP\"}]}}\n\n")
 	}))
 	defer server.Close()
 
@@ -2143,7 +2161,10 @@ func TestSessionExtensionWiring(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stream 1 failed: %v", err)
 	}
-	for range s1 {
+	for _, err := range s1 {
+		if err != nil {
+			t.Fatalf("Stream 1 chunk error: %v", err)
+		}
 	}
 
 	// 2. Session attached by pointer
@@ -2160,7 +2181,10 @@ func TestSessionExtensionWiring(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stream 2 failed: %v", err)
 	}
-	for range s2 {
+	for _, err := range s2 {
+		if err != nil {
+			t.Fatalf("Stream 2 chunk error: %v", err)
+		}
 	}
 
 	// 3. No Session extension attached — both fields must be omitted
@@ -2171,7 +2195,10 @@ func TestSessionExtensionWiring(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stream 3 failed: %v", err)
 	}
-	for range s3 {
+	for _, err := range s3 {
+		if err != nil {
+			t.Fatalf("Stream 3 chunk error: %v", err)
+		}
 	}
 
 	if len(rawEnvelopes) != 3 {
@@ -2421,7 +2448,7 @@ func TestImageGeneration_StreamAndMultiTurnReplay(t *testing.T) {
 				},
 			}
 			data, _ := json.Marshal(resp)
-			fmt.Fprintf(w, "data: %s\n\n", data)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
 		default:
 			http.NotFound(w, r)
 		}
@@ -2488,7 +2515,10 @@ func TestImageGeneration_StreamAndMultiTurnReplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("turn 2 Stream failed: %v", err)
 	}
-	for range s2 {
+	for _, err := range s2 {
+		if err != nil {
+			t.Fatalf("turn 2 chunk err: %v", err)
+		}
 	}
 
 	if len(seenRequests) != 2 {
@@ -2587,7 +2617,7 @@ func TestAudioGeneration_StreamCoalesceAndMultiTurnReplay(t *testing.T) {
 			}
 			d1, _ := json.Marshal(chunk1)
 			d2, _ := json.Marshal(chunk2)
-			fmt.Fprintf(w, "data: %s\n\ndata: %s\n\n", d1, d2)
+			_, _ = fmt.Fprintf(w, "data: %s\n\ndata: %s\n\n", d1, d2)
 		default:
 			http.NotFound(w, r)
 		}
@@ -2658,7 +2688,10 @@ func TestAudioGeneration_StreamCoalesceAndMultiTurnReplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("turn 2 Stream failed: %v", err)
 	}
-	for range s2 {
+	for _, err := range s2 {
+		if err != nil {
+			t.Fatalf("turn 2 chunk err: %v", err)
+		}
 	}
 
 	if len(seenRequests) != 2 {

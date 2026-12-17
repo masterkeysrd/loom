@@ -67,7 +67,7 @@ func (t *signatureTracer) digest(s string) traceDigest {
 		return traceDigest{}
 	}
 	h := hmac.New(sha256.New, t.key[:])
-	io.WriteString(h, s)
+	_, _ = io.WriteString(h, s)
 	return shortDigest(h, len(s))
 }
 
@@ -180,7 +180,7 @@ func (r *signatureRequest) mapped(chunk message.AssistantChunk) {
 			t = &tracedThought{text: hmac.New(sha256.New, r.key[:])}
 			r.thoughts[index] = t
 		}
-		io.WriteString(t.text, b.Thinking)
+		_, _ = io.WriteString(t.text, b.Thinking)
 		t.size += len(b.Thinking)
 		if sig, ok := b.Extras[ThoughtSignatureKey].(string); ok {
 			t.signature = r.digest(sig)

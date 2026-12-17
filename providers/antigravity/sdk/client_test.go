@@ -56,7 +56,7 @@ func TestSDKRawProtocolSeparation(t *testing.T) {
 			seenModel = env.Model
 			seenPromptID = env.UserPromptID
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprintf(w, "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}}\n\n")
+			_, _ = fmt.Fprintf(w, "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}}\n\n")
 
 		case "/v1internal:countTokens":
 			_ = json.NewEncoder(w).Encode(sdk.CountTokensResponse{TotalTokens: 17})

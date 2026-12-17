@@ -112,11 +112,6 @@ func toChatRequest(request *llm.Request) (*api.ChatRequest, error) {
 	return &ollamaRequest, nil
 }
 
-// toAPIMessage converts a [message.Message] to the Ollama api.Message format.
-func toAPIMessage(msg message.Message) (api.Message, error) {
-	return toAPIMessageWithModel("", msg)
-}
-
 func toAPIMessageWithModel(model string, msg message.Message) (api.Message, error) {
 	if msg == nil {
 		return api.Message{}, fmt.Errorf("message cannot be nil")

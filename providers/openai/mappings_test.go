@@ -557,7 +557,7 @@ func TestChatCompletionsAudioStreamingRoundTrip(t *testing.T) {
 			t.Fatalf("unmarshal request body: %v", err)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, sse)
+		_, _ = fmt.Fprint(w, sse)
 	}))
 	defer server.Close()
 

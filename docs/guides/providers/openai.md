@@ -397,7 +397,7 @@ if first := resp.First(); first != nil {
 ### Provider Options (`loomopenai.ImageOptions`)
 
 Use `loomopenai.ImageOptions` with `WithExtension` or `image.Request.Extensions` for OpenAI-specific settings:
-* `Compression`, `Moderation`, `Complexity`, `InputFidelity` (edits only), `SafetyIdentifier`, `User`.
+* `Compression`, `Moderation`, `Complexity`, `InputFidelity` (edits only), `SafetyIdentifier`.
 * `FrameCount`, `FrameDurationMs` (animated GIF output).
 * `ResponseFormat` (`"b64_json"` or `"url"`) and `Style` (`"vivid"` or `"natural"`) for legacy `dall-e-*` models.
 

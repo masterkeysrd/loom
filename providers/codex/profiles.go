@@ -175,7 +175,7 @@ func (p *Provider) fetchModels(ctx context.Context) ([]accountModel, error) {
 	if err != nil {
 		return nil, fmt.Errorf("codex: list models: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("codex: list models: HTTP %d", resp.StatusCode)
 	}

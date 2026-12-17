@@ -389,7 +389,10 @@ func TestValidateModalityAndCapability_StreamProfileAndWireChecks(t *testing.T) 
 	if err != nil {
 		t.Fatalf("expected cold/unlisted model with valid wire media to pass through, got: %v", err)
 	}
-	for range stream {
+	for _, err := range stream {
+		if err != nil {
+			t.Fatalf("stream error: %v", err)
+		}
 	}
 	if fetchModelsCalls.Load() != 0 {
 		t.Fatalf("expected 0 fetchAvailableModels calls on cold profile cache, got %d", fetchModelsCalls.Load())
@@ -458,7 +461,10 @@ func TestValidateModalityAndCapability_StreamProfileAndWireChecks(t *testing.T) 
 	if err != nil {
 		t.Fatalf("expected minimal override to pass through, got: %v", err)
 	}
-	for range streamMin {
+	for _, err := range streamMin {
+		if err != nil {
+			t.Fatalf("streamMin error: %v", err)
+		}
 	}
 
 	if streamCalls.Load() != 2 {
@@ -492,7 +498,10 @@ func TestValidateModalityAndCapability_StreamProfileAndWireChecks(t *testing.T) 
 	if err != nil {
 		t.Fatalf("expected image on synced model via alias to succeed, got: %v", err)
 	}
-	for range streamImg {
+	for _, err := range streamImg {
+		if err != nil {
+			t.Fatalf("streamImg error: %v", err)
+		}
 	}
 
 	// Video rejected on gemini-3.8-flash (and via alias "fast")
@@ -516,7 +525,10 @@ func TestValidateModalityAndCapability_StreamProfileAndWireChecks(t *testing.T) 
 	if err != nil {
 		t.Fatalf("expected unlisted model to bypass profile check and pass wire video, got: %v", err)
 	}
-	for range streamUnlisted {
+	for _, err := range streamUnlisted {
+		if err != nil {
+			t.Fatalf("streamUnlisted error: %v", err)
+		}
 	}
 
 	// Wire-level rejection in Stream also wraps profile.ErrUnsupportedModality.

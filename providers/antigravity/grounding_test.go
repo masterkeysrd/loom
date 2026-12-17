@@ -60,7 +60,7 @@ func TestStreamGrounding(t *testing.T) {
 				t.Errorf("encode candidate: %v", err)
 				return
 			}
-			fmt.Fprintf(w, "data: {\"candidates\":[%s]}\n\n", data)
+			_, _ = fmt.Fprintf(w, "data: {\"candidates\":[%s]}\n\n", data)
 		}
 	}))
 	defer srv.Close()

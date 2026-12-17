@@ -31,7 +31,7 @@ func TestStreamToolSchema(t *testing.T) {
 				}
 			}
 			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				defer r.Body.Close()
+				defer func() { _ = r.Body.Close() }()
 				if r.URL.Path != "/v1internal:streamGenerateContent" {
 					return nil, fmt.Errorf("unexpected request: %s", r.URL.Path)
 				}
@@ -40,7 +40,7 @@ func TestStreamToolSchema(t *testing.T) {
 				}
 				rec := httptest.NewRecorder()
 				rec.Header().Set("Content-Type", "text/event-stream")
-				fmt.Fprint(rec, "data: {\"response\":{\"candidates\":[{\"finishReason\":\"STOP\"}]}}\n\n")
+				_, _ = fmt.Fprint(rec, "data: {\"response\":{\"candidates\":[{\"finishReason\":\"STOP\"}]}}\n\n")
 				return rec.Result(), nil
 			})}
 			p, err := NewProvider(&Config{

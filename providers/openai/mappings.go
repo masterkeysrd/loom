@@ -393,10 +393,6 @@ func toAssistantMessageParamWithModel(model string, m *message.Assistant) (opena
 	return assistantMsg, nil
 }
 
-func toToolString(m *message.Tool) (string, error) {
-	return toToolStringWithModel("", m)
-}
-
 func toToolStringWithModel(model string, m *message.Tool) (string, error) {
 	if len(m.Content) > 0 {
 		if err := validateNoMediaBlocks(model, "tool messages", m.Content); err != nil {

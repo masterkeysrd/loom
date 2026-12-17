@@ -121,10 +121,6 @@ func (p *Provider) validateEmbeddingRequestProfile(request *embedding.Request) e
 	return nil
 }
 
-func extractOpenAIText(in embedding.Input) (string, error) {
-	return extractOpenAITextWithModel("", in)
-}
-
 func extractOpenAITextWithModel(model string, in embedding.Input) (string, error) {
 	var parts []string
 	if in.Text != "" {

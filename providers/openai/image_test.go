@@ -149,7 +149,6 @@ func TestProvider_GenerateImages_GenerateRoundTrip(t *testing.T) {
 				ResponseFormat:   "b64_json",
 				Style:            "vivid",
 				SafetyIdentifier: "safety-hash-1",
-				User:             "user-legacy-1",
 				FrameCount:       &frameCount,
 				FrameDurationMs:  &frameDurationMs,
 			},
@@ -176,7 +175,6 @@ func TestProvider_GenerateImages_GenerateRoundTrip(t *testing.T) {
 		"response_format":    "b64_json",
 		"style":              "vivid",
 		"safety_identifier":  "safety-hash-1",
-		"user":               "user-legacy-1",
 		"frame_count":        float64(6),
 		"frame_duration_ms":  float64(150),
 	}
@@ -421,7 +419,6 @@ func TestProvider_GenerateImages_EditSingleAndMask(t *testing.T) {
 				InputFidelity:    "high",
 				Complexity:       "medium",
 				SafetyIdentifier: "safety-2",
-				User:             "user-2",
 			},
 		},
 	})
@@ -444,7 +441,6 @@ func TestProvider_GenerateImages_EditSingleAndMask(t *testing.T) {
 		"input_fidelity":     "high",
 		"complexity":         "medium",
 		"safety_identifier":  "safety-2",
-		"user":               "user-2",
 	}
 	for k, want := range wantFields {
 		if vals := gotFields[k]; len(vals) != 1 || vals[0] != want {

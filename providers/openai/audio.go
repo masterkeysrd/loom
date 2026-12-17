@@ -112,7 +112,7 @@ func (p *Provider) SynthesizeSpeech(ctx context.Context, req *audio.SpeechReques
 
 func streamSpeechRaw(body io.ReadCloser, mimeType string) audio.SpeechStream {
 	return func(yield func(audio.SpeechChunk, error) bool) {
-		defer body.Close()
+		defer func() { _ = body.Close() }()
 
 		buf := make([]byte, 16*1024)
 		for {
@@ -144,7 +144,7 @@ func streamSpeechRaw(body io.ReadCloser, mimeType string) audio.SpeechStream {
 
 func streamSpeechSSE(body io.ReadCloser, mimeType string) audio.SpeechStream {
 	return func(yield func(audio.SpeechChunk, error) bool) {
-		defer body.Close()
+		defer func() { _ = body.Close() }()
 
 		reader := bufio.NewReader(body)
 		for {
@@ -358,7 +358,7 @@ func (p *Provider) TranscribeAudio(ctx context.Context, req *audio.Transcription
 	}
 
 	return func(yield func(audio.TranscriptionChunk, error) bool) {
-		defer txStream.Close()
+		defer func() { _ = txStream.Close() }()
 
 		var sawDelta bool
 		for txStream.Next() {

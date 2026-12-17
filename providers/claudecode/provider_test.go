@@ -2257,7 +2257,7 @@ func TestSpawnedStdioEnvIsolationAndNormalization(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewDefaultProvider: %v", err)
 		}
-		defer p.Close()
+		defer func() { _ = p.Close() }()
 
 		if p.proxy.runtime.Path != "/custom/host/claude" {
 			t.Fatalf("runtime.Path = %q, want /custom/host/claude", p.proxy.runtime.Path)
@@ -2294,7 +2294,7 @@ func TestSpawnedStdioEnvIsolationAndNormalization(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewProvider: %v", err)
 		}
-		defer p.Close()
+		defer func() { _ = p.Close() }()
 
 		if p.proxy.runtime.Env == nil {
 			t.Fatal("expected empty non-nil Env to remain non-nil after normalizeConfig")
@@ -2365,7 +2365,7 @@ func TestSpawnedStdioEnvIsolationAndNormalization(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewProvider p2: %v", err)
 		}
-		defer p2.Close()
+		defer func() { _ = p2.Close() }()
 
 		env2 := p2.proxy.buildEnv()
 		cfgDirCount := 0
@@ -2388,7 +2388,7 @@ func TestSpawnedStdioEnvIsolationAndNormalization(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewProvider: %v", err)
 		}
-		defer p.Close()
+		defer func() { _ = p.Close() }()
 		if p.proxy.runtime.Path == "" {
 			t.Fatal("expected default runtime path for typed nil *SpawnedStdio")
 		}
@@ -2417,7 +2417,7 @@ func TestSpawnedStdioAuthSyncDecoupling(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewProvider: %v", err)
 		}
-		defer p.Close()
+		defer func() { _ = p.Close() }()
 
 		if _, err := os.Stat(filepath.Join(p.proxy.configDir, ".credentials.json")); !os.IsNotExist(err) {
 			t.Fatalf("expected host ~/.claude/.credentials.json NOT to be synced when Env != nil, err=%v", err)
@@ -2443,7 +2443,7 @@ func TestSpawnedStdioAuthSyncDecoupling(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewProvider p1: %v", err)
 		}
-		defer p1.Close()
+		defer func() { _ = p1.Close() }()
 
 		if _, err := os.Stat(filepath.Join(p1.proxy.configDir, ".credentials.json")); err != nil {
 			t.Fatalf("expected .credentials.json to sync despite host env tokens: %v", err)
@@ -2462,7 +2462,7 @@ func TestSpawnedStdioAuthSyncDecoupling(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewProvider p2: %v", err)
 		}
-		defer p2.Close()
+		defer func() { _ = p2.Close() }()
 
 		if _, err := os.Stat(filepath.Join(p2.proxy.configDir, ".credentials.json")); !os.IsNotExist(err) {
 			t.Fatalf("expected .credentials.json NOT to sync when child Env sets ANTHROPIC_API_KEY, err=%v", err)
@@ -2502,7 +2502,7 @@ func TestProviderScrubbedEnvEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewDefaultProvider: %v", err)
 	}
-	defer p.Close()
+	defer func() { _ = p.Close() }()
 
 	assertScrubbedChildEnv := func(t *testing.T, phase string) {
 		t.Helper()

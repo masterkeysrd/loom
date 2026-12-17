@@ -119,8 +119,8 @@ func TestStreamAPIError(t *testing.T) {
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-Request-ID", "req-42")
-		fmt.Fprintf(w, "event: error\ndata: %s\n\n", eventData.String())
-		io.WriteString(w, "data: {}\n\n")
+		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", eventData.String())
+		_, _ = io.WriteString(w, "data: {}\n\n")
 	}))
 	defer server.Close()
 
@@ -169,7 +169,7 @@ func TestAPIErrorPreservesBodyReadError(t *testing.T) {
 		Body:       io.NopCloser(iotest.ErrReader(context.DeadlineExceeded)),
 	}
 	err := readAPIError(resp)
-	requireAPIError(t, err)
+	_ = requireAPIError(t, err)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("body read error = %v, want context.DeadlineExceeded", err)
 	}

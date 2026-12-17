@@ -292,7 +292,7 @@ func TestModelsAndUnsupportedTools(t *testing.T) {
 		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer token" {
 			t.Errorf("unexpected model request path or credential: %s", r.URL.Path)
 		}
-		fmt.Fprint(w, `{"models":[{"slug":"x","display_name":"X","visibility":"list"},{"slug":"y","visibility":"hidden"}]}`)
+		_, _ = fmt.Fprint(w, `{"models":[{"slug":"x","display_name":"X","visibility":"list"},{"slug":"y","visibility":"hidden"}]}`)
 	}))
 	defer server.Close()
 	p, err := NewProvider(auth.StaticTokenSource("token"), server.Client())
@@ -452,7 +452,7 @@ func TestImageGenerationAndReplay(t *testing.T) {
 }
 
 func writeEvent(w http.ResponseWriter, data string) {
-	fmt.Fprintf(w, "data: %s\n\n", data)
+	_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
 }
 
 func TestSessionHeader(t *testing.T) {

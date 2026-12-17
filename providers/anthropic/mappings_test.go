@@ -170,9 +170,14 @@ func TestToContentBlocksParamsMultimodal(t *testing.T) {
 	}
 
 	// Marshal to check JSON structure
-	data, _ := json.Marshal(blocks)
+	data, err := json.Marshal(blocks)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
 	var got []map[string]any
-	json.Unmarshal(data, &got)
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("json.Unmarshal failed: %v", err)
+	}
 
 	if got[0]["type"] != "text" {
 		t.Errorf("expected block 0 to be text, got %v", got[0]["type"])
@@ -593,7 +598,10 @@ func TestToMessageNewParams_MidConversationToolAddition(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stream: %v", err)
 	}
-	for range streamRes {
+	for _, err := range streamRes {
+		if err != nil {
+			t.Fatalf("stream error: %v", err)
+		}
 	}
 	if !strings.Contains(capturedBetaHeader, string(anthropic.AnthropicBetaInlineTools2026_09_15)) {
 		t.Errorf("expected anthropic-beta header %q, got %q", anthropic.AnthropicBetaInlineTools2026_09_15, capturedBetaHeader)
@@ -1994,7 +2002,10 @@ func TestStream_ProfileAndWireValidation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected success without tools, got %v", err)
 		}
-		for range streamRes {
+		for _, err := range streamRes {
+			if err != nil {
+				t.Fatalf("stream error: %v", err)
+			}
 		}
 		if !called {
 			t.Fatal("expected HTTP transport to be called")
@@ -2024,7 +2035,10 @@ func TestStream_ProfileAndWireValidation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected unknown model pass-through to succeed, got %v", err)
 		}
-		for range streamRes {
+		for _, err := range streamRes {
+			if err != nil {
+				t.Fatalf("stream error: %v", err)
+			}
 		}
 		if !called {
 			t.Fatal("expected HTTP transport to be called")

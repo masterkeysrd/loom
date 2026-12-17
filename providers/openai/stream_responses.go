@@ -58,7 +58,7 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 
 	return func(yield func(message.AssistantChunk, error) bool) {
 		respStream := client.NewStreaming(ctx, params)
-		defer respStream.Close()
+		defer func() { _ = respStream.Close() }()
 		textStream := responseTextStream{send: yield}
 
 		type toolInfo struct {
@@ -80,7 +80,8 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 				}
 
 			case "response.output_item.added":
-				if event.Item.Type == "function_call" {
+				switch event.Item.Type {
+				case "function_call":
 					info := &toolInfo{
 						index:  int(event.OutputIndex),
 						callID: event.Item.CallID,
@@ -88,7 +89,7 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 					}
 					toolCallsMap[event.Item.ID] = info
 					toolCallsByIndex[event.OutputIndex] = info
-				} else if event.Item.Type == "image_generation_call" {
+				case "image_generation_call":
 					if !imageGenCallsEmitted[event.Item.ID] {
 						chunk := message.AssistantChunk{
 							BaseChunk: message.BaseChunk{ID: textStream.id},

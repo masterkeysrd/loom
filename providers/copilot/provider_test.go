@@ -62,7 +62,7 @@ func runMockCopilotCLI() {
 		if err != nil {
 			return
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		_, _ = fmt.Fprintln(f, line)
 	}
 

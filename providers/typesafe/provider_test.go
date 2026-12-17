@@ -476,7 +476,7 @@ func TestEvaluateGzipCompression(t *testing.T) {
 				http.Error(w, fmt.Sprintf("gzip error: %v", err), http.StatusBadRequest)
 				return
 			}
-			defer gzReader.Close()
+			defer func() { _ = gzReader.Close() }()
 			bodyReader = gzReader
 		}
 

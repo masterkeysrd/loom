@@ -36,7 +36,6 @@ type ImageOptions struct {
 	ResponseFormat   string `json:"response_format,omitempty"` // "b64_json" or "url" (for dall-e models)
 	Style            string `json:"style,omitempty"`           // "vivid" or "natural" (dall-e-3)
 	SafetyIdentifier string `json:"safety_identifier,omitempty"`
-	User             string `json:"user,omitempty"`
 	FrameCount       *int   `json:"frame_count,omitempty"`
 	FrameDurationMs  *int   `json:"frame_duration_ms,omitempty"`
 }
@@ -218,9 +217,6 @@ func toImageGenerateParams(req *image.Request, opts ImageOptions) openai.ImageGe
 	if opts.SafetyIdentifier != "" {
 		params.SafetyIdentifier = openai.String(opts.SafetyIdentifier)
 	}
-	if opts.User != "" {
-		params.User = openai.String(opts.User)
-	}
 	if opts.FrameCount != nil {
 		params.FrameCount = openai.Int(int64(*opts.FrameCount))
 	}
@@ -290,9 +286,6 @@ func toImageEditParams(req *image.Request, opts ImageOptions) openai.ImageEditPa
 	}
 	if opts.SafetyIdentifier != "" {
 		params.SafetyIdentifier = openai.String(opts.SafetyIdentifier)
-	}
-	if opts.User != "" {
-		params.User = openai.String(opts.User)
 	}
 	if opts.FrameCount != nil {
 		params.FrameCount = openai.Int(int64(*opts.FrameCount))

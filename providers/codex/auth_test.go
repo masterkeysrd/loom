@@ -37,12 +37,12 @@ func TestLoginAndRefresh(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
-			json.NewEncoder(w).Encode(map[string]any{
+			_ = json.NewEncoder(w).Encode(map[string]any{
 				"issuer": base, "jwks_uri": base + "/keys",
 				"id_token_signing_alg_values_supported": []string{"RS256"},
 			})
 		case "/keys":
-			json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
+			_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
 				"kty": "RSA", "alg": "RS256", "kid": "test",
 				"n": base64.RawURLEncoding.EncodeToString(privateKey.N.Bytes()),
 				"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(privateKey.E)).Bytes()),
@@ -65,7 +65,7 @@ func TestLoginAndRefresh(t *testing.T) {
 					base64.RawURLEncoding.EncodeToString(sum[:]) != authURL.Get("code_challenge") {
 					t.Errorf("invalid code exchange: %v", r.Form)
 				}
-				json.NewEncoder(w).Encode(tokenResponse{
+				_ = json.NewEncoder(w).Encode(tokenResponse{
 					AccessToken: "first", RefreshToken: "initial-refresh", TokenType: "Bearer",
 					ExpiresIn: 3600, Scope: "openid " + directScope,
 					IDToken: signIDToken(t, privateKey, map[string]any{
@@ -78,7 +78,7 @@ func TestLoginAndRefresh(t *testing.T) {
 				if r.Form.Get("refresh_token") != "initial-refresh" || r.Form.Has("scope") {
 					t.Errorf("invalid refresh form: %v", r.Form)
 				}
-				json.NewEncoder(w).Encode(tokenResponse{
+				_ = json.NewEncoder(w).Encode(tokenResponse{
 					AccessToken: "second", RefreshToken: "rotated", TokenType: "Bearer", ExpiresIn: 3600, Scope: directScope,
 				})
 			default:
@@ -111,7 +111,7 @@ func TestLoginAndRefresh(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			return fmt.Errorf("callback returned HTTP %d", resp.StatusCode)
 		}

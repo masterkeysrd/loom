@@ -228,7 +228,7 @@ func exchangeToken(ctx context.Context, authIssuer, clientID string, form url.Va
 	if err != nil {
 		return tokenResponse{}, fmt.Errorf("codex: request token exchange: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var token tokenResponse
 	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&token)
 	if resp.StatusCode != http.StatusOK {

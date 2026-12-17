@@ -436,3 +436,66 @@ for _, aud := range resp.Audio() {
 ### Multi-Turn Replay (`audio.id`)
 
 When continuing a spoken conversation, append the assistant response (`resp`) back into `history`. Loom sends the assistant turn's `AudioBlock.ID` as `audio: {"id": "<audio_id>"}` on `/v1/chat/completions` so OpenAI can reference the prior spoken turn without re-uploading raw audio bytes (note that OpenAI expires server-side audio IDs at the Unix timestamp stored in `AudioBlock.Extras[loomopenai.AudioExpiresAtKey]`).
+
+## 11. Dedicated Speech Synthesis & Audio Transcription 🎙️
+
+`loomopenai.Provider` natively implements [`audio.SpeechProvider`](../audio.md) (`/v1/audio/speech`) and [`audio.TranscriptionProvider`](../audio.md) (`/v1/audio/transcriptions`). See the [Audio guide](../audio.md) for portable model configuration, streaming, and tool adapters.
+
+### Speech Synthesis (`audio.NewSpeechModel`)
+
+```go
+speechModel, err := audio.NewSpeechModel(provider, "gpt-4o-mini-tts", &audio.SpeechModelConfig{
+    Output: audio.SpeechOutputConfig{
+        Voice:  "coral",
+        Format: "mp3", // mp3, opus, aac, flac, wav, pcm (or MIME types like "audio/wav")
+    },
+})
+if err != nil {
+    log.Fatal(err)
+}
+
+// Optional OpenAI-specific speech settings
+speechModel = speechModel.WithExtension(loomopenai.SpeechOptions{
+    StreamFormat: "sse", // "audio" (default) or "sse" (emits token usage metrics)
+    // VoiceID: "voice_1234", // custom voice ID instead of built-in Voice
+})
+
+resp, err := speechModel.Invoke(ctx, &audio.SpeechRequest{
+    Input: audio.SpeechInput{
+        Text:         "Welcome to Loom.",
+        Instructions: "Speak clearly at a steady pace.",
+    },
+})
+if err != nil {
+    log.Fatal(err)
+}
+_ = os.WriteFile("speech.mp3", resp.Data, 0o644)
+```
+
+### Audio Transcription (`audio.NewTranscriptionModel`)
+
+```go
+txModel, err := audio.NewTranscriptionModel(provider, "gpt-transcribe", nil)
+if err != nil {
+    log.Fatal(err)
+}
+
+txModel = txModel.WithExtension(loomopenai.TranscriptionOptions{
+    ChunkingStrategy: "auto",
+    Languages:        []string{"en"},
+    Keywords:         []string{"Loom"},
+    Include:          []string{"logprobs"},
+})
+
+audioBytes, _ := os.ReadFile("recording.wav")
+txResp, err := txModel.Invoke(ctx, audio.Clip(audioBytes, "audio/wav"))
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(txResp.Text)
+```
+
+* Streaming transcription (`transcript.text.delta`, `transcript.text.segment`, `transcript.text.done`) is used by default for `gpt-transcribe`, `gpt-4o-transcribe`, and `gpt-4o-mini-transcribe`.
+* Non-streaming transcription is automatically selected for `whisper-1`, timestamped requests (`Timestamps` -> `verbose_json`), speaker diarization (`Diarize: true` -> `diarized_json`, optionally with `KnownSpeakerNames` / `KnownSpeakerReferences`), and explicit `ResponseFormat` values (`"verbose_json"`, `"diarized_json"`, `"text"`, `"srt"`, `"vtt"`).
+* Direct `/v1/audio/translations` (`Config.Translate = true`) is not supported because the endpoint is deprecated; use `audio.TranscriptionFromLLM` for audio translation.
+* Calls automatically record OpenTelemetry client spans decorated with `openai.api.type` (`"audio.speech"`, `"audio.transcriptions.stream"`, or `"audio.transcriptions"`).

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -37,9 +38,10 @@ type Options struct {
 	SystemPrompt string
 	Prompt       string // When non-empty, executes one turn and exits; otherwise starts an interactive REPL.
 	Tools        []*tool.Tool
-	SkipBind     bool // Skip model.BindTools(Tools...) if caller already bound tools before Run.
-	Stream       bool // Stream thinking and text deltas live using model.Stream instead of model.Invoke.
+	SkipBind     bool   // Skip model.BindTools(Tools...) if caller already bound tools before Run.
+	Stream       bool   // Stream thinking and text deltas live using model.Stream instead of model.Invoke.
 	GraphName    string
+	ImageDir     string // Optional directory for saving generated assistant images (defaults to "./out" when an image is saved).
 
 	// WrapTurnCtx optionally wraps each turn's context (e.g. to start a telemetry span)
 	// and returns a cleanup function invoked after the turn completes.
@@ -96,6 +98,11 @@ func Run(ctx context.Context, model *llm.Model, opts Options) error {
 	}
 
 	var nextCallOpts []llm.CallOption
+	imageDir := opts.ImageDir
+	if imageDir == "" {
+		imageDir = "./out"
+	}
+	var imageCounter int
 
 	builder := graph.New[AgentState]()
 	builder.AddNode("Agent", graph.NodeFunc(func(ctx context.Context, state AgentState) (graph.Command[AgentState], error) {
@@ -112,6 +119,7 @@ func Run(ctx context.Context, model *llm.Model, opts Options) error {
 		if err != nil {
 			return nil, err
 		}
+		saveAssistantImages(imageDir, &imageCounter, resp)
 
 		return graph.Update[AgentState](func(s AgentState) AgentState {
 			s.Messages = append(s.Messages, resp)
@@ -343,6 +351,24 @@ func printServerToolBlocks(blocks message.Content) {
 		case *message.ServerToolCall:
 			fmt.Printf("\n[Server Tool Call: %s (id: %s) args: %v]\n", b.Name, b.ID, b.Args)
 		case *message.ServerToolResult:
+			if b.Partial {
+				printedPreview := false
+				for _, sub := range b.Content {
+					if img, ok := sub.(*message.ImageBlock); ok && img != nil {
+						idx := extraInt(img.Extras, "openai.partial_image_index")
+						mime := img.MIMEType
+						if mime == "" {
+							mime = "unknown"
+						}
+						fmt.Printf("\n[Image preview #%d: %s (%d bytes)]\n", idx, mime, len(img.Data))
+						printedPreview = true
+					}
+				}
+				if !printedPreview {
+					fmt.Printf("\n[Server Tool Progress: %s (id: %s)]\n", b.Name, b.ToolCallID)
+				}
+				continue
+			}
 			fmt.Printf("\n[Server Tool Result: %s (id: %s) is_error: %v]\n", b.Name, b.ToolCallID, b.IsError)
 			for _, sub := range b.Content {
 				if ref, ok := sub.(*message.ToolReferenceBlock); ok {
@@ -350,6 +376,102 @@ func printServerToolBlocks(blocks message.Content) {
 				}
 			}
 		}
+	}
+}
+
+func saveAssistantImages(dir string, counter *int, resp *message.Assistant) {
+	if resp == nil {
+		return
+	}
+	imgs := resp.Images()
+	if len(imgs) == 0 {
+		return
+	}
+	if dir == "" {
+		dir = "./out"
+	}
+	for _, img := range imgs {
+		if img == nil {
+			continue
+		}
+		if thought, ok := img.Extras["thought"].(bool); ok && thought {
+			mime := img.MIMEType
+			if mime == "" {
+				mime = "unknown"
+			}
+			fmt.Printf("\n[Thought image skipped: %s (%d bytes)]\n", mime, len(img.Data))
+			continue
+		}
+		if len(img.Data) > 0 {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				fmt.Printf("\n[Failed to create image directory %s: %v]\n", dir, err)
+				continue
+			}
+			*counter++
+			ext := extFromMIME(img.MIMEType)
+			outPath := filepath.Join(dir, fmt.Sprintf("image_%03d%s", *counter, ext))
+			if err := os.WriteFile(outPath, img.Data, 0o644); err != nil {
+				fmt.Printf("\n[Failed to save image %s: %v]\n", outPath, err)
+				continue
+			}
+			mime := img.MIMEType
+			if mime == "" {
+				mime = "application/octet-stream"
+			}
+			fmt.Printf("\n[Saved image: %s (%s, %d bytes)]\n", outPath, mime, len(img.Data))
+		} else if img.URL != "" {
+			mime := img.MIMEType
+			if mime == "" {
+				mime = "unknown"
+			}
+			fmt.Printf("\n[Generated image URL: %s (%s)]\n", img.URL, mime)
+		}
+	}
+	for _, res := range resp.ServerToolResults() {
+		if res.Name != "image_generation" {
+			continue
+		}
+		if out, ok := res.Output.(map[string]any); ok {
+			if rp, ok := out["revised_prompt"].(string); ok && rp != "" {
+				fmt.Printf("[Revised prompt: %s]\n", rp)
+			}
+		}
+	}
+}
+
+func extFromMIME(mimeType string) string {
+	base := strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0]))
+	switch base {
+	case "image/png":
+		return ".png"
+	case "image/jpeg", "image/jpg":
+		return ".jpg"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	case "image/svg+xml":
+		return ".svg"
+	default:
+		return ".bin"
+	}
+}
+
+func extraInt(extras map[string]any, key string) int {
+	if extras == nil {
+		return 0
+	}
+	switch v := extras[key].(type) {
+	case int:
+		return v
+	case int32:
+		return int(v)
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	default:
+		return 0
 	}
 }
 

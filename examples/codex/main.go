@@ -14,19 +14,21 @@ import (
 	"github.com/masterkeysrd/loom/examples/internal/agentrepl"
 	"github.com/masterkeysrd/loom/llm"
 	loomcodex "github.com/masterkeysrd/loom/providers/codex"
+	loomopenai "github.com/masterkeysrd/loom/providers/openai"
 	"github.com/masterkeysrd/loom/tool"
 )
 
 func main() {
 	login := flag.Bool("login", false, "Register or reauthorize this example in your browser")
 	list := flag.Bool("list-models", false, "List model IDs available to the signed-in account")
+	image := flag.Bool("image", false, "Enable OpenAI's hosted image_generation server tool (depends on account/model policy)")
 	id := flag.String("model", os.Getenv("CODEX_MODEL"), "Model ID (defaults to CODEX_MODEL or the first visible account model)")
 	prompt := flag.String("prompt", "", "Run one prompt (omit for interactive chat)")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := run(ctx, *login, *list, *id, *prompt); err != nil {
+	if err := runWithOptions(ctx, *login, *list, *image, *id, *prompt); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -38,6 +40,10 @@ type savedSession struct {
 }
 
 func run(ctx context.Context, login, list bool, id, prompt string) error {
+	return runWithOptions(ctx, login, list, false, id, prompt)
+}
+
+func runWithOptions(ctx context.Context, login, list, image bool, id, prompt string) error {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return err
@@ -107,6 +113,9 @@ func run(ctx context.Context, login, list bool, id, prompt string) error {
 	model, err := llm.NewModel(provider, id, nil)
 	if err != nil {
 		return err
+	}
+	if image {
+		model = model.WithExtension(loomopenai.WithImageGeneration())
 	}
 	shellTool, err := agentrepl.NewShellTool()
 	if err != nil {

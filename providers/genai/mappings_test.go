@@ -1230,3 +1230,103 @@ func TestProfileValidation_StreamAndCreateCache(t *testing.T) {
 		}
 	})
 }
+
+func TestToGenerateContentArgs_CacheControlAndServiceTier(t *testing.T) {
+	t.Run("value extensions", func(t *testing.T) {
+		req := &llm.Request{
+			Model:    "gemini-2.5-flash",
+			Messages: message.MessageList{message.NewUser(&message.TextBlock{Text: "hi"})},
+			Extensions: map[string]llm.Extension{
+				ContextCache{}.ExtensionID(): ContextCache{ID: "cachedContents/abc"},
+				CacheControl{}.ExtensionID(): CacheControl{Mode: genai.RequestCacheControlModeOff},
+				ServiceTier{}.ExtensionID():  ServiceTier{Tier: genai.ServiceTierFlex},
+			},
+		}
+
+		_, cfg, err := toGenerateContentArgs(req)
+		if err != nil {
+			t.Fatalf("toGenerateContentArgs failed: %v", err)
+		}
+		if cfg.CachedContent != "cachedContents/abc" {
+			t.Errorf("CachedContent = %q, want %q", cfg.CachedContent, "cachedContents/abc")
+		}
+		if cfg.CacheControl == nil || cfg.CacheControl.Mode != genai.RequestCacheControlModeOff {
+			t.Errorf("CacheControl = %+v, want Mode=%q", cfg.CacheControl, genai.RequestCacheControlModeOff)
+		}
+		if cfg.ServiceTier != genai.ServiceTierFlex {
+			t.Errorf("ServiceTier = %q, want %q", cfg.ServiceTier, genai.ServiceTierFlex)
+		}
+	})
+
+	t.Run("pointer extensions", func(t *testing.T) {
+		req := &llm.Request{
+			Model:    "gemini-2.5-flash",
+			Messages: message.MessageList{message.NewUser(&message.TextBlock{Text: "hi"})},
+			Extensions: map[string]llm.Extension{
+				ContextCache{}.ExtensionID(): &ContextCache{ID: "cachedContents/ptr"},
+				CacheControl{}.ExtensionID(): &CacheControl{Mode: genai.RequestCacheControlModeOff},
+				ServiceTier{}.ExtensionID():  &ServiceTier{Tier: genai.ServiceTierPriority},
+			},
+		}
+
+		_, cfg, err := toGenerateContentArgs(req)
+		if err != nil {
+			t.Fatalf("toGenerateContentArgs failed: %v", err)
+		}
+		if cfg.CachedContent != "cachedContents/ptr" {
+			t.Errorf("CachedContent = %q, want %q", cfg.CachedContent, "cachedContents/ptr")
+		}
+		if cfg.CacheControl == nil || cfg.CacheControl.Mode != genai.RequestCacheControlModeOff {
+			t.Errorf("CacheControl = %+v, want Mode=%q", cfg.CacheControl, genai.RequestCacheControlModeOff)
+		}
+		if cfg.ServiceTier != genai.ServiceTierPriority {
+			t.Errorf("ServiceTier = %q, want %q", cfg.ServiceTier, genai.ServiceTierPriority)
+		}
+	})
+}
+
+func TestToAssistantChunk_FinishMessageAndServiceTier(t *testing.T) {
+	resp := &genai.GenerateContentResponse{
+		Candidates: []*genai.Candidate{{
+			Content:       &genai.Content{Parts: []*genai.Part{{Text: "done"}}},
+			FinishReason:  genai.FinishReasonStop,
+			FinishMessage: "completed within policy",
+		}},
+		UsageMetadata: &genai.GenerateContentResponseUsageMetadata{
+			PromptTokenCount:     10,
+			CandidatesTokenCount: 5,
+			TotalTokenCount:      15,
+			ServiceTier:          genai.ServiceTierFlex,
+		},
+	}
+
+	chunk, err := toAssistantChunk(resp)
+	if err != nil {
+		t.Fatalf("toAssistantChunk failed: %v", err)
+	}
+	if chunk.Metadata["finish_message"] != "completed within policy" {
+		t.Errorf("finish_message = %v, want %q", chunk.Metadata["finish_message"], "completed within policy")
+	}
+	if chunk.Metadata["service_tier"] != string(genai.ServiceTierFlex) {
+		t.Errorf("service_tier = %v, want %q", chunk.Metadata["service_tier"], genai.ServiceTierFlex)
+	}
+}
+
+func TestToModelParts_StandaloneThoughtSignaturePreserved(t *testing.T) {
+	sigBytes := []byte("standalone-sig")
+	sig := encodeThoughtSignature(sigBytes)
+	content := message.Content{
+		&message.ThinkingBlock{Thinking: "", Extras: map[string]any{ThoughtSignatureKey: sig}},
+	}
+
+	parts, err := toModelParts(content)
+	if err != nil {
+		t.Fatalf("toModelParts failed: %v", err)
+	}
+	if len(parts) != 1 {
+		t.Fatalf("expected 1 part preserving standalone thought signature, got %d", len(parts))
+	}
+	if !reflect.DeepEqual(parts[0].ThoughtSignature, sigBytes) {
+		t.Errorf("ThoughtSignature = %q, want %q", parts[0].ThoughtSignature, sigBytes)
+	}
+}

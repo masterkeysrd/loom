@@ -88,6 +88,27 @@ It is good practice to delete the cache when finished to save on costs.
 model.DeleteCache(ctx, cacheID)
 ```
 
+#### 4. Request-Level Cache Control
+To control implicit prefix caching on a per-request basis (for example, disabling cache writes while still permitting cached reads), pass `loomgenai.CacheControl`:
+
+```go
+resp, _ := model.Invoke(ctx, prompt, llm.WithExtensionOption(loomgenai.CacheControl{
+    Mode: genai.RequestCacheControlModeOff,
+}))
+```
+
+### Service Tier & Response Metadata
+
+Select a Gemini processing service tier (`flex`, `standard`, `priority`) per request using `loomgenai.ServiceTier`:
+
+```go
+resp, _ := model.Invoke(ctx, prompt, llm.WithExtensionOption(loomgenai.ServiceTier{
+    Tier: genai.ServiceTierFlex,
+}))
+```
+
+When reported by the API, response chunks populate `finish_message` (from `Candidate.FinishMessage`) and `service_tier` (from `UsageMetadata.ServiceTier`) in `Metadata`.
+
 ## 4. Model Profiles & Live Discovery
 
 Google GenAI models are statically defined with multimodal support, context window sizes, and tiered pricing, and the provider also implements [`llm.ModelLister`](../llm/discovery.md#list-available-models) against the Gemini `models.list` and `models.get` endpoints:

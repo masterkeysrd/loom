@@ -43,8 +43,43 @@ func toGenerateContentArgs(req *llm.Request) ([]*genai.Content, *genai.GenerateC
 	config := &genai.GenerateContentConfig{}
 
 	if ext, ok := req.Extensions[ContextCache{}.ExtensionID()]; ok {
-		if cc, ok := ext.(ContextCache); ok {
+		switch cc := ext.(type) {
+		case ContextCache:
 			config.CachedContent = cc.ID
+		case *ContextCache:
+			if cc != nil {
+				config.CachedContent = cc.ID
+			}
+		}
+	}
+
+	if ext, ok := req.Extensions[CacheControl{}.ExtensionID()]; ok {
+		var mode genai.RequestCacheControlMode
+		switch cc := ext.(type) {
+		case CacheControl:
+			mode = cc.Mode
+		case *CacheControl:
+			if cc != nil {
+				mode = cc.Mode
+			}
+		}
+		if mode != "" {
+			config.CacheControl = &genai.RequestCacheControl{Mode: mode}
+		}
+	}
+
+	if ext, ok := req.Extensions[ServiceTier{}.ExtensionID()]; ok {
+		var tier genai.ServiceTier
+		switch st := ext.(type) {
+		case ServiceTier:
+			tier = st.Tier
+		case *ServiceTier:
+			if st != nil {
+				tier = st.Tier
+			}
+		}
+		if tier != "" {
+			config.ServiceTier = tier
 		}
 	}
 
@@ -433,6 +468,9 @@ func toModelPartsForModel(model string, content message.Content) ([]*genai.Part,
 			}
 		}
 	}
+	if len(pendingSig) > 0 {
+		parts = append(parts, &genai.Part{ThoughtSignature: pendingSig})
+	}
 	return parts, nil
 }
 
@@ -608,6 +646,7 @@ func responseBlock(part *genai.Part) message.Block {
 func (s *citationState) chunk(resp *genai.GenerateContentResponse) (message.AssistantChunk, error) {
 	var chunk message.AssistantChunk
 	var finishReasons []string
+	var finishMessages []string
 	for _, candidate := range resp.Candidates {
 		if candidate == nil {
 			continue
@@ -615,12 +654,22 @@ func (s *citationState) chunk(resp *genai.GenerateContentResponse) (message.Assi
 		if candidate.FinishReason != "" {
 			finishReasons = append(finishReasons, string(candidate.FinishReason))
 		}
+		if candidate.FinishMessage != "" {
+			finishMessages = append(finishMessages, candidate.FinishMessage)
+		}
 		if err := s.addCandidate(&chunk, candidate); err != nil {
 			return message.AssistantChunk{}, err
 		}
 	}
 	chunk.Done = len(finishReasons) > 0
 	chunk.DoneReason = strings.Join(finishReasons, ",")
+
+	if len(finishMessages) > 0 {
+		if chunk.Metadata == nil {
+			chunk.Metadata = make(map[string]any)
+		}
+		chunk.Metadata["finish_message"] = strings.Join(finishMessages, "\n")
+	}
 
 	if resp.UsageMetadata != nil {
 		chunk.Metrics = &message.TokenMetrics{
@@ -631,6 +680,12 @@ func (s *citationState) chunk(resp *genai.GenerateContentResponse) (message.Assi
 				CacheRead: int(resp.UsageMetadata.CachedContentTokenCount),
 				Reasoning: int(resp.UsageMetadata.ThoughtsTokenCount),
 			},
+		}
+		if resp.UsageMetadata.ServiceTier != "" {
+			if chunk.Metadata == nil {
+				chunk.Metadata = make(map[string]any)
+			}
+			chunk.Metadata["service_tier"] = string(resp.UsageMetadata.ServiceTier)
 		}
 	}
 

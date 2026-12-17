@@ -49,6 +49,28 @@ func (c CacheCreation) ExtensionID() string {
 	return "google-genai.cache_creation"
 }
 
+// CacheControl is an extension that configures request-level prefix caching
+// (for example, [genai.RequestCacheControlModeOff] to disable cache writes
+// while still allowing cached-read lookups).
+type CacheControl struct {
+	Mode genai.RequestCacheControlMode
+}
+
+func (c CacheControl) ExtensionID() string {
+	return "google-genai.cache_control"
+}
+
+// ServiceTier is an extension that selects the processing service tier for a
+// Gemini request (for example, [genai.ServiceTierFlex],
+// [genai.ServiceTierStandard], or [genai.ServiceTierPriority]).
+type ServiceTier struct {
+	Tier genai.ServiceTier
+}
+
+func (s ServiceTier) ExtensionID() string {
+	return "google-genai.service_tier"
+}
+
 // Provider is the Google GenAI backend client that implements [llm.Provider].
 //
 //go:generate loomgen llm-profiles -provider=google -out=profiles.gen.go -pkg=loomgenai
@@ -161,9 +183,13 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 
 	// Gemini Specific Span Decoration
 	span := trace.SpanFromContext(ctx)
-	span.SetAttributes(
+	attrs := []attribute.KeyValue{
 		attribute.String("genai.api.type", "generate_content"),
-	)
+	}
+	if config.ServiceTier != "" {
+		attrs = append(attrs, attribute.String("genai.request.service_tier", string(config.ServiceTier)))
+	}
+	span.SetAttributes(attrs...)
 
 	return func(yield func(message.AssistantChunk, error) bool) {
 		var state citationState

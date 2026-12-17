@@ -2,6 +2,8 @@ package loomopenai
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/masterkeysrd/loom/llm"
 	"github.com/openai/openai-go/v4"
@@ -14,17 +16,45 @@ const codeContextLengthExceeded = "context_length_exceeded"
 
 // classifyError returns an [llm.ContextOverflowError] wrapping err
 // when err is an OpenAI API error carrying the context-length-exceeded code.
-// Otherwise it returns err unchanged.
+// For other OpenAI API errors it surfaces the provider's code, param, and
+// message while keeping the original [*openai.Error] reachable via errors.As.
 func classifyError(provider, model string, err error) error {
 	if err == nil {
 		return nil
 	}
 
 	var apiErr *openai.Error
-	if errors.As(err, &apiErr) && apiErr.Code == codeContextLengthExceeded {
-		return &llm.ContextOverflowError{Provider: provider, Model: model, Err: err}
+	if !errors.As(err, &apiErr) {
+		return err
 	}
 
+	detailed := formatAPIError(err, apiErr)
+	if apiErr.Code == codeContextLengthExceeded {
+		return &llm.ContextOverflowError{Provider: provider, Model: model, Err: detailed}
+	}
+
+	return detailed
+}
+
+func formatAPIError(err error, apiErr *openai.Error) error {
+	var details []string
+	if apiErr.Code != "" {
+		details = append(details, apiErr.Code)
+	} else if apiErr.Type != "" {
+		details = append(details, apiErr.Type)
+	}
+	if apiErr.Param != "" {
+		details = append(details, "param="+apiErr.Param)
+	}
+	if apiErr.Message != "" {
+		if len(details) > 0 {
+			return fmt.Errorf("%w (%s): %s", err, strings.Join(details, ", "), apiErr.Message)
+		}
+		return fmt.Errorf("%w: %s", err, apiErr.Message)
+	}
+	if len(details) > 0 {
+		return fmt.Errorf("%w (%s)", err, strings.Join(details, ", "))
+	}
 	return err
 }
 

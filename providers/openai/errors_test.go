@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/masterkeysrd/loom/llm"
@@ -122,5 +123,28 @@ func TestStream_ResponsesFailedOtherCodeIsNotOverflow(t *testing.T) {
 	}
 	if classifyError("openai", "m", nil) != nil {
 		t.Fatal("nil must stay nil")
+	}
+}
+
+func TestStream_ResponsesSurfacesAPIErrorDetails(t *testing.T) {
+	p := newErrorTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"Hosted tool 'image_generation' is not supported on this route.","type":"invalid_request_error","param":"tools","code":"unsupported_tool"}}`))
+	}, WithAPIMode(APIModeResponses))
+
+	err := drain(t, p, "gpt-5")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	msg := err.Error()
+	for _, want := range []string{"400 Bad Request", "unsupported_tool", "param=tools", "Hosted tool 'image_generation' is not supported"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error %q missing %q", msg, want)
+		}
+	}
+	var apiErr *openai.Error
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusBadRequest {
+		t.Errorf("expected wrapped *openai.Error, got %v", apiErr)
 	}
 }

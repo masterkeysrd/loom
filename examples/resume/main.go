@@ -33,7 +33,7 @@ func run(ctx context.Context, database string, approve bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	cp, err := sqlite.NewCheckpointer(db)
 	if err != nil {
 		return "", err

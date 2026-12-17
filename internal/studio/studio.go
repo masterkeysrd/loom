@@ -72,7 +72,7 @@ func (s *Studio) Start(ctx context.Context, otlpGRPCPort, otlpHTTPPort, apiPort 
 			// Check if file exists in static FS
 			f, err := staticFS.Open(strings.TrimPrefix(r.URL.Path, "/"))
 			if err == nil {
-				f.Close()
+				_ = f.Close()
 				fileServer.ServeHTTP(w, r)
 				return
 			}
@@ -87,7 +87,7 @@ func (s *Studio) Start(ctx context.Context, otlpGRPCPort, otlpHTTPPort, apiPort 
 
 		go func() {
 			<-ctx.Done()
-			server.Shutdown(context.Background())
+			_ = server.Shutdown(context.Background())
 		}()
 
 		if err := server.ListenAndServe(); err != http.ErrServerClosed {
@@ -98,10 +98,10 @@ func (s *Studio) Start(ctx context.Context, otlpGRPCPort, otlpHTTPPort, apiPort 
 	// Wait for context cancellation or error
 	select {
 	case <-ctx.Done():
-		s.db.Close()
+		_ = s.db.Close()
 		return nil
 	case err := <-errCh:
-		s.db.Close()
+		_ = s.db.Close()
 		return err
 	}
 }

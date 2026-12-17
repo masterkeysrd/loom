@@ -36,7 +36,7 @@ func OpenDB(path string) (*DB, error) {
 	db.SetMaxIdleConns(5)
 
 	if err := migrate(db); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 

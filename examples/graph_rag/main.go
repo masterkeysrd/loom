@@ -123,7 +123,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("open sqlite: %v", err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	gs, err := gssqlite.New(db, gssqlite.WithEmbedding(embedModel))
 	if err != nil {

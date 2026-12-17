@@ -82,7 +82,7 @@ func main() {
 	if err != nil {
 		log.Printf("Warning: failed to initialize telemetry: %v", err)
 	} else {
-		defer shutdown(ctx)
+		defer func() { _ = shutdown(ctx) }()
 	}
 
 	// 1. Define 5 realistic deferred tools with tool.WithDeferLoading()

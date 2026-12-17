@@ -78,7 +78,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to create claudecode provider: %v", err)
 	}
-	defer provider.Close()
+	defer func() { _ = provider.Close() }()
 
 	ctx := context.Background()
 	if *quota {

@@ -89,7 +89,7 @@ func (s *APIServer) handleGetManifests(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(manifests)
+	_ = json.NewEncoder(w).Encode(manifests)
 }
 
 var upgrader = websocket.Upgrader{
@@ -210,13 +210,12 @@ func (c *Client) readPump() {
 			c.api.mu.Unlock()
 		}
 		c.hub.unregister <- c
-		c.conn.Close()
+		_ = c.conn.Close()
 	}()
 
-	c.conn.SetReadDeadline(time.Now().Add(pongWait))
+	_ = c.conn.SetReadDeadline(time.Now().Add(pongWait))
 	c.conn.SetPongHandler(func(string) error {
-		c.conn.SetReadDeadline(time.Now().Add(pongWait))
-		return nil
+		return c.conn.SetReadDeadline(time.Now().Add(pongWait))
 	})
 
 	for {
@@ -232,7 +231,8 @@ func (c *Client) readPump() {
 			Data          json.RawMessage `json:"data"`
 		}
 		if err := json.Unmarshal(message, &msg); err == nil {
-			if msg.Type == "manifest" {
+			switch msg.Type {
+			case "manifest":
 				var manifest studio.Manifest
 				if err := json.Unmarshal(message, &manifest); err == nil {
 					workerID = manifest.WorkerID
@@ -241,7 +241,7 @@ func (c *Client) readPump() {
 					c.api.manifests[workerID] = &manifest
 					c.api.mu.Unlock()
 				}
-			} else if msg.Type == "on_checkpoint_loaded" || msg.Type == "on_checkpoint_history_loaded" {
+			case "on_checkpoint_loaded", "on_checkpoint_history_loaded":
 				c.api.pendingMu.Lock()
 				ch, ok := c.api.pendingResponses[msg.CorrelationID]
 				c.api.pendingMu.Unlock()
@@ -264,14 +264,14 @@ func (c *Client) writePump() {
 	ticker := time.NewTicker(pingPeriod)
 	defer func() {
 		ticker.Stop()
-		c.conn.Close()
+		_ = c.conn.Close()
 	}()
 	for {
 		select {
 		case message, ok := <-c.send:
-			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
+			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if !ok {
-				c.conn.WriteMessage(websocket.CloseMessage, []byte{})
+				_ = c.conn.WriteMessage(websocket.CloseMessage, []byte{})
 				return
 			}
 
@@ -279,20 +279,28 @@ func (c *Client) writePump() {
 			if err != nil {
 				return
 			}
-			w.Write(message)
+			if _, err := w.Write(message); err != nil {
+				return
+			}
 
 			// Add queued messages to the current websocket message.
 			n := len(c.send)
 			for range n {
-				w.Write([]byte{'\n'})
-				w.Write(<-c.send)
+				if _, err := w.Write([]byte{'\n'}); err != nil {
+					return
+				}
+				if _, err := w.Write(<-c.send); err != nil {
+					return
+				}
 			}
 
 			if err := w.Close(); err != nil {
 				return
 			}
 		case <-ticker.C:
-			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
+			if err := c.conn.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
+				return
+			}
 			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
 			}
@@ -343,7 +351,7 @@ func (s *APIServer) handleStats(w http.ResponseWriter, r *http.Request) {
 	`).Scan(&stats.P50Latency)
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(stats)
+	_ = json.NewEncoder(w).Encode(stats)
 }
 
 func (s *APIServer) handleThreads(w http.ResponseWriter, r *http.Request) {
@@ -386,7 +394,7 @@ func (s *APIServer) handleThreads(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	type Thread struct {
 		ThreadID        string `json:"thread_id"`
@@ -407,7 +415,7 @@ func (s *APIServer) handleThreads(w http.ResponseWriter, r *http.Request) {
 		threads = append(threads, t)
 	}
 
-	json.NewEncoder(w).Encode(threads)
+	_ = json.NewEncoder(w).Encode(threads)
 }
 
 func (s *APIServer) handleThreadDetail(w http.ResponseWriter, r *http.Request) {
@@ -429,13 +437,16 @@ func (s *APIServer) handleThreadDetail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var traceIDs []any
 	var placeholders []string
 	for rows.Next() {
 		var id string
-		rows.Scan(&id)
+		if err := rows.Scan(&id); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		traceIDs = append(traceIDs, id)
 		placeholders = append(placeholders, "?")
 	}
@@ -458,7 +469,7 @@ func (s *APIServer) handleThreadDetail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	defer spanRows.Close()
+	defer func() { _ = spanRows.Close() }()
 
 	var spans []SpanRecord
 	for spanRows.Next() {
@@ -468,7 +479,7 @@ func (s *APIServer) handleThreadDetail(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		json.Unmarshal([]byte(attrStr), &s.Attributes)
+		_ = json.Unmarshal([]byte(attrStr), &s.Attributes)
 		spans = append(spans, s)
 	}
 
@@ -477,7 +488,7 @@ func (s *APIServer) handleThreadDetail(w http.ResponseWriter, r *http.Request) {
 		return spans[i].StartTimeNano < spans[j].StartTimeNano
 	})
 
-	json.NewEncoder(w).Encode(spans)
+	_ = json.NewEncoder(w).Encode(spans)
 }
 
 func (s *APIServer) handleMetrics(w http.ResponseWriter, r *http.Request) {
@@ -486,16 +497,19 @@ func (s *APIServer) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var metrics []MetricRecord
 	for rows.Next() {
 		var m MetricRecord
-		rows.Scan(&m.Name, &m.Description, &m.Unit, &m.Type)
+		if err := rows.Scan(&m.Name, &m.Description, &m.Unit, &m.Type); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		metrics = append(metrics, m)
 	}
 
-	json.NewEncoder(w).Encode(metrics)
+	_ = json.NewEncoder(w).Encode(metrics)
 }
 
 func (s *APIServer) handleMetricData(w http.ResponseWriter, r *http.Request) {
@@ -573,7 +587,7 @@ func (s *APIServer) handleMetricData(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var points []MetricPoint
 	for rows.Next() {
@@ -584,11 +598,11 @@ func (s *APIServer) handleMetricData(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.MetricName = metricName
-		json.Unmarshal([]byte(attrStr), &p.Attributes)
+		_ = json.Unmarshal([]byte(attrStr), &p.Attributes)
 		points = append(points, p)
 	}
 
-	json.NewEncoder(w).Encode(points)
+	_ = json.NewEncoder(w).Encode(points)
 }
 
 func (s *APIServer) handleExecute(w http.ResponseWriter, r *http.Request) {
@@ -639,7 +653,7 @@ func (s *APIServer) handleExecute(w http.ResponseWriter, r *http.Request) {
 	case client.send <- msgBytes:
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"success"}`))
+		_, _ = w.Write([]byte(`{"status":"success"}`))
 	default:
 		http.Error(w, "Worker connection buffer full", http.StatusServiceUnavailable)
 	}
@@ -742,7 +756,7 @@ func (s *APIServer) handleGetState(w http.ResponseWriter, r *http.Request) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
-			w.Write(respData)
+			_, _ = w.Write(respData)
 		case <-time.After(5 * time.Second):
 			http.Error(w, "Timeout waiting for worker response", http.StatusGatewayTimeout)
 		}
@@ -825,7 +839,7 @@ func (s *APIServer) handleStream(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return
 			}
-			rc.Flush()
+			_ = rc.Flush()
 		case <-r.Context().Done():
 			return
 		}
@@ -908,7 +922,7 @@ func (s *APIServer) handleThreadCheckpoints(w http.ResponseWriter, r *http.Reque
 		select {
 		case resp := <-ch:
 			w.Header().Set("Content-Type", "application/json")
-			w.Write(resp)
+			_, _ = w.Write(resp)
 		case <-r.Context().Done():
 			http.Error(w, "Request timed out", http.StatusRequestTimeout)
 		}

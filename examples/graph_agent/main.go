@@ -80,7 +80,7 @@ func main() {
 	if err != nil {
 		log.Printf("Warning: failed to initialize telemetry: %v", err)
 	} else {
-		defer shutdown(ctx)
+		defer func() { _ = shutdown(ctx) }()
 	}
 
 	// 0. Setup Persistence (SQLite)

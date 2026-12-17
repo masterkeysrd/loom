@@ -54,7 +54,10 @@ func (r *OTLPReceiver) StartHTTP(port int) error {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		ts.Export(req.Context(), &exportReq)
+		if _, err := ts.Export(req.Context(), &exportReq); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	})
 
@@ -69,7 +72,10 @@ func (r *OTLPReceiver) StartHTTP(port int) error {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		ms.Export(req.Context(), &exportReq)
+		if _, err := ms.Export(req.Context(), &exportReq); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	})
 
@@ -87,7 +93,7 @@ func (s *traceServer) Export(ctx context.Context, req *tracev1.ExportTraceServic
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	for _, resSpans := range req.ResourceSpans {
 		resAttrs := mapAttributes(resSpans.Resource.Attributes)
@@ -135,7 +141,7 @@ func (s *metricServer) Export(ctx context.Context, req *metricv1.ExportMetricsSe
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	for _, resMetrics := range req.ResourceMetrics {
 		for _, scopeMetrics := range resMetrics.ScopeMetrics {

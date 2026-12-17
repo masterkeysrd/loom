@@ -349,13 +349,13 @@ func Connect(ctx context.Context, wsURL string) error {
 
 	manifest, err := buildManifest(workerID)
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		go reconnectLoop(sessionCtx, wsURL)
 		return fmt.Errorf("failed to build manifest: %w", err)
 	}
 
 	if err := conn.WriteJSON(manifest); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		go reconnectLoop(sessionCtx, wsURL)
 		return fmt.Errorf("failed to send manifest: %w", err)
 	}
@@ -382,12 +382,12 @@ func reconnectLoop(ctx context.Context, wsURL string) {
 
 			manifest, err := buildManifest(workerID)
 			if err != nil {
-				conn.Close()
+				_ = conn.Close()
 				continue
 			}
 
 			if err := conn.WriteJSON(manifest); err != nil {
-				conn.Close()
+				_ = conn.Close()
 				continue
 			}
 
@@ -398,7 +398,7 @@ func reconnectLoop(ctx context.Context, wsURL string) {
 }
 
 func runSession(ctx context.Context, conn *websocket.Conn, wsURL string) {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	send := make(chan Message, 256)
 
@@ -424,7 +424,7 @@ func runSession(ctx context.Context, conn *websocket.Conn, wsURL string) {
 			select {
 			case msg, ok := <-send:
 				if !ok {
-					conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+					_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
 					return
 				}
 				if err := conn.WriteJSON(msg); err != nil {
@@ -437,7 +437,7 @@ func runSession(ctx context.Context, conn *websocket.Conn, wsURL string) {
 					return
 				}
 			case <-sessionCtx.Done():
-				conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+				_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
 				return
 			}
 		}
@@ -458,7 +458,7 @@ func runSession(ctx context.Context, conn *websocket.Conn, wsURL string) {
 	}
 
 	cancel()
-	conn.Close()
+	_ = conn.Close()
 
 	select {
 	case <-ctx.Done():
@@ -479,7 +479,8 @@ type ExecutePayload struct {
 }
 
 func handleIncomingMessage(ctx context.Context, msg Message, send chan<- Message) {
-	if msg.Type == "execute" {
+	switch msg.Type {
+	case "execute":
 		var execPayload ExecutePayload
 		if err := json.Unmarshal(msg.Data, &execPayload); err != nil {
 			return
@@ -503,7 +504,7 @@ func handleIncomingMessage(ctx context.Context, msg Message, send chan<- Message
 			}
 			_, _ = entry.execute(ctx, execPayload.CommandName, execPayload.Payload, loc)
 		}()
-	} else if msg.Type == "load_checkpoint" {
+	case "load_checkpoint":
 		var payload struct {
 			GraphID      string `json:"graph_id"`
 			ThreadID     string `json:"thread_id"`
@@ -546,7 +547,7 @@ func handleIncomingMessage(ctx context.Context, msg Message, send chan<- Message
 				Data:          stateBytes,
 			}
 		}()
-	} else if msg.Type == "load_checkpoint_history" {
+	case "load_checkpoint_history":
 		var payload struct {
 			GraphID      string `json:"graph_id"`
 			ThreadID     string `json:"thread_id"`

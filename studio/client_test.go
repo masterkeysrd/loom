@@ -82,7 +82,7 @@ func TestRegisterAndConnect(t *testing.T) {
 			t.Errorf("Failed to upgrade server connection: %v", err)
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 
 		// Read the manifest handshake
 		var manifest Manifest

@@ -35,7 +35,7 @@ func TestCheckpointer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	cp, err := sqlite.NewCheckpointer(db)
 	if err != nil {
@@ -159,7 +159,9 @@ func TestCheckpointer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	json.Unmarshal(stateBytes1Again, &loadedState1Again)
+	if err := json.Unmarshal(stateBytes1Again, &loadedState1Again); err != nil {
+		t.Fatalf("failed to unmarshal state1 again: %v", err)
+	}
 	if !reflect.DeepEqual(state1, loadedState1Again) {
 		t.Errorf("time travel failed: expected %+v, got %+v", state1, loadedState1Again)
 	}
@@ -179,7 +181,7 @@ func TestStructuredContent_SQLiteRoundTripDeterminism(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	cp, err := sqlite.NewCheckpointer(db)
 	if err != nil {
@@ -289,7 +291,7 @@ func TestArrayAppendDeltaDeduplication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	cp, err := sqlite.NewCheckpointer(db)
 	if err != nil {
@@ -388,7 +390,7 @@ func TestCompactionReplacementSeedReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	cp, err := sqlite.NewCheckpointer(db)
 	if err != nil {
@@ -545,7 +547,7 @@ func TestCheckpointer_LoadMultiChannelManyAppends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	cp, err := sqlite.NewCheckpointer(db)
 	if err != nil {
@@ -621,7 +623,7 @@ func TestCheckpointer_LoadMetadataListAndDeleteThread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	cp, err := sqlite.NewCheckpointer(db)
 	if err != nil {

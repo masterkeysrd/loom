@@ -66,7 +66,7 @@ func generateLLMProfiles() error {
 	if err != nil {
 		return fmt.Errorf("fetch failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	var all map[string]providerEntry
 	if err := json.NewDecoder(resp.Body).Decode(&all); err != nil {
@@ -112,13 +112,13 @@ func generateLLMProfiles() error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	if _, err := f.Write(formatted); err != nil {
 		return err
 	}
 
-	return nil
+	return f.Close()
 }
 
 type providerEntry struct {

@@ -37,7 +37,7 @@ func TestWithStructuredOutput(t *testing.T) {
 		t.Fatal("ResponseSchema not set correctly in config")
 	}
 
-	model.Invoke(context.Background(), []message.Message{message.NewUserText("hi")})
+	_, _ = model.Invoke(context.Background(), []message.Message{message.NewUserText("hi")})
 
 	if provider.lastRequest == nil {
 		t.Fatal("Request not sent to provider")

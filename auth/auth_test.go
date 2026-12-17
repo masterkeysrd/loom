@@ -497,7 +497,7 @@ func TestLoginLoopback_Success(t *testing.T) {
 					t.Errorf("simulated callback GET failed: %v", err)
 					return
 				}
-				defer resp.Body.Close()
+				defer func() { _ = resp.Body.Close() }()
 				body, _ := io.ReadAll(resp.Body)
 				if !strings.Contains(string(body), "Authentication Successful") {
 					t.Errorf("expected success HTML, got %s", string(body))
@@ -548,7 +548,7 @@ func TestLoginLoopback_CustomTemplateAndHandler(t *testing.T) {
 				if err != nil {
 					return
 				}
-				defer resp.Body.Close()
+				defer func() { _ = resp.Body.Close() }()
 				body, _ := io.ReadAll(resp.Body)
 				if string(body) != "CUSTOM_OK:true" {
 					t.Errorf("expected 'CUSTOM_OK:true', got %q", string(body))
@@ -580,7 +580,7 @@ func TestLoginLoopback_CustomTemplateAndHandler(t *testing.T) {
 				if err != nil {
 					return
 				}
-				defer resp.Body.Close()
+				defer func() { _ = resp.Body.Close() }()
 				body, _ := io.ReadAll(resp.Body)
 				if string(body) != "HANDLED_BY_CUSTOM" {
 					t.Errorf("expected 'HANDLED_BY_CUSTOM', got %q", string(body))
@@ -655,7 +655,9 @@ func TestReceiveCallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	port := l.Addr().(*net.TCPAddr).Port
-	l.Close()
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	redirectURL := fmt.Sprintf("http://localhost:%d/my_callback", port)
 	authURL := "https://auth.example.com/oauth?state=rc-state"
@@ -671,7 +673,7 @@ func TestReceiveCallback(t *testing.T) {
 					t.Errorf("GET to callback failed: %v", err)
 					return
 				}
-				defer resp.Body.Close()
+				defer func() { _ = resp.Body.Close() }()
 			}()
 		},
 	})
@@ -686,6 +688,6 @@ func TestReceiveCallback(t *testing.T) {
 	if err != nil {
 		t.Errorf("expected port %d to be released, but listen failed: %v", port, err)
 	} else {
-		lAfter.Close()
+		_ = lAfter.Close()
 	}
 }

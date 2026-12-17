@@ -261,8 +261,14 @@ func TestModel_WithProfile(t *testing.T) {
 	}
 
 	// WithProfile(nil) skips estimation.
-	resp, _ = withP.WithProfile(nil).Stream(context.Background(), nil)
-	for chunk := range resp {
+	resp, err = withP.WithProfile(nil).Stream(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for chunk, err := range resp {
+		if err != nil {
+			t.Fatal(err)
+		}
 		if chunk.Metrics.Priced || chunk.Metrics.TotalCost != 0 {
 			t.Fatalf("nil profile must skip estimation: %+v", chunk.Metrics)
 		}

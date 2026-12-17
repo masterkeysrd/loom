@@ -313,6 +313,7 @@ func NewClient(config Config) *Client {
 		}
 	}
 	if config.OnLogMessage != nil {
+		//nolint:staticcheck // SA1019: MCP logging remains supported during deprecation window
 		opts.LoggingMessageHandler = func(ctx context.Context, req *mcp.LoggingMessageRequest) {
 			config.OnLogMessage(ctx, string(req.Params.Level), req.Params.Logger, req.Params.Data)
 		}
@@ -480,6 +481,7 @@ func (c *Client) Info(ctx context.Context) (*ServerInfo, error) {
 		info.Capabilities.Experimental = res.Capabilities.Experimental
 		info.Capabilities.Extensions = res.Capabilities.Extensions
 		info.Capabilities.Completions = res.Capabilities.Completions != nil
+		//nolint:staticcheck // SA1019: MCP logging remains supported during deprecation window
 		info.Capabilities.Logging = res.Capabilities.Logging != nil
 
 		if res.Capabilities.Prompts != nil {

@@ -67,7 +67,9 @@ type Config struct {
 func Init(ctx context.Context, cfg Config) (func(context.Context) error, error) {
 	// Opt-in to the latest GenAI semantic conventions as per v1.41.1 spec
 	if os.Getenv("OTEL_SEMCONV_STABILITY_OPT_IN") == "" {
-		os.Setenv("OTEL_SEMCONV_STABILITY_OPT_IN", "gen_ai_latest_experimental")
+		if err := os.Setenv("OTEL_SEMCONV_STABILITY_OPT_IN", "gen_ai_latest_experimental"); err != nil {
+			return nil, fmt.Errorf("failed to set OTEL_SEMCONV_STABILITY_OPT_IN: %w", err)
+		}
 	}
 
 	if cfg.OTLPEndpoint == "" {

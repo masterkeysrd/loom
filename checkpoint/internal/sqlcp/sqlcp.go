@@ -63,7 +63,7 @@ func (s *Store) Record(ctx context.Context, cp checkpoint.Checkpoint) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	writes := cp.ChannelWrites
 	if writes == nil {
@@ -180,7 +180,7 @@ func (s *Store) List(ctx context.Context, opts checkpoint.ListOptions) ([]checkp
 	if err != nil {
 		return nil, fmt.Errorf("list checkpoints: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var out []checkpoint.Info
 	for rows.Next() {
@@ -214,7 +214,7 @@ func (s *Store) Load(ctx context.Context, loc checkpoint.Location) (*checkpoint.
 	if err != nil {
 		return nil, fmt.Errorf("load writes: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	stateMap, err := scanStateMap(rows)
 	if err != nil {
@@ -238,7 +238,7 @@ func (s *Store) DeleteThread(ctx context.Context, threadID string) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	for _, step := range []struct {
 		name  string

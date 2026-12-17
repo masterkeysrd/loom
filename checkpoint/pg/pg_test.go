@@ -41,7 +41,7 @@ func TestCheckpointer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	cp, err := pg.NewCheckpointer(db)
 	if err != nil {
@@ -162,7 +162,7 @@ func TestStructuredContent_PGCheckpointerDeterminism(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	cp, err := pg.NewCheckpointer(db)
 	if err != nil {
@@ -277,7 +277,7 @@ func TestArrayAppendDeltaDeduplication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	cp, err := pg.NewCheckpointer(db)
 	if err != nil {
@@ -381,7 +381,7 @@ func TestCompactionReplacementSeedReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	cp, err := pg.NewCheckpointer(db)
 	if err != nil {
@@ -543,7 +543,7 @@ func TestCheckpointer_LoadMultiChannelManyAppends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	cp, err := pg.NewCheckpointer(db)
 	if err != nil {

@@ -38,7 +38,7 @@ func (s *System) GetContent() Content {
 
 // WithExtension returns the message with the given provider-specific extension set.
 func (s *System) WithExtension(ext Extension) *System {
-	s.Base.AddExtension(ext)
+	s.AddExtension(ext)
 	return s
 }
 

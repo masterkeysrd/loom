@@ -397,7 +397,7 @@ func TestMCPv2StatelessHTTP(t *testing.T) {
 			progressAck <- struct{}{}
 		},
 	})
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	ctx := context.Background()
 
@@ -553,7 +553,9 @@ func TestLoopbackCodeFetcher(t *testing.T) {
 		t.Fatal(err)
 	}
 	port := l.Addr().(*net.TCPAddr).Port
-	l.Close()
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	redirectURL := fmt.Sprintf("http://localhost:%d/callback", port)
 	authURL := "https://auth.example.com?state=fetch-state"
@@ -566,7 +568,7 @@ func TestLoopbackCodeFetcher(t *testing.T) {
 					t.Errorf("GET to callback failed: %v", err)
 					return
 				}
-				defer resp.Body.Close()
+				defer func() { _ = resp.Body.Close() }()
 			}()
 		},
 	})
@@ -701,7 +703,7 @@ func TestStructuredContentNumbersPrecisionAndIntArgs(t *testing.T) {
 		Transport: "http",
 		URL:       srv.URL,
 	})
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	ctx := context.Background()
 
@@ -798,7 +800,7 @@ func TestHTTPTransportBlocksCrossOriginRedirect(t *testing.T) {
 		Transport: "http",
 		URL:       redirector.URL,
 	})
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	if _, err := client.Info(context.Background()); err == nil {
 		t.Fatal("expected cross-origin redirect to be rejected by default")
@@ -824,7 +826,7 @@ func TestClientDiscoverAndAnnotationsPriorityAndURLElicitationHelper(t *testing.
 		URL:           srv.URL,
 		MaxLineLength: 64 << 10,
 	})
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	disc, err := client.Discover(context.Background())
 	if err != nil {

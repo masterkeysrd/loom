@@ -44,11 +44,14 @@ func (m mockLLMExtension) ExtensionID() string {
 
 type mockStreamWriter struct {
 	events []stream.Event
+	metas  []stream.Metadata
 }
 
 func (w *mockStreamWriter) Write(ctx context.Context, data any) error {
 	if evt, ok := data.(stream.Event); ok {
 		w.events = append(w.events, evt)
+		md, _ := stream.MetadataFromContext(ctx)
+		w.metas = append(w.metas, md)
 	}
 	return nil
 }
@@ -457,8 +460,17 @@ func TestSpeechModelLifecycleConfigMergingAndInvoke(t *testing.T) {
 		if resp.Metrics == nil || resp.Metrics.TotalCost != wantCost || !resp.Metrics.Priced {
 			t.Fatalf("expected cost %v (priced=true), got %+v", wantCost, resp.Metrics)
 		}
-		if len(writer.events) != 1 || writer.events[0].Name != "on_audio_speech" || writer.events[0].Data != resp {
+		if len(writer.events) != 3 ||
+			writer.events[0].Name != "on_audio_speech_chunk" ||
+			writer.events[1].Name != "on_audio_speech_chunk" ||
+			writer.events[2].Name != "on_audio_speech" ||
+			writer.events[2].Data != resp {
 			t.Fatalf("unexpected stream events: %+v", writer.events)
+		}
+		for i, md := range writer.metas {
+			if md.Source != "audio:GPT-4o Mini TTS" {
+				t.Fatalf("event %d unexpected source %q", i, md.Source)
+			}
 		}
 	})
 }
@@ -696,8 +708,17 @@ func TestTranscriptionModelLifecycleConfigMergingAndInvoke(t *testing.T) {
 		if resp.Metrics == nil || resp.Metrics.TotalCost != wantCost || !resp.Metrics.Priced {
 			t.Fatalf("expected cost %v (priced=true), got %+v", wantCost, resp.Metrics)
 		}
-		if len(writer.events) != 1 || writer.events[0].Name != "on_audio_transcription" || writer.events[0].Data != resp {
+		if len(writer.events) != 3 ||
+			writer.events[0].Name != "on_audio_transcription_chunk" ||
+			writer.events[1].Name != "on_audio_transcription_chunk" ||
+			writer.events[2].Name != "on_audio_transcription" ||
+			writer.events[2].Data != resp {
 			t.Fatalf("unexpected stream events: %+v", writer.events)
+		}
+		for i, md := range writer.metas {
+			if md.Source != "audio:GPT-4o Transcribe" {
+				t.Fatalf("event %d unexpected source %q", i, md.Source)
+			}
 		}
 	})
 }
@@ -1465,6 +1486,287 @@ func TestAsTool(t *testing.T) {
 		})
 		if !errors.Is(err, tool.ErrInvalidInput) {
 			t.Fatalf("expected tool.ErrInvalidInput for invalid base64, got %v", err)
+		}
+	})
+}
+
+func TestStreamWriterChunkForwarding(t *testing.T) {
+	t.Run("SpeechModel.Stream emits on_audio_speech_chunk with source and defensive copies", func(t *testing.T) {
+		streamErr := errors.New("trailing stream error")
+		p := &mockSpeechProvider{
+			name: "openai",
+			streamFunc: func(ctx context.Context, req *audio.SpeechRequest) (audio.SpeechStream, error) {
+				return func(yield func(audio.SpeechChunk, error) bool) {
+					if !yield(audio.SpeechChunk{
+						Data:     []byte("part1"),
+						MIMEType: "audio/mpeg",
+						Metadata: map[string]any{"seq": 1},
+						Metrics: &message.TokenMetrics{
+							TotalTokens: 15,
+							Tokens:      message.TokenDetails{Input: 5, Output: 10},
+						},
+					}, nil) {
+						return
+					}
+					if !yield(audio.SpeechChunk{
+						Data:     []byte("part2"),
+						MIMEType: "audio/mpeg",
+						Done:     true,
+					}, nil) {
+						return
+					}
+					yield(audio.SpeechChunk{Data: []byte("ignored")}, streamErr)
+				}, nil
+			},
+		}
+
+		m, err := audio.NewSpeechModel(p, "tts-1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		writer := &mockStreamWriter{}
+		ctx := stream.WithWriter(context.Background(), writer)
+
+		s, err := m.Stream(ctx, audio.Text("hello"))
+		if err != nil {
+			t.Fatalf("Stream failed: %v", err)
+		}
+
+		var gotErr error
+		var yielded []audio.SpeechChunk
+		for chunk, err := range s {
+			if err != nil {
+				gotErr = err
+				break
+			}
+			chunk.Data[0] = 'X'
+			if chunk.Metadata != nil {
+				chunk.Metadata["seq"] = 999
+			}
+			if chunk.Metrics != nil {
+				chunk.Metrics.TotalTokens = 999
+			}
+			yielded = append(yielded, chunk)
+		}
+
+		if !errors.Is(gotErr, streamErr) {
+			t.Fatalf("expected streamErr, got %v", gotErr)
+		}
+		if len(yielded) != 2 {
+			t.Fatalf("expected 2 non-error chunks, got %d", len(yielded))
+		}
+		if len(writer.events) != 2 {
+			t.Fatalf("expected 2 stream events (error chunk must not be emitted), got %d", len(writer.events))
+		}
+
+		for i, md := range writer.metas {
+			if md.Source != "audio:tts-1" {
+				t.Errorf("event %d source = %q, want %q", i, md.Source, "audio:tts-1")
+			}
+		}
+
+		ev0, ok := writer.events[0].Data.(audio.SpeechChunk)
+		if !ok {
+			t.Fatalf("expected audio.SpeechChunk event data, got %T", writer.events[0].Data)
+		}
+		if writer.events[0].Name != "on_audio_speech_chunk" || string(ev0.Data) != "part1" || ev0.Metadata["seq"] != 1 || ev0.Metrics == nil || ev0.Metrics.TotalTokens != 15 {
+			t.Fatalf("first event mutated or unexpected: %+v", ev0)
+		}
+
+		ev1, ok := writer.events[1].Data.(audio.SpeechChunk)
+		if !ok {
+			t.Fatalf("expected audio.SpeechChunk event data, got %T", writer.events[1].Data)
+		}
+		if writer.events[1].Name != "on_audio_speech_chunk" || string(ev1.Data) != "part2" || !ev1.Done {
+			t.Fatalf("second event unexpected: %+v", ev1)
+		}
+	})
+
+	t.Run("SpeechModel.Invoke emits per-chunk events and final on_audio_speech", func(t *testing.T) {
+		p := &mockSpeechProvider{
+			name: "openai",
+			streamFunc: func(ctx context.Context, req *audio.SpeechRequest) (audio.SpeechStream, error) {
+				return func(yield func(audio.SpeechChunk, error) bool) {
+					if !yield(audio.SpeechChunk{Data: []byte("ab"), MIMEType: "audio/mp3"}, nil) {
+						return
+					}
+					yield(audio.SpeechChunk{Data: []byte("cd"), MIMEType: "audio/mp3", Done: true}, nil)
+				}, nil
+			},
+		}
+
+		m, err := audio.NewSpeechModel(p, "tts-1-hd", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		writer := &mockStreamWriter{}
+		ctx := stream.WithWriter(context.Background(), writer)
+
+		resp, err := m.Invoke(ctx, audio.Text("hi"))
+		if err != nil {
+			t.Fatalf("Invoke failed: %v", err)
+		}
+
+		if len(writer.events) != 3 {
+			t.Fatalf("expected 3 events (2 chunks + 1 final), got %d", len(writer.events))
+		}
+		if writer.events[0].Name != "on_audio_speech_chunk" || writer.events[1].Name != "on_audio_speech_chunk" {
+			t.Fatalf("expected first two events to be on_audio_speech_chunk, got %+v", writer.events[:2])
+		}
+		if writer.events[2].Name != "on_audio_speech" || writer.events[2].Data != resp {
+			t.Fatalf("expected final on_audio_speech event with resp, got %+v", writer.events[2])
+		}
+		for i, md := range writer.metas {
+			if md.Source != "audio:tts-1-hd" {
+				t.Errorf("event %d source = %q, want %q", i, md.Source, "audio:tts-1-hd")
+			}
+		}
+	})
+
+	t.Run("TranscriptionModel.Stream emits on_audio_transcription_chunk with source and defensive copies", func(t *testing.T) {
+		streamErr := errors.New("trailing transcription error")
+		p := &mockTranscriptionProvider{
+			name: "openai",
+			streamFunc: func(ctx context.Context, req *audio.TranscriptionRequest) (audio.TranscriptionStream, error) {
+				return func(yield func(audio.TranscriptionChunk, error) bool) {
+					if !yield(audio.TranscriptionChunk{
+						Text:     "hello ",
+						Language: "en",
+						Segments: []audio.Segment{{ID: "s1", Text: "hello", Speaker: "spk0"}},
+						Words:    []audio.Word{{Word: "hello", Start: 0, End: 500 * time.Millisecond}},
+						Metadata: map[string]any{"idx": 0},
+						Metrics: &message.TokenMetrics{
+							TotalTokens: 30,
+							Tokens:      message.TokenDetails{Input: 20, Output: 10},
+						},
+					}, nil) {
+						return
+					}
+					if !yield(audio.TranscriptionChunk{
+						Text: "world",
+						Done: true,
+					}, nil) {
+						return
+					}
+					yield(audio.TranscriptionChunk{Text: "ignored"}, streamErr)
+				}, nil
+			},
+		}
+
+		m, err := audio.NewTranscriptionModel(p, "whisper-1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		writer := &mockStreamWriter{}
+		ctx := stream.WithWriter(context.Background(), writer)
+
+		s, err := m.Stream(ctx, audio.Clip([]byte("wav"), "audio/wav"))
+		if err != nil {
+			t.Fatalf("Stream failed: %v", err)
+		}
+
+		var gotErr error
+		var yielded []audio.TranscriptionChunk
+		for chunk, err := range s {
+			if err != nil {
+				gotErr = err
+				break
+			}
+			if len(chunk.Segments) > 0 {
+				chunk.Segments[0].Text = "mutated-seg"
+			}
+			if len(chunk.Words) > 0 {
+				chunk.Words[0].Word = "mutated-word"
+			}
+			if chunk.Metadata != nil {
+				chunk.Metadata["idx"] = 999
+			}
+			if chunk.Metrics != nil {
+				chunk.Metrics.TotalTokens = 999
+			}
+			yielded = append(yielded, chunk)
+		}
+
+		if !errors.Is(gotErr, streamErr) {
+			t.Fatalf("expected streamErr, got %v", gotErr)
+		}
+		if len(yielded) != 2 {
+			t.Fatalf("expected 2 non-error chunks, got %d", len(yielded))
+		}
+		if len(writer.events) != 2 {
+			t.Fatalf("expected 2 stream events (error chunk must not be emitted), got %d", len(writer.events))
+		}
+
+		for i, md := range writer.metas {
+			if md.Source != "audio:whisper-1" {
+				t.Errorf("event %d source = %q, want %q", i, md.Source, "audio:whisper-1")
+			}
+		}
+
+		ev0, ok := writer.events[0].Data.(audio.TranscriptionChunk)
+		if !ok {
+			t.Fatalf("expected audio.TranscriptionChunk event data, got %T", writer.events[0].Data)
+		}
+		if writer.events[0].Name != "on_audio_transcription_chunk" ||
+			ev0.Text != "hello " ||
+			len(ev0.Segments) != 1 || ev0.Segments[0].Text != "hello" ||
+			len(ev0.Words) != 1 || ev0.Words[0].Word != "hello" ||
+			ev0.Metadata["idx"] != 0 ||
+			ev0.Metrics == nil || ev0.Metrics.TotalTokens != 30 {
+			t.Fatalf("first event mutated or unexpected: %+v", ev0)
+		}
+
+		ev1, ok := writer.events[1].Data.(audio.TranscriptionChunk)
+		if !ok {
+			t.Fatalf("expected audio.TranscriptionChunk event data, got %T", writer.events[1].Data)
+		}
+		if writer.events[1].Name != "on_audio_transcription_chunk" || ev1.Text != "world" || !ev1.Done {
+			t.Fatalf("second event unexpected: %+v", ev1)
+		}
+	})
+
+	t.Run("TranscriptionModel.Invoke emits per-chunk events and final on_audio_transcription", func(t *testing.T) {
+		p := &mockTranscriptionProvider{
+			name: "openai",
+			streamFunc: func(ctx context.Context, req *audio.TranscriptionRequest) (audio.TranscriptionStream, error) {
+				return func(yield func(audio.TranscriptionChunk, error) bool) {
+					if !yield(audio.TranscriptionChunk{Text: "hi "}, nil) {
+						return
+					}
+					yield(audio.TranscriptionChunk{Text: "there", Done: true}, nil)
+				}, nil
+			},
+		}
+
+		m, err := audio.NewTranscriptionModel(p, "gpt-transcribe", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		writer := &mockStreamWriter{}
+		ctx := stream.WithWriter(context.Background(), writer)
+
+		resp, err := m.Invoke(ctx, audio.Clip([]byte("wav"), "audio/wav"))
+		if err != nil {
+			t.Fatalf("Invoke failed: %v", err)
+		}
+
+		if len(writer.events) != 3 {
+			t.Fatalf("expected 3 events (2 chunks + 1 final), got %d", len(writer.events))
+		}
+		if writer.events[0].Name != "on_audio_transcription_chunk" || writer.events[1].Name != "on_audio_transcription_chunk" {
+			t.Fatalf("expected first two events to be on_audio_transcription_chunk, got %+v", writer.events[:2])
+		}
+		if writer.events[2].Name != "on_audio_transcription" || writer.events[2].Data != resp {
+			t.Fatalf("expected final on_audio_transcription event with resp, got %+v", writer.events[2])
+		}
+		for i, md := range writer.metas {
+			if md.Source != "audio:gpt-transcribe" {
+				t.Errorf("event %d source = %q, want %q", i, md.Source, "audio:gpt-transcribe")
+			}
 		}
 	})
 }

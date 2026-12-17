@@ -16,7 +16,7 @@ While conversational models can exchange spoken audio or music inside multi-turn
 | **Target Models** | Dedicated audio endpoints (`gpt-4o-mini-tts`, `gpt-transcribe`, `whisper-1`) or adapted LLMs via `SpeechFromLLM` / `TranscriptionFromLLM` | Native multimodal audio LLMs (`gemini-3.1-flash-tts-preview`, `lyria-3-clip-preview`, `gpt-audio`) |
 | **Input Model** | `audio.SpeechRequest` (`audio.Text(...)`) and `audio.TranscriptionRequest` (`audio.Clip(...)`, `audio.ClipURL(...)`) | `[]message.Message` conversation history |
 | **Output Model** | `SpeechStream` / `SpeechResponse` (`Data`, `MIMEType`, `Block()`) and `TranscriptionStream` / `TranscriptionResponse` (`Text`, `Segments`, `Words`, `Duration`, `Language`) | `message.Assistant` (`Content` blocks, `resp.Audio()`, `AudioBlock.ID` replay) |
-| **Streaming** | Stream-first `iter.Seq2` chunks (`SpeechChunk`, `TranscriptionChunk`); `Invoke` emits `on_audio_speech` / `on_audio_transcription` events | Coalesced `*message.AudioBlock` chunks via `message.AssistantAggregator` |
+| **Streaming** | Stream-first `iter.Seq2` chunks (`SpeechChunk`, `TranscriptionChunk`); `Stream` emits `on_audio_speech_chunk` / `on_audio_transcription_chunk` and `Invoke` emits `on_audio_speech` / `on_audio_transcription` events | Coalesced `*message.AudioBlock` chunks via `message.AssistantAggregator` |
 | **Agent Tool Use** | Directly exportable via `(*SpeechModel).AsTool()` and `(*TranscriptionModel).AsTool()` | Requires wrapping manually as a tool |
 
 Use `audio` when you want a uniform, stream-first API for speech synthesis or audio transcription. Use `llm` directly when your application relies on multi-turn audio conversations, server-side audio IDs (`AudioBlock.ID`), or Gemini thought signatures across turns.
@@ -543,9 +543,9 @@ if resp.Metrics != nil && resp.Metrics.Priced {
   - Opt-in content recording: `audio.input_text` and `audio.instructions` (speech), and `audio.prompt` and `audio.transcript` (transcription), are recorded only when `telemetry.WithContentRecording(ctx)` is enabled.
 - **OpenTelemetry Metrics**: Emits GenAI operation duration (`telemetry.RecordDuration`), time-to-first-chunk (`telemetry.RecordTimeToFirstChunk`), time-per-output-chunk (`telemetry.RecordTimePerOutputChunk`), and input/output token usage histograms.
 - **Stream Writer Events**: When a `stream.Writer` is attached to `ctx`:
-  - `SpeechModel.Invoke` emits an `on_audio_speech` `stream.Event` carrying the `*audio.SpeechResponse`.
-  - `TranscriptionModel.Invoke` emits an `on_audio_transcription` `stream.Event` carrying the `*audio.TranscriptionResponse`.
-  - Both events carry source metadata `audio:{model}` (using `profile.Name` when present, or `model.Name()`).
+  - `SpeechModel.Stream` emits an `on_audio_speech_chunk` `stream.Event` carrying a defensively cloned `audio.SpeechChunk` for each yielded chunk, and `SpeechModel.Invoke` emits a final `on_audio_speech` `stream.Event` carrying the assembled `*audio.SpeechResponse`.
+  - `TranscriptionModel.Stream` emits an `on_audio_transcription_chunk` `stream.Event` carrying a defensively cloned `audio.TranscriptionChunk` for each yielded chunk, and `TranscriptionModel.Invoke` emits a final `on_audio_transcription` `stream.Event` carrying the assembled `*audio.TranscriptionResponse`.
+  - All events carry source metadata `audio:{model}` (using `profile.Name` when present, or `model.Name()`).
 
 ---
 

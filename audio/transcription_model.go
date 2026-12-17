@@ -144,6 +144,8 @@ func (m *TranscriptionModel) WithProfile(p *profile.Profile) *TranscriptionModel
 // Stream executes req through the middleware chain and returns a [TranscriptionStream],
 // merging the model's default Config and Extensions underneath req without mutating it.
 // Cost is estimated on any chunk carrying non-nil Metrics when a profile is attached.
+// When a [stream.Writer] is present in ctx, each yielded chunk is emitted as an
+// "on_audio_transcription_chunk" event.
 func (m *TranscriptionModel) Stream(ctx context.Context, req *TranscriptionRequest) (TranscriptionStream, error) {
 	if req == nil {
 		return nil, fmt.Errorf("audio: transcription request cannot be nil")
@@ -165,6 +167,12 @@ func (m *TranscriptionModel) Stream(ctx context.Context, req *TranscriptionReque
 		return nil, err
 	}
 
+	sw, hasWriter := stream.WriterFromContext(ctx)
+	var writeCtx context.Context
+	if hasWriter {
+		writeCtx = stream.WithMetadata(ctx, stream.Metadata{Source: "audio:" + m.sourceName()})
+	}
+
 	return func(yield func(TranscriptionChunk, error) bool) {
 		for chunk, err := range txStream {
 			if err == nil && chunk.Metrics != nil && m.profile != nil {
@@ -173,6 +181,12 @@ func (m *TranscriptionModel) Stream(ctx context.Context, req *TranscriptionReque
 				chunk.Metrics.TotalCost = est.Total
 				chunk.Metrics.CostTier = est.Tier
 				chunk.Metrics.Priced = est.Priced
+			}
+			if hasWriter && err == nil {
+				_ = sw.Write(writeCtx, stream.Event{
+					Name: "on_audio_transcription_chunk",
+					Data: cloneTranscriptionChunk(chunk),
+				})
 			}
 			if !yield(chunk, err) {
 				return
@@ -184,7 +198,8 @@ func (m *TranscriptionModel) Stream(ctx context.Context, req *TranscriptionReque
 // Invoke drains [TranscriptionModel.Stream], concatenating incremental [TranscriptionChunk.Text]
 // deltas, appending segments and words, keeping non-empty Language and non-zero Duration,
 // merging metadata, and keeping the latest non-nil Metrics.
-// When a [stream.Writer] is present in ctx, it emits an "on_audio_transcription" event.
+// When a [stream.Writer] is present in ctx, it emits an "on_audio_transcription" event
+// in addition to the per-chunk events emitted by [TranscriptionModel.Stream].
 func (m *TranscriptionModel) Invoke(ctx context.Context, req *TranscriptionRequest) (*TranscriptionResponse, error) {
 	txStream, err := m.Stream(ctx, req)
 	if err != nil {
@@ -231,11 +246,7 @@ func (m *TranscriptionModel) Invoke(ctx context.Context, req *TranscriptionReque
 	resp.Text = textBuilder.String()
 
 	if sw, ok := stream.WriterFromContext(ctx); ok {
-		sourceName := m.name
-		if m.profile != nil && m.profile.Name != "" {
-			sourceName = m.profile.Name
-		}
-		writeCtx := stream.WithMetadata(ctx, stream.Metadata{Source: "audio:" + sourceName})
+		writeCtx := stream.WithMetadata(ctx, stream.Metadata{Source: "audio:" + m.sourceName()})
 		_ = sw.Write(writeCtx, stream.Event{
 			Name: "on_audio_transcription",
 			Data: resp,
@@ -243,6 +254,25 @@ func (m *TranscriptionModel) Invoke(ctx context.Context, req *TranscriptionReque
 	}
 
 	return resp, nil
+}
+
+func (m *TranscriptionModel) sourceName() string {
+	if m.profile != nil && m.profile.Name != "" {
+		return m.profile.Name
+	}
+	return m.name
+}
+
+func cloneTranscriptionChunk(chunk TranscriptionChunk) TranscriptionChunk {
+	clone := chunk
+	clone.Segments = slices.Clone(chunk.Segments)
+	clone.Words = slices.Clone(chunk.Words)
+	clone.Metadata = maps.Clone(chunk.Metadata)
+	if chunk.Metrics != nil {
+		metrics := *chunk.Metrics
+		clone.Metrics = &metrics
+	}
+	return clone
 }
 
 func (m *TranscriptionModel) effectiveRequest(req *TranscriptionRequest) *TranscriptionRequest {

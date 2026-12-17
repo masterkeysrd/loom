@@ -140,6 +140,8 @@ func (m *SpeechModel) WithProfile(p *profile.Profile) *SpeechModel {
 // Stream executes req through the middleware chain and returns a [SpeechStream],
 // merging the model's default Output and Extensions underneath req without mutating it.
 // Cost is estimated on any chunk carrying non-nil Metrics when a profile is attached.
+// When a [stream.Writer] is present in ctx, each yielded chunk is emitted as an
+// "on_audio_speech_chunk" event.
 func (m *SpeechModel) Stream(ctx context.Context, req *SpeechRequest) (SpeechStream, error) {
 	if req == nil {
 		return nil, fmt.Errorf("audio: speech request cannot be nil")
@@ -161,6 +163,12 @@ func (m *SpeechModel) Stream(ctx context.Context, req *SpeechRequest) (SpeechStr
 		return nil, err
 	}
 
+	sw, hasWriter := stream.WriterFromContext(ctx)
+	var writeCtx context.Context
+	if hasWriter {
+		writeCtx = stream.WithMetadata(ctx, stream.Metadata{Source: "audio:" + m.sourceName()})
+	}
+
 	return func(yield func(SpeechChunk, error) bool) {
 		for chunk, err := range audioStream {
 			if err == nil && chunk.Metrics != nil && m.profile != nil {
@@ -169,6 +177,12 @@ func (m *SpeechModel) Stream(ctx context.Context, req *SpeechRequest) (SpeechStr
 				chunk.Metrics.TotalCost = est.Total
 				chunk.Metrics.CostTier = est.Tier
 				chunk.Metrics.Priced = est.Priced
+			}
+			if hasWriter && err == nil {
+				_ = sw.Write(writeCtx, stream.Event{
+					Name: "on_audio_speech_chunk",
+					Data: cloneSpeechChunk(chunk),
+				})
 			}
 			if !yield(chunk, err) {
 				return
@@ -179,7 +193,8 @@ func (m *SpeechModel) Stream(ctx context.Context, req *SpeechRequest) (SpeechStr
 
 // Invoke drains [SpeechModel.Stream], concatenating audio data, preserving the
 // first non-empty MIMEType, merging metadata, and keeping the latest non-nil Metrics.
-// When a [stream.Writer] is present in ctx, it emits an "on_audio_speech" event.
+// When a [stream.Writer] is present in ctx, it emits an "on_audio_speech" event
+// in addition to the per-chunk events emitted by [SpeechModel.Stream].
 func (m *SpeechModel) Invoke(ctx context.Context, req *SpeechRequest) (*SpeechResponse, error) {
 	audioStream, err := m.Stream(ctx, req)
 	if err != nil {
@@ -215,11 +230,7 @@ func (m *SpeechModel) Invoke(ctx context.Context, req *SpeechRequest) (*SpeechRe
 	}
 
 	if sw, ok := stream.WriterFromContext(ctx); ok {
-		sourceName := m.name
-		if m.profile != nil && m.profile.Name != "" {
-			sourceName = m.profile.Name
-		}
-		writeCtx := stream.WithMetadata(ctx, stream.Metadata{Source: "audio:" + sourceName})
+		writeCtx := stream.WithMetadata(ctx, stream.Metadata{Source: "audio:" + m.sourceName()})
 		_ = sw.Write(writeCtx, stream.Event{
 			Name: "on_audio_speech",
 			Data: resp,
@@ -227,6 +238,24 @@ func (m *SpeechModel) Invoke(ctx context.Context, req *SpeechRequest) (*SpeechRe
 	}
 
 	return resp, nil
+}
+
+func (m *SpeechModel) sourceName() string {
+	if m.profile != nil && m.profile.Name != "" {
+		return m.profile.Name
+	}
+	return m.name
+}
+
+func cloneSpeechChunk(chunk SpeechChunk) SpeechChunk {
+	clone := chunk
+	clone.Data = slices.Clone(chunk.Data)
+	clone.Metadata = maps.Clone(chunk.Metadata)
+	if chunk.Metrics != nil {
+		metrics := *chunk.Metrics
+		clone.Metrics = &metrics
+	}
+	return clone
 }
 
 func (m *SpeechModel) effectiveRequest(req *SpeechRequest) *SpeechRequest {

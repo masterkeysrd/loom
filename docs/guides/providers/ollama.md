@@ -51,6 +51,8 @@ provider.OverrideProfile("my-local-llama", profile.Profile{
 })
 ```
 
+When discovering a model via `/api/show`, Loom resolves its context window in order: `ServingContextLength` (the explicitly configured local serving limit when reported by Ollama), then `ModelInfo` (`*.context_length`), then Modelfile `Parameters` (`num_ctx`), falling back to `4096`.
+
 ## 4. Decision Models (System One) ⚖️
 
 `loomollama.Provider` natively implements the [`decision.Provider`](../decision.md) interface, communicating directly with Ollama's `/v1/systemone` endpoint. This enables fast, fully local probabilistic evaluation using System One decision models such as `nimble`, `clef`, or `clef-flash`.

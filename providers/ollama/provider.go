@@ -369,9 +369,10 @@ func toModelProfile(id string, resp *api.ShowResponse) profile.Profile {
 	}
 
 	// Context window discovery:
-	// 1. Try to parse from Parameters string (Modelfile overrides)
-	// 2. Try to find in ModelInfo (Model architecture defaults)
-	// 3. Fallback to defaultContextLength (one of Ollama's common base defaults)
+	// 1. ServingContextLength (explicitly configured local per-request limit)
+	// 2. ModelInfo (model architecture maximum)
+	// 3. Parameters string (Modelfile num_ctx override)
+	// 4. Fallback to defaultContextLength (one of Ollama's common base defaults)
 	p.Limits.Context = defaultContextLength
 
 	// Parse parameters (e.g., "num_ctx 2048")
@@ -384,7 +385,7 @@ func toModelProfile(id string, resp *api.ShowResponse) profile.Profile {
 		}
 	}
 
-	// ModelInfo usually has the more accurate hardware-derived limit
+	// ModelInfo usually has the architecture maximum and embedding dimensions
 	for k, v := range resp.ModelInfo {
 		if strings.HasSuffix(k, ".context_length") {
 			if val, ok := toInt(v); ok {
@@ -396,6 +397,10 @@ func toModelProfile(id string, resp *api.ShowResponse) profile.Profile {
 				p.Limits.Dimensions = val
 			}
 		}
+	}
+
+	if resp.ServingContextLength > 0 {
+		p.Limits.Context = resp.ServingContextLength
 	}
 
 	return p

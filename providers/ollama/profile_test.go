@@ -152,6 +152,30 @@ func TestToModelProfileFromParameters(t *testing.T) {
 	}
 }
 
+func TestToModelProfileServingContextLength(t *testing.T) {
+	resp := &api.ShowResponse{
+		Details: api.ModelDetails{
+			Family: "qwen4",
+		},
+		Parameters:           "num_ctx 8192",
+		ServingContextLength: 32768,
+		Capabilities:         []model.Capability{"completion", "embedding"},
+		ModelInfo: map[string]any{
+			"qwen4.context_length":   float64(262144),
+			"qwen4.embedding_length": float64(4096),
+		},
+	}
+
+	prof := toModelProfile("qwen4:35b", resp)
+
+	if prof.Limits.Context != 32768 {
+		t.Errorf("expected ServingContextLength 32768 to override ModelInfo and Parameters, got %d", prof.Limits.Context)
+	}
+	if prof.Limits.Dimensions != 4096 {
+		t.Errorf("expected embedding Dimensions 4096 to be preserved, got %d", prof.Limits.Dimensions)
+	}
+}
+
 func TestToModelProfileDefaultContext(t *testing.T) {
 	resp := &api.ShowResponse{
 		Details: api.ModelDetails{

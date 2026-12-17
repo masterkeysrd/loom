@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -68,6 +69,7 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 		}
 		toolCallsMap := make(map[string]*toolInfo)
 		toolCallsByIndex := make(map[int64]*toolInfo)
+		imageGenCallsEmitted := make(map[string]bool)
 
 		for respStream.Next() {
 			event := respStream.Current()
@@ -86,6 +88,108 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 					}
 					toolCallsMap[event.Item.ID] = info
 					toolCallsByIndex[event.OutputIndex] = info
+				} else if event.Item.Type == "image_generation_call" {
+					if !imageGenCallsEmitted[event.Item.ID] {
+						chunk := message.AssistantChunk{
+							BaseChunk: message.BaseChunk{ID: textStream.id},
+							Content: []message.Block{
+								&message.ServerToolCall{
+									ID:    event.Item.ID,
+									Name:  "image_generation",
+									Index: int(event.OutputIndex),
+									Extras: map[string]any{
+										ResponseIDKey: textStream.id,
+									},
+								},
+							},
+							Metadata: map[string]any{
+								ResponseIDKey: textStream.id,
+							},
+						}
+						if !textStream.emit(chunk) {
+							return
+						}
+						imageGenCallsEmitted[event.Item.ID] = true
+					}
+				}
+
+			case "response.image_generation_call.partial_image":
+				partial := event.AsResponseImageGenerationCallPartialImage()
+				if !imageGenCallsEmitted[partial.ItemID] && partial.ItemID != "" {
+					callChunk := message.AssistantChunk{
+						BaseChunk: message.BaseChunk{ID: textStream.id},
+						Content: []message.Block{
+							&message.ServerToolCall{
+								ID:    partial.ItemID,
+								Name:  "image_generation",
+								Index: int(partial.OutputIndex),
+								Extras: map[string]any{
+									ResponseIDKey: textStream.id,
+								},
+							},
+						},
+						Metadata: map[string]any{
+							ResponseIDKey: textStream.id,
+						},
+					}
+					if !textStream.emit(callChunk) {
+						return
+					}
+					imageGenCallsEmitted[partial.ItemID] = true
+				}
+				if partial.PartialImageB64 != "" {
+					imgBytes, err := base64.StdEncoding.DecodeString(partial.PartialImageB64)
+					if err != nil {
+						yield(message.AssistantChunk{}, fmt.Errorf("%s: decode partial image %q: %w", provider, partial.ItemID, err))
+						return
+					}
+					mimeType := imageFormatToMIMEType(partial.OutputFormat, imgBytes)
+					metadataMap := map[string]any{
+						"status":              "generating",
+						"partial_image_index": int(partial.PartialImageIndex),
+					}
+					if partial.Background != "" {
+						metadataMap["background"] = partial.Background
+					}
+					if partial.OutputFormat != "" {
+						metadataMap["output_format"] = partial.OutputFormat
+					}
+					if partial.Quality != "" {
+						metadataMap["quality"] = partial.Quality
+					}
+					if partial.Size != "" {
+						metadataMap["size"] = partial.Size
+					}
+					chunk := message.AssistantChunk{
+						BaseChunk: message.BaseChunk{ID: textStream.id},
+						Content: []message.Block{
+							&message.ServerToolResult{
+								ToolCallID: partial.ItemID,
+								Name:       "image_generation",
+								Partial:    true,
+								Content: message.Content{
+									&message.ImageBlock{
+										Data:     imgBytes,
+										MIMEType: mimeType,
+										Extras: map[string]any{
+											PartialImageIndexKey: int(partial.PartialImageIndex),
+											ResponseIDKey:        textStream.id,
+										},
+									},
+								},
+								Output: metadataMap,
+								Extras: map[string]any{
+									ResponseIDKey: textStream.id,
+								},
+							},
+						},
+						Metadata: map[string]any{
+							ResponseIDKey: textStream.id,
+						},
+					}
+					if !textStream.emit(chunk) {
+						return
+					}
 				}
 
 			case "response.output_text.delta", "response.output_text.done":
@@ -281,6 +385,110 @@ func StreamResponsesRequest(ctx context.Context, client *responses.ResponseServi
 						},
 					}
 					if !textStream.emit(chunk) {
+						return
+					}
+				} else if event.Item.Type == "image_generation_call" {
+					ig := event.Item.AsImageGenerationCall()
+					if !imageGenCallsEmitted[ig.ID] {
+						callChunk := message.AssistantChunk{
+							BaseChunk: message.BaseChunk{ID: textStream.id},
+							Content: []message.Block{
+								&message.ServerToolCall{
+									ID:    ig.ID,
+									Name:  "image_generation",
+									Index: int(event.OutputIndex),
+									Extras: map[string]any{
+										ResponseIDKey: textStream.id,
+									},
+								},
+							},
+							Metadata: map[string]any{
+								ResponseIDKey: textStream.id,
+							},
+						}
+						if !textStream.emit(callChunk) {
+							return
+						}
+						imageGenCallsEmitted[ig.ID] = true
+					}
+
+					var content message.Content
+					if ig.Result != "" {
+						imgBytes, err := base64.StdEncoding.DecodeString(ig.Result)
+						if err != nil {
+							yield(message.AssistantChunk{}, fmt.Errorf("%s: decode generated image %q: %w", provider, ig.ID, err))
+							return
+						}
+						mimeType := imageFormatToMIMEType(ig.OutputFormat, imgBytes)
+						content = message.Content{
+							&message.ImageBlock{
+								Data:     imgBytes,
+								MIMEType: mimeType,
+								Extras: map[string]any{
+									ResponseIDKey: textStream.id,
+								},
+							},
+						}
+					}
+
+					output := map[string]any{
+						"status": ig.Status,
+					}
+					if ig.RevisedPrompt != "" {
+						output["revised_prompt"] = ig.RevisedPrompt
+					}
+					if ig.Action != "" {
+						output["action"] = ig.Action
+					}
+					if ig.Background != "" {
+						output["background"] = ig.Background
+					}
+					if ig.OutputFormat != "" {
+						output["output_format"] = ig.OutputFormat
+					}
+					if ig.Quality != "" {
+						output["quality"] = ig.Quality
+					}
+					if ig.Size != "" {
+						output["size"] = ig.Size
+					}
+					if ig.Error.Code != "" || ig.Error.Message != "" || ig.Error.Type != "" || ig.Error.Param != "" {
+						errMap := map[string]any{}
+						if ig.Error.Code != "" {
+							errMap["code"] = ig.Error.Code
+						}
+						if ig.Error.Message != "" {
+							errMap["message"] = ig.Error.Message
+						}
+						if ig.Error.Type != "" {
+							errMap["type"] = ig.Error.Type
+						}
+						if ig.Error.Param != "" {
+							errMap["param"] = ig.Error.Param
+						}
+						output["error"] = errMap
+					}
+
+					resChunk := message.AssistantChunk{
+						BaseChunk: message.BaseChunk{ID: textStream.id},
+						Content: []message.Block{
+							&message.ServerToolResult{
+								ToolCallID: ig.ID,
+								Name:       "image_generation",
+								Partial:    false,
+								Content:    content,
+								Output:     output,
+								IsError:    ig.Status == "failed",
+								Extras: map[string]any{
+									ResponseIDKey: textStream.id,
+								},
+							},
+						},
+						Metadata: map[string]any{
+							ResponseIDKey: textStream.id,
+						},
+					}
+					if !textStream.emit(resChunk) {
 						return
 					}
 				}
@@ -586,51 +794,100 @@ func EncodeResponsesRequest(request *llm.Request, opts ResponsesOptions, systemR
 						tc.Name,
 					))
 				} else if stc, ok := block.(*message.ServerToolCall); ok {
-					args := stc.Args
-					if args == nil {
-						args = make(map[string]any)
+					switch stc.Name {
+					case "image_generation":
+						// OpenAI Responses input schema represents call+result as a single
+						// image_generation_call item emitted from ServerToolResult.
+					default:
+						args := stc.Args
+						if args == nil {
+							args = make(map[string]any)
+						}
+						stcParam := responses.ResponseInputItemToolSearchCallParam{
+							Arguments: args,
+							Status:    "completed",
+							Execution: "server",
+						}
+						if stc.ID != "" {
+							stcParam.CallID = openai.String(stc.ID)
+						}
+						inputItems = append(inputItems, responses.ResponseInputItemUnionParam{
+							OfToolSearchCall: &stcParam,
+						})
 					}
-					stcParam := responses.ResponseInputItemToolSearchCallParam{
-						Arguments: args,
-						Status:    "completed",
-						Execution: "server",
-					}
-					if stc.ID != "" {
-						stcParam.CallID = openai.String(stc.ID)
-					}
-					inputItems = append(inputItems, responses.ResponseInputItemUnionParam{
-						OfToolSearchCall: &stcParam,
-					})
 				} else if str, ok := block.(*message.ServerToolResult); ok {
-					tsoTools := make([]responses.ResponseToolSearchOutputItemParamToolUnion, 0)
-					for _, b := range str.Content {
-						if ref, ok := b.(*message.ToolReferenceBlock); ok {
-							resolved := resolveToolParam(ref.ToolName, request.Tools, opts.StrictTools)
-							if resolved.OfFunction != nil {
-								tsoTools = append(tsoTools, responses.ResponseToolSearchOutputItemParamToolUnion{
-									OfFunction: resolved.OfFunction,
-								})
-							}
-						} else if tdb, ok := b.(*message.ToolDefinitionBlock); ok {
-							funcParam := toolDefinitionToParam(tdb, opts.StrictTools)
-							if funcParam.OfFunction != nil {
-								tsoTools = append(tsoTools, responses.ResponseToolSearchOutputItemParamToolUnion{
-									OfFunction: funcParam.OfFunction,
-								})
+					switch str.Name {
+					case "image_generation":
+						status := "completed"
+						if str.IsError {
+							status = "failed"
+						}
+						outMap, _ := str.Output.(map[string]any)
+						if s, ok := outMap["status"].(string); ok && s != "" {
+							status = s
+						}
+						igParam := responses.ResponseInputItemImageGenerationCallParam{
+							ID:     str.ToolCallID,
+							Status: status,
+						}
+						for _, b := range str.Content {
+							if img, ok := b.(*message.ImageBlock); ok && img != nil && len(img.Data) > 0 {
+								igParam.Result = openai.String(base64.StdEncoding.EncodeToString(img.Data))
+								break
 							}
 						}
+						if v, ok := outMap["revised_prompt"].(string); ok && v != "" {
+							igParam.RevisedPrompt = openai.String(v)
+						}
+						if v, ok := outMap["action"].(string); ok && v != "" {
+							igParam.Action = openai.String(v)
+						}
+						if v, ok := outMap["background"].(string); ok && v != "" {
+							igParam.Background = openai.String(v)
+						}
+						if v, ok := outMap["output_format"].(string); ok && v != "" {
+							igParam.OutputFormat = openai.String(v)
+						}
+						if v, ok := outMap["quality"].(string); ok && v != "" {
+							igParam.Quality = v
+						}
+						if v, ok := outMap["size"].(string); ok && v != "" {
+							igParam.Size = openai.String(v)
+						}
+						inputItems = append(inputItems, responses.ResponseInputItemUnionParam{
+							OfImageGenerationCall: &igParam,
+						})
+					default:
+						tsoTools := make([]responses.ResponseToolSearchOutputItemParamToolUnion, 0)
+						for _, b := range str.Content {
+							if ref, ok := b.(*message.ToolReferenceBlock); ok {
+								resolved := resolveToolParam(ref.ToolName, request.Tools, opts.StrictTools)
+								if resolved.OfFunction != nil {
+									tsoTools = append(tsoTools, responses.ResponseToolSearchOutputItemParamToolUnion{
+										OfFunction: resolved.OfFunction,
+									})
+								}
+							} else if tdb, ok := b.(*message.ToolDefinitionBlock); ok {
+								funcParam := toolDefinitionToParam(tdb, opts.StrictTools)
+								if funcParam.OfFunction != nil {
+									tsoTools = append(tsoTools, responses.ResponseToolSearchOutputItemParamToolUnion{
+										OfFunction: funcParam.OfFunction,
+									})
+								}
+							}
+						}
+						tsoParam := responses.ResponseToolSearchOutputItemParam{
+							Tools:     tsoTools,
+							Status:    responses.ResponseToolSearchOutputItemParamStatusCompleted,
+							Execution: responses.ResponseToolSearchOutputItemParamExecutionServer,
+						}
+						if str.ToolCallID != "" {
+							tsoParam.CallID = openai.String(str.ToolCallID)
+						}
+						inputItems = append(inputItems, responses.ResponseInputItemUnionParam{
+							OfToolSearchOutput: &tsoParam,
+						})
 					}
-					tsoParam := responses.ResponseToolSearchOutputItemParam{
-						Tools:     tsoTools,
-						Status:    responses.ResponseToolSearchOutputItemParamStatusCompleted,
-						Execution: responses.ResponseToolSearchOutputItemParamExecutionServer,
-					}
-					if str.ToolCallID != "" {
-						tsoParam.CallID = openai.String(str.ToolCallID)
-					}
-					inputItems = append(inputItems, responses.ResponseInputItemUnionParam{
-						OfToolSearchOutput: &tsoParam,
-					})
 				}
 			}
 
@@ -685,6 +942,37 @@ func EncodeResponsesRequest(request *llm.Request, opts ResponsesOptions, systemR
 			OfToolSearch: &responses.ToolSearchToolParam{
 				Execution: responses.ToolSearchToolExecutionServer,
 			},
+		})
+	}
+	if opts.ImageGeneration != nil {
+		cfg := opts.ImageGeneration
+		igTool := responses.ToolImageGenerationParam{
+			Model:         cfg.Model,
+			Action:        cfg.Action,
+			Background:    cfg.Background,
+			InputFidelity: cfg.InputFidelity,
+			Moderation:    cfg.Moderation,
+			OutputFormat:  cfg.OutputFormat,
+			Quality:       cfg.Quality,
+			Size:          cfg.Size,
+			Complexity:    cfg.Complexity,
+		}
+		if cfg.OutputCompression != nil {
+			igTool.OutputCompression = openai.Int(int64(*cfg.OutputCompression))
+		}
+		if cfg.PartialImages != nil {
+			igTool.PartialImages = openai.Int(int64(*cfg.PartialImages))
+		}
+		if cfg.InputImageMaskURL != "" || cfg.InputImageMaskFileID != "" {
+			if cfg.InputImageMaskURL != "" {
+				igTool.InputImageMask.ImageURL = openai.String(cfg.InputImageMaskURL)
+			}
+			if cfg.InputImageMaskFileID != "" {
+				igTool.InputImageMask.FileID = openai.String(cfg.InputImageMaskFileID)
+			}
+		}
+		tools = append(tools, responses.ToolUnionParam{
+			OfImageGeneration: &igTool,
 		})
 	}
 
@@ -843,9 +1131,47 @@ func extractResponseID(msg message.Message) string {
 			if id, ok := b.Extras[ResponseIDKey].(string); ok && id != "" {
 				return id
 			}
+		case *message.ServerToolCall:
+			if id, ok := b.Extras[ResponseIDKey].(string); ok && id != "" {
+				return id
+			}
+		case *message.ServerToolResult:
+			if id, ok := b.Extras[ResponseIDKey].(string); ok && id != "" {
+				return id
+			}
+			for _, nested := range b.Content {
+				if img, ok := nested.(*message.ImageBlock); ok && img != nil {
+					if id, ok := img.Extras[ResponseIDKey].(string); ok && id != "" {
+						return id
+					}
+				}
+			}
+		case *message.ImageBlock:
+			if id, ok := b.Extras[ResponseIDKey].(string); ok && id != "" {
+				return id
+			}
 		}
 	}
 	return msg.GetID()
+}
+
+func imageFormatToMIMEType(format string, data []byte) string {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "png":
+		return "image/png"
+	case "jpeg", "jpg":
+		return "image/jpeg"
+	case "webp":
+		return "image/webp"
+	case "gif":
+		return "image/gif"
+	case "svg":
+		return "image/svg+xml"
+	}
+	if len(data) > 0 {
+		return http.DetectContentType(data)
+	}
+	return "image/png"
 }
 
 func toResponseUserInputItemWithModel(model string, m *message.User) (responses.ResponseInputItemUnionParam, error) {

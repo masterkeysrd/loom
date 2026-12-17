@@ -208,6 +208,53 @@ msg := message.NewUser(
 
 > **Note.** Native tool search and mid-conversation tool additions require `gpt-5.4` or later with the Responses API. For models prior to `gpt-5.4` (e.g. `gpt-4o`, `o3-mini`) or when using standard Chat Completions, use `llm.DeferredToolsMiddleware(nil)` and `llm.InlineToolsMiddleware(nil)` to gain deferred and inline tool benefits via client-side transformation.
 
+### Conversational Image Generation (`image_generation`)
+
+Loom supports OpenAI's built-in `image_generation` server tool through the Responses API. Passing `loomopenai.WithImageGeneration(...)` automatically routes requests to `/v1/responses`:
+
+```go
+partials := 2
+model = model.WithExtension(loomopenai.WithImageGeneration(loomopenai.ImageGenerationConfig{
+    Model:         "gpt-image-2.6-sunburst",
+    OutputFormat:  "png",
+    Quality:       "high",
+    Size:          "1024x1024",
+    PartialImages: &partials, // 0..3 streaming previews
+}))
+
+resp, err := model.Generate(ctx, []message.Message{
+    message.NewUserText("Design a minimalist mountain logo."),
+})
+if err != nil {
+    log.Fatal(err)
+}
+
+for _, img := range resp.Images() {
+    // img.Data holds decoded image bytes; img.MIMEType is e.g. "image/png"
+    _ = os.WriteFile("logo.png", img.Data, 0o644)
+}
+```
+
+#### Configuration (`ImageGenerationConfig`)
+All fields in `ImageGenerationConfig` are optional overrides over OpenAI's API defaults:
+* `Model`, `Action` (`"generate"`, `"edit"`, `"auto"`), `Background` (`"transparent"`, `"opaque"`, `"auto"`), `InputFidelity` (`"high"`, `"low"`), `Moderation` (`"auto"`, `"low"`), `Complexity` (`"low"`, `"medium"`, `"high"`).
+* `OutputFormat` (`"png"`, `"webp"`, `"jpeg"`, `"gif"`, `"svg"`), `OutputCompression`, `Quality`, `Size`.
+* `PartialImages` (`0`–`3`) to stream intermediate preview images.
+* `InputImageMaskURL` / `InputImageMaskFileID` for inpainting masks.
+
+#### Partial Image Streaming
+When `PartialImages` is greater than `0`, `model.Stream(...)` emits:
+1. A `*message.ServerToolCall` (`Name: "image_generation"`) when the tool call begins.
+2. Intermediate `*message.ServerToolResult` chunks (`Partial: true`) containing preview `*message.ImageBlock` values tagged with `Extras[loomopenai.PartialImageIndexKey]`.
+3. A final `*message.ServerToolResult` (`Partial: false`) with the completed image and metadata (`status`, `revised_prompt`, `action`, `background`, `output_format`, `quality`, `size`, and `error` on failure).
+
+`message.AssistantAggregator` automatically coalesces all partial previews for a given tool call ID into the single final `ServerToolResult`, so `resp.Images()` returns only the final generated image(s).
+
+#### Multi-Turn Editing & Replay
+You can continue editing or referencing generated images across turns in either storage mode:
+* **Stateful (`UsePreviousResponseID: true`)**: Loom extracts `openai.response_id` even from image-only assistant turns and sets `previous_response_id` automatically.
+* **Stateless / Zero Data Retention (`Store: false`)**: Loom replays the assistant turn's `ServerToolResult{Name: "image_generation"}` back to OpenAI as an `image_generation_call` input item with its base64 `result` and generation metadata.
+
 ## 6. Model Catalog & Live Discovery
 
 The provider includes a static catalog of OpenAI models (with pricing, modalities, and context limits) accessible synchronously via `ListProfiles()` and `GetProfile()`, and also implements [`llm.ModelLister`](../llm/discovery.md#list-available-models) against OpenAI's `/v1/models` and `/v1/models/{model}` endpoints:

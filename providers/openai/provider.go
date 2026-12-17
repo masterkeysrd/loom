@@ -217,6 +217,8 @@ func (p *Provider) shouldUseResponsesAPI(req *llm.Request) (bool, ResponsesOptio
 	if ext, ok := req.Extensions[ResponsesExtensionID]; ok {
 		if ro, ok := ext.(ResponsesOptions); ok {
 			opts = ro
+		} else if ro, ok := ext.(*ResponsesOptions); ok && ro != nil {
+			opts = *ro
 		}
 	}
 
@@ -227,7 +229,7 @@ func (p *Provider) shouldUseResponsesAPI(req *llm.Request) (bool, ResponsesOptio
 
 	// 2. Feature-based triggers (built-in tools, state continuation)
 	if opts.WebSearch || opts.FileSearch != nil || opts.CodeInterpreter || opts.ToolSearch ||
-		opts.UsePreviousResponseID || opts.PreviousResponseID != "" {
+		opts.ImageGeneration != nil || opts.UsePreviousResponseID || opts.PreviousResponseID != "" {
 		return true, opts
 	}
 

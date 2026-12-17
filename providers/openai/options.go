@@ -15,6 +15,9 @@ const (
 	// ReasoningIDKey is the key stored in ThinkingBlock.Extras preserving the reasoning item ID (e.g. "rs_...").
 	ReasoningIDKey = "openai.reasoning_id"
 
+	// PartialImageIndexKey is the metadata key stored in ImageBlock.Extras for partial image streaming previews.
+	PartialImageIndexKey = "openai.partial_image_index"
+
 	// ResponsesExtensionID is the unique extension ID for ResponsesOptions.
 	ResponsesExtensionID = "openai.responses"
 )
@@ -39,6 +42,23 @@ type FileSearchConfig struct {
 
 	// MaxNumResults specifies the maximum number of search results to retrieve (1-50).
 	MaxNumResults int64 `json:"max_num_results,omitempty"`
+}
+
+// ImageGenerationConfig specifies parameters for OpenAI's built-in image_generation tool.
+type ImageGenerationConfig struct {
+	Model                string `json:"model,omitempty"`
+	Action               string `json:"action,omitempty"`
+	Background           string `json:"background,omitempty"`
+	InputFidelity        string `json:"input_fidelity,omitempty"`
+	Moderation           string `json:"moderation,omitempty"`
+	OutputFormat         string `json:"output_format,omitempty"`
+	OutputCompression    *int   `json:"output_compression,omitempty"`
+	PartialImages        *int   `json:"partial_images,omitempty"`
+	Quality              string `json:"quality,omitempty"`
+	Size                 string `json:"size,omitempty"`
+	Complexity           string `json:"complexity,omitempty"`
+	InputImageMaskURL    string `json:"input_image_mask_url,omitempty"`
+	InputImageMaskFileID string `json:"input_image_mask_file_id,omitempty"`
 }
 
 // ResponsesOptions configures OpenAI Responses API behavior for an individual request or model.
@@ -73,6 +93,9 @@ type ResponsesOptions struct {
 	// ToolSearch enables OpenAI's built-in server-side tool_search tool (requires gpt-5.4 or later).
 	ToolSearch bool `json:"tool_search,omitempty"`
 
+	// ImageGeneration enables OpenAI's built-in image_generation tool.
+	ImageGeneration *ImageGenerationConfig `json:"image_generation,omitempty"`
+
 	// StrictTools enables strict parameter validation (Structured Outputs) for function tools.
 	// When false (default), standard schema rules apply, allowing optional parameters.
 	// When true, all properties must be marked as required and additionalProperties must be false.
@@ -101,6 +124,16 @@ func WithFileSearch(vectorStoreIDs ...string) ResponsesOptions {
 // WithToolSearch returns a ResponsesOptions extension enabling built-in server-side tool search.
 func WithToolSearch() ResponsesOptions {
 	return ResponsesOptions{ToolSearch: true}
+}
+
+// WithImageGeneration returns a ResponsesOptions extension enabling OpenAI's
+// built-in image_generation tool. Optional cfg values override API defaults.
+func WithImageGeneration(cfg ...ImageGenerationConfig) ResponsesOptions {
+	var c ImageGenerationConfig
+	if len(cfg) > 0 {
+		c = cfg[0]
+	}
+	return ResponsesOptions{ImageGeneration: &c}
 }
 
 // WithPreviousResponse returns a ResponsesOptions extension with an explicit previous response ID.

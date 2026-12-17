@@ -685,6 +685,47 @@ func TestShouldUseResponsesAPI(t *testing.T) {
 	if use {
 		t.Errorf("expected APIModeChatCompletions to not route to responses even with ToolReferenceBlock")
 	}
+
+	// 14. Auto-routing: WithImageGeneration() and ImageGeneration config
+	reqImageGen := &llm.Request{
+		Model: "gpt-4o",
+		Extensions: map[string]llm.Extension{
+			ResponsesExtensionID: WithImageGeneration(),
+		},
+	}
+	use, opts = defaultProv.shouldUseResponsesAPI(reqImageGen)
+	if !use || opts.ImageGeneration == nil {
+		t.Errorf("expected auto-routing to responses API when WithImageGeneration() is used")
+	}
+
+	reqImageGenCfg := &llm.Request{
+		Model: "gpt-4o",
+		Extensions: map[string]llm.Extension{
+			ResponsesExtensionID: ResponsesOptions{
+				ImageGeneration: &ImageGenerationConfig{
+					Model:        "gpt-image-1",
+					OutputFormat: "webp",
+				},
+			},
+		},
+	}
+	use, opts = defaultProv.shouldUseResponsesAPI(reqImageGenCfg)
+	if !use || opts.ImageGeneration == nil || opts.ImageGeneration.Model != "gpt-image-1" {
+		t.Errorf("expected auto-routing to responses API when ImageGeneration config is set")
+	}
+
+	reqImageGenPtr := &llm.Request{
+		Model: "gpt-4o",
+		Extensions: map[string]llm.Extension{
+			ResponsesExtensionID: &ResponsesOptions{
+				ImageGeneration: &ImageGenerationConfig{Size: "1024x1024"},
+			},
+		},
+	}
+	use, opts = defaultProv.shouldUseResponsesAPI(reqImageGenPtr)
+	if !use || opts.ImageGeneration == nil || opts.ImageGeneration.Size != "1024x1024" {
+		t.Errorf("expected auto-routing to responses API when *ResponsesOptions has ImageGeneration set")
+	}
 }
 
 func TestToResponseNewParamsBasic(t *testing.T) {
@@ -1582,4 +1623,433 @@ func TestModalityValidation_ResponsesAPIWire(t *testing.T) {
 			t.Fatal("expected non-nil stream response")
 		}
 	})
+}
+
+func TestEncodeResponsesRequest_ImageGenerationTool(t *testing.T) {
+	compression := 85
+	partials := 2
+	req := &llm.Request{
+		Model: "gpt-4o",
+		Messages: []message.Message{
+			message.NewUserText("Draw a sunset over the mountains."),
+		},
+	}
+
+	opts := WithImageGeneration(ImageGenerationConfig{
+		Model:                "gpt-image-2.6-sunburst",
+		Action:               "edit",
+		Background:           "transparent",
+		InputFidelity:        "high",
+		Moderation:           "low",
+		OutputFormat:         "webp",
+		OutputCompression:    &compression,
+		PartialImages:        &partials,
+		Quality:              "high",
+		Size:                 "1536x1024",
+		Complexity:           "medium",
+		InputImageMaskURL:    "data:image/png;base64,maskdata",
+		InputImageMaskFileID: "file_mask_123",
+	})
+
+	params, err := EncodeResponsesRequest(req, opts, responses.EasyInputMessageRoleSystem)
+	if err != nil {
+		t.Fatalf("EncodeResponsesRequest failed: %v", err)
+	}
+
+	if len(params.Tools) != 1 {
+		t.Fatalf("expected 1 tool, got %d", len(params.Tools))
+	}
+	ig := params.Tools[0].OfImageGeneration
+	if ig == nil {
+		t.Fatalf("expected OfImageGeneration tool, got %+v", params.Tools[0])
+	}
+	if ig.Model != "gpt-image-2.6-sunburst" {
+		t.Errorf("Model = %q, want %q", ig.Model, "gpt-image-2.6-sunburst")
+	}
+	if ig.Action != "edit" {
+		t.Errorf("Action = %q, want %q", ig.Action, "edit")
+	}
+	if ig.Background != "transparent" {
+		t.Errorf("Background = %q, want %q", ig.Background, "transparent")
+	}
+	if ig.InputFidelity != "high" {
+		t.Errorf("InputFidelity = %q, want %q", ig.InputFidelity, "high")
+	}
+	if ig.Moderation != "low" {
+		t.Errorf("Moderation = %q, want %q", ig.Moderation, "low")
+	}
+	if ig.OutputFormat != "webp" {
+		t.Errorf("OutputFormat = %q, want %q", ig.OutputFormat, "webp")
+	}
+	if !ig.OutputCompression.Valid() || ig.OutputCompression.Value != 85 {
+		t.Errorf("OutputCompression = %+v, want 85", ig.OutputCompression)
+	}
+	if !ig.PartialImages.Valid() || ig.PartialImages.Value != 2 {
+		t.Errorf("PartialImages = %+v, want 2", ig.PartialImages)
+	}
+	if ig.Quality != "high" {
+		t.Errorf("Quality = %q, want %q", ig.Quality, "high")
+	}
+	if ig.Size != "1536x1024" {
+		t.Errorf("Size = %q, want %q", ig.Size, "1536x1024")
+	}
+	if ig.Complexity != "medium" {
+		t.Errorf("Complexity = %q, want %q", ig.Complexity, "medium")
+	}
+	if !ig.InputImageMask.ImageURL.Valid() || ig.InputImageMask.ImageURL.Value != "data:image/png;base64,maskdata" {
+		t.Errorf("InputImageMask.ImageURL = %+v, want data URL", ig.InputImageMask.ImageURL)
+	}
+	if !ig.InputImageMask.FileID.Valid() || ig.InputImageMask.FileID.Value != "file_mask_123" {
+		t.Errorf("InputImageMask.FileID = %+v, want file_mask_123", ig.InputImageMask.FileID)
+	}
+
+	raw, err := json.Marshal(params.Tools[0])
+	if err != nil {
+		t.Fatalf("marshal tool: %v", err)
+	}
+	if !bytes.Contains(raw, []byte(`"type":"image_generation"`)) {
+		t.Errorf("expected type image_generation in JSON: %s", raw)
+	}
+}
+
+func TestStreamResponses_ImageGenerationLifecycle(t *testing.T) {
+	preview0 := []byte("preview-zero")
+	preview1 := []byte("preview-one")
+	finalPNG := []byte("\x89PNG\r\n\x1a\nfinal-image-bytes")
+
+	events := []string{
+		`{"type":"response.created","response":{"id":"resp_img_1"}}`,
+		`{"type":"response.output_item.added","output_index":0,"item":{"id":"ig_1","type":"image_generation_call","status":"in_progress"}}`,
+		fmt.Sprintf(`{"type":"response.image_generation_call.partial_image","item_id":"ig_1","output_index":0,"partial_image_index":0,"partial_image_b64":%q,"output_format":"png","quality":"high","size":"1024x1024"}`, base64.StdEncoding.EncodeToString(preview0)),
+		fmt.Sprintf(`{"type":"response.image_generation_call.partial_image","item_id":"ig_1","output_index":0,"partial_image_index":1,"partial_image_b64":%q,"output_format":"png","quality":"high","size":"1024x1024"}`, base64.StdEncoding.EncodeToString(preview1)),
+		fmt.Sprintf(`{"type":"response.output_item.done","output_index":0,"item":{"id":"ig_1","type":"image_generation_call","status":"completed","action":"generate","background":"opaque","output_format":"png","quality":"high","size":"1024x1024","revised_prompt":"A vibrant sunset over snowy mountains","result":%q}}`, base64.StdEncoding.EncodeToString(finalPNG)),
+		`{"type":"response.completed","response":{"id":"resp_img_1","output":[{"id":"ig_1","type":"image_generation_call","status":"completed","result":""}]}}`,
+	}
+
+	reply, emitted := collectCitationEvents(t, events...)
+
+	var calls int
+	var partials []*message.ServerToolResult
+	var finals []*message.ServerToolResult
+	for _, blk := range emitted {
+		switch b := blk.(type) {
+		case *message.ServerToolCall:
+			calls++
+			if b.ID != "ig_1" || b.Name != "image_generation" {
+				t.Errorf("unexpected ServerToolCall: %+v", b)
+			}
+		case *message.ServerToolResult:
+			if b.Partial {
+				partials = append(partials, b)
+			} else {
+				finals = append(finals, b)
+			}
+		}
+	}
+
+	if calls != 1 {
+		t.Errorf("expected 1 ServerToolCall emitted, got %d", calls)
+	}
+	if len(partials) != 2 {
+		t.Fatalf("expected 2 partial ServerToolResult chunks, got %d", len(partials))
+	}
+	for i, p := range partials {
+		if len(p.Content) != 1 {
+			t.Fatalf("partial %d content len = %d, want 1", i, len(p.Content))
+		}
+		img, ok := p.Content[0].(*message.ImageBlock)
+		if !ok {
+			t.Fatalf("partial %d block type = %T, want *message.ImageBlock", i, p.Content[0])
+		}
+		if gotIdx, ok := img.Extras[PartialImageIndexKey].(int); !ok || gotIdx != i {
+			t.Errorf("partial %d PartialImageIndexKey = %v, want %d", i, img.Extras[PartialImageIndexKey], i)
+		}
+		if img.MIMEType != "image/png" {
+			t.Errorf("partial %d MIMEType = %q, want image/png", i, img.MIMEType)
+		}
+	}
+	if len(finals) != 1 {
+		t.Fatalf("expected 1 final ServerToolResult, got %d", len(finals))
+	}
+
+	// Verify AssistantAggregator coalesces previews into one final ServerToolResult and Images() returns 1 final image
+	if got := len(reply.ServerToolCalls()); got != 1 {
+		t.Errorf("aggregated ServerToolCalls = %d, want 1", got)
+	}
+	results := reply.ServerToolResults()
+	if len(results) != 1 {
+		t.Fatalf("aggregated ServerToolResults = %d, want 1", len(results))
+	}
+	if results[0].Partial {
+		t.Errorf("expected aggregated ServerToolResult.Partial = false")
+	}
+	outMap, ok := results[0].Output.(map[string]any)
+	if !ok {
+		t.Fatalf("expected Output map, got %T", results[0].Output)
+	}
+	if outMap["revised_prompt"] != "A vibrant sunset over snowy mountains" {
+		t.Errorf("revised_prompt = %v", outMap["revised_prompt"])
+	}
+	if outMap["status"] != "completed" {
+		t.Errorf("status = %v", outMap["status"])
+	}
+
+	imgs := reply.Images()
+	if len(imgs) != 1 {
+		t.Fatalf("expected reply.Images() len = 1, got %d", len(imgs))
+	}
+	if !bytes.Equal(imgs[0].Data, finalPNG) {
+		t.Errorf("final image data = %q, want %q", imgs[0].Data, finalPNG)
+	}
+	if imgs[0].MIMEType != "image/png" {
+		t.Errorf("final image MIMEType = %q, want image/png", imgs[0].MIMEType)
+	}
+}
+
+func TestStreamResponses_ImageGenerationFailed(t *testing.T) {
+	events := []string{
+		`{"type":"response.created","response":{"id":"resp_img_fail"}}`,
+		`{"type":"response.output_item.added","output_index":0,"item":{"id":"ig_fail","type":"image_generation_call","status":"in_progress"}}`,
+		`{"type":"response.output_item.done","output_index":0,"item":{"id":"ig_fail","type":"image_generation_call","status":"failed","result":"","error":{"code":"moderation_blocked","message":"Safety policy violation","param":"prompt","type":"invalid_request_error"}}}`,
+		`{"type":"response.completed","response":{"id":"resp_img_fail","output":[]}}`,
+	}
+
+	reply, _ := collectCitationEvents(t, events...)
+
+	results := reply.ServerToolResults()
+	if len(results) != 1 {
+		t.Fatalf("expected 1 ServerToolResult, got %d", len(results))
+	}
+	if !results[0].IsError {
+		t.Errorf("expected IsError = true for failed image generation call")
+	}
+	if len(reply.Images()) != 0 {
+		t.Errorf("expected 0 images on failed call, got %d", len(reply.Images()))
+	}
+	outMap, ok := results[0].Output.(map[string]any)
+	if !ok {
+		t.Fatalf("expected Output map, got %T", results[0].Output)
+	}
+	if outMap["status"] != "failed" {
+		t.Errorf("status = %v, want failed", outMap["status"])
+	}
+	errMap, ok := outMap["error"].(map[string]any)
+	if !ok || errMap["code"] != "moderation_blocked" {
+		t.Errorf("expected moderation_blocked error details, got %+v", outMap["error"])
+	}
+}
+
+func TestStreamResponses_ImageGenerationCitationAlignment(t *testing.T) {
+	preview := base64.StdEncoding.EncodeToString([]byte("partial"))
+	finalImg := base64.StdEncoding.EncodeToString([]byte("final-webp"))
+	textPart := citationTestPart{itemID: "msg_1", outputIndex: 1, contentIndex: 0}
+
+	const urlCitation = `{
+		"type": "url_citation",
+		"url": "https://example.org/art",
+		"title": "Art Reference",
+		"start_index": 4,
+		"end_index": 9
+	}`
+
+	events := []string{
+		`{"type":"response.created","response":{"id":"resp_cite_img"}}`,
+		`{"type":"response.output_item.added","output_index":0,"item":{"id":"ig_1","type":"image_generation_call","status":"in_progress"}}`,
+		fmt.Sprintf(`{"type":"response.image_generation_call.partial_image","item_id":"ig_1","output_index":0,"partial_image_index":0,"partial_image_b64":%q,"output_format":"webp"}`, preview),
+		fmt.Sprintf(`{"type":"response.image_generation_call.partial_image","item_id":"ig_1","output_index":0,"partial_image_index":1,"partial_image_b64":%q,"output_format":"webp"}`, preview),
+		fmt.Sprintf(`{"type":"response.output_item.done","output_index":0,"item":{"id":"ig_1","type":"image_generation_call","status":"completed","output_format":"webp","result":%q}}`, finalImg),
+		textPart.textDelta("See "),
+		textPart.textDelta("image here."),
+		textPart.annotationAdded(0, urlCitation),
+		`{"type":"response.output_item.done","output_index":1,"item":{"id":"msg_1","type":"message","content":[{"type":"output_text","text":"See image here."}]}}`,
+		`{"type":"response.completed","response":{"id":"resp_cite_img","output":[]}}`,
+	}
+
+	reply, _ := collectCitationEvents(t, events...)
+
+	if got := len(reply.Content); got != 3 {
+		t.Fatalf("expected 3 blocks (ServerToolCall, ServerToolResult, TextBlock), got %d", got)
+	}
+	annotations := requireCitedText(t, reply.Content[2], "See image here.", 1)
+	checkURLCitation(t, annotations[0], message.Citation{
+		URL:   "https://example.org/art",
+		Title: "Art Reference",
+		Span:  &message.CitationSpan{StartByte: 4, EndByte: 9},
+	})
+}
+
+func TestEncodeResponsesRequest_ImageGenerationReplayZDR(t *testing.T) {
+	storeFalse := false
+	imgData := []byte("generated-png-bytes")
+	encodedB64 := base64.StdEncoding.EncodeToString(imgData)
+
+	req := &llm.Request{
+		Model: "gpt-4o",
+		Messages: []message.Message{
+			message.NewUserText("Draw a red circle."),
+			&message.Assistant{
+				Content: message.Content{
+					&message.ServerToolCall{
+						ID:   "ig_call_1",
+						Name: "image_generation",
+					},
+					&message.ServerToolResult{
+						ToolCallID: "ig_call_1",
+						Name:       "image_generation",
+						Content: message.Content{
+							&message.ImageBlock{
+								Data:     imgData,
+								MIMEType: "image/png",
+							},
+						},
+						Output: map[string]any{
+							"status":         "completed",
+							"revised_prompt": "A bright red circle on white",
+							"action":         "generate",
+							"background":     "opaque",
+							"output_format":  "png",
+							"quality":        "high",
+							"size":           "1024x1024",
+						},
+					},
+					&message.TextBlock{Text: "Here is your red circle."},
+				},
+			},
+			message.NewUserText("Make it blue instead."),
+		},
+	}
+
+	params, err := EncodeResponsesRequest(req, ResponsesOptions{
+		Store:           &storeFalse,
+		ImageGeneration: &ImageGenerationConfig{},
+	}, responses.EasyInputMessageRoleSystem)
+	if err != nil {
+		t.Fatalf("EncodeResponsesRequest failed: %v", err)
+	}
+
+	inputList := params.Input.OfInputItemList
+	// Expected: User1, Assistant text, image_generation_call, User2
+	if len(inputList) != 4 {
+		t.Fatalf("expected 4 input items, got %d", len(inputList))
+	}
+
+	for i, item := range inputList {
+		if item.OfToolSearchCall != nil || item.OfToolSearchOutput != nil {
+			t.Fatalf("input item %d unexpectedly emitted tool_search item: %+v", i, item)
+		}
+	}
+
+	igItem := inputList[2].OfImageGenerationCall
+	if igItem == nil {
+		t.Fatalf("expected input item 2 to be OfImageGenerationCall, got %+v", inputList[2])
+	}
+	if igItem.ID != "ig_call_1" {
+		t.Errorf("ID = %q, want ig_call_1", igItem.ID)
+	}
+	if igItem.Status != "completed" {
+		t.Errorf("Status = %q, want completed", igItem.Status)
+	}
+	if !igItem.Result.Valid() || igItem.Result.Value != encodedB64 {
+		t.Errorf("Result = %+v, want %q", igItem.Result, encodedB64)
+	}
+	if !igItem.RevisedPrompt.Valid() || igItem.RevisedPrompt.Value != "A bright red circle on white" {
+		t.Errorf("RevisedPrompt = %+v", igItem.RevisedPrompt)
+	}
+	if !igItem.Action.Valid() || igItem.Action.Value != "generate" {
+		t.Errorf("Action = %+v", igItem.Action)
+	}
+	if !igItem.Background.Valid() || igItem.Background.Value != "opaque" {
+		t.Errorf("Background = %+v", igItem.Background)
+	}
+	if !igItem.OutputFormat.Valid() || igItem.OutputFormat.Value != "png" {
+		t.Errorf("OutputFormat = %+v", igItem.OutputFormat)
+	}
+	if igItem.Quality != "high" {
+		t.Errorf("Quality = %q, want high", igItem.Quality)
+	}
+	if !igItem.Size.Valid() || igItem.Size.Value != "1024x1024" {
+		t.Errorf("Size = %+v", igItem.Size)
+	}
+}
+
+func TestEncodeResponsesRequest_PreviousResponseIDFromImageOnlyTurn(t *testing.T) {
+	turns := []struct {
+		name      string
+		assistant *message.Assistant
+		wantID    string
+	}{
+		{
+			name: "server_tool_result_extras",
+			assistant: &message.Assistant{
+				Content: message.Content{
+					&message.ServerToolCall{ID: "ig_1", Name: "image_generation"},
+					&message.ServerToolResult{
+						ToolCallID: "ig_1",
+						Name:       "image_generation",
+						Content:    message.Content{&message.ImageBlock{Data: []byte("png"), MIMEType: "image/png"}},
+						Extras:     map[string]any{ResponseIDKey: "resp_from_str"},
+					},
+				},
+			},
+			wantID: "resp_from_str",
+		},
+		{
+			name: "nested_image_block_extras",
+			assistant: &message.Assistant{
+				Content: message.Content{
+					&message.ServerToolResult{
+						ToolCallID: "ig_2",
+						Name:       "image_generation",
+						Content: message.Content{
+							&message.ImageBlock{
+								Data:     []byte("png"),
+								MIMEType: "image/png",
+								Extras:   map[string]any{ResponseIDKey: "resp_from_nested_img"},
+							},
+						},
+					},
+				},
+			},
+			wantID: "resp_from_nested_img",
+		},
+		{
+			name: "top_level_image_block_extras",
+			assistant: &message.Assistant{
+				Content: message.Content{
+					&message.ImageBlock{
+						Data:     []byte("png"),
+						MIMEType: "image/png",
+						Extras:   map[string]any{ResponseIDKey: "resp_from_img"},
+					},
+				},
+			},
+			wantID: "resp_from_img",
+		},
+	}
+
+	for _, tc := range turns {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &llm.Request{
+				Model: "gpt-4o",
+				Messages: []message.Message{
+					message.NewUserText("Generate an icon."),
+					tc.assistant,
+					message.NewUserText("Add a drop shadow."),
+				},
+			}
+			params, err := EncodeResponsesRequest(req, ResponsesOptions{
+				UsePreviousResponseID: true,
+				ImageGeneration:       &ImageGenerationConfig{},
+			}, responses.EasyInputMessageRoleSystem)
+			if err != nil {
+				t.Fatalf("EncodeResponsesRequest failed: %v", err)
+			}
+			if params.PreviousResponseID.Value != tc.wantID {
+				t.Errorf("PreviousResponseID = %q, want %q", params.PreviousResponseID.Value, tc.wantID)
+			}
+			if len(params.Input.OfInputItemList) != 1 {
+				t.Errorf("expected 1 input item after pruning, got %d", len(params.Input.OfInputItemList))
+			}
+		})
+	}
 }

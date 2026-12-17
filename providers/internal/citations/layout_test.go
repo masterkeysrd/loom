@@ -136,3 +136,46 @@ func TestLayoutTracksAssembledTextPositions(t *testing.T) {
 		}
 	}
 }
+
+func TestLayoutCoalescesServerToolResultsByToolCallID(t *testing.T) {
+	blocks := message.Content{
+		&message.TextBlock{Text: "intro"},
+		&message.ServerToolResult{ToolCallID: "img_1", Name: "image_generation", Partial: true},
+		&message.ServerToolResult{ToolCallID: "img_1", Name: "image_generation", Partial: true},
+		&message.ServerToolResult{ToolCallID: "img_1", Name: "image_generation", Partial: false},
+		&message.ServerToolResult{ToolCallID: "img_2", Name: "image_generation", Partial: false},
+		&message.ServerToolResult{ToolCallID: "", Name: "image_generation", Partial: true},
+		&message.ServerToolResult{ToolCallID: "", Name: "image_generation", Partial: false},
+		&message.TextBlock{Text: "outro"},
+	}
+
+	var layout citations.Layout
+	aggregator := message.NewAssistantAggregator()
+	var indices []int
+	for _, block := range blocks {
+		index, start := layout.Observe(block)
+		indices = append(indices, index)
+		aggregator.Add(&message.AssistantChunk{Content: message.Content{block}})
+
+		if fragment, ok := block.(*message.TextBlock); ok {
+			answer, err := aggregator.Build()
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := len(answer.Content) - 1
+			if index != last {
+				t.Fatalf("fragment %q: target = %d, want %d", fragment.Text, index, last)
+			}
+			if start != 0 {
+				t.Errorf("fragment %q: starts at byte %d, want 0", fragment.Text, start)
+			}
+		}
+	}
+
+	wantIndices := []int{0, 1, 1, 1, 2, 3, 4, 5}
+	for i, want := range wantIndices {
+		if indices[i] != want {
+			t.Errorf("block %d: Observe index = %d, want %d", i, indices[i], want)
+		}
+	}
+}

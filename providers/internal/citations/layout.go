@@ -47,6 +47,11 @@ func (l *Layout) Observe(block message.Block) (blockIndex, byteOffset int) {
 		key.index = b.Index
 	case *message.ServerToolCallChunk:
 		key.index = b.Index
+	case *message.ServerToolResult:
+		if b.ToolCallID == "" {
+			return l.appendBlock(key), 0
+		}
+		key.id = b.ToolCallID
 	default:
 		return l.appendBlock(key), 0
 	}

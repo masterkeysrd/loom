@@ -5,12 +5,14 @@ package agentrepl
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/masterkeysrd/loom/graph"
@@ -102,7 +104,7 @@ func Run(ctx context.Context, model *llm.Model, opts Options) error {
 	if imageDir == "" {
 		imageDir = "./out"
 	}
-	var imageCounter int
+	var imageCounter, audioCounter int
 
 	builder := graph.New[AgentState]()
 	builder.AddNode("Agent", graph.NodeFunc(func(ctx context.Context, state AgentState) (graph.Command[AgentState], error) {
@@ -120,6 +122,7 @@ func Run(ctx context.Context, model *llm.Model, opts Options) error {
 			return nil, err
 		}
 		saveAssistantImages(imageDir, &imageCounter, resp)
+		saveAssistantAudio(imageDir, &audioCounter, resp)
 
 		return graph.Update[AgentState](func(s AgentState) AgentState {
 			s.Messages = append(s.Messages, resp)
@@ -287,6 +290,17 @@ func invokeBlocking(ctx context.Context, model *llm.Model, msgs message.MessageL
 	if txt := resp.Content.Text(); txt != "" {
 		fmt.Printf("\nAssistant: %s\n", txt)
 	}
+	for _, aud := range resp.Audio() {
+		if aud == nil {
+			continue
+		}
+		if thought, ok := aud.Extras["thought"].(bool); ok && thought {
+			continue
+		}
+		if aud.Transcript != "" {
+			fmt.Printf("[Transcript: %s]\n", aud.Transcript)
+		}
+	}
 	printMetrics(resp.DoneReason, resp.Metrics)
 	return resp, nil
 }
@@ -328,6 +342,18 @@ func invokeStreaming(ctx context.Context, model *llm.Model, msgs message.Message
 					textStarted = true
 				}
 				fmt.Print(b.Text)
+			case *message.AudioBlock:
+				if b.Transcript != "" {
+					if thoughtStarted {
+						fmt.Print("\033[0m\n\n")
+						thoughtStarted = false
+					}
+					if !textStarted {
+						fmt.Printf("\n[%s]:\n", model.Name())
+						textStarted = true
+					}
+					fmt.Print(b.Transcript)
+				}
 			}
 		}
 	}
@@ -439,6 +465,113 @@ func saveAssistantImages(dir string, counter *int, resp *message.Assistant) {
 	}
 }
 
+func saveAssistantAudio(dir string, counter *int, resp *message.Assistant) {
+	if resp == nil {
+		return
+	}
+	audios := resp.Audio()
+	if len(audios) == 0 {
+		return
+	}
+	if dir == "" {
+		dir = "./out"
+	}
+	for _, aud := range audios {
+		if aud == nil {
+			continue
+		}
+		if thought, ok := aud.Extras["thought"].(bool); ok && thought {
+			mime := aud.MIMEType
+			if mime == "" {
+				mime = "unknown"
+			}
+			fmt.Printf("\n[Thought audio skipped: %s (%d bytes)]\n", mime, len(aud.Data))
+			continue
+		}
+		if len(aud.Data) > 0 {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				fmt.Printf("\n[Failed to create audio directory %s: %v]\n", dir, err)
+				continue
+			}
+			*counter++
+			payload := aud.Data
+			ext := extFromMIME(aud.MIMEType)
+			if isRawPCMMIME(aud.MIMEType) {
+				payload = wrapPCMAsWAV(aud.Data, parsePCMRate(aud.MIMEType))
+				ext = ".wav"
+			}
+			outPath := filepath.Join(dir, fmt.Sprintf("audio_%03d%s", *counter, ext))
+			if err := os.WriteFile(outPath, payload, 0o644); err != nil {
+				fmt.Printf("\n[Failed to save audio %s: %v]\n", outPath, err)
+				continue
+			}
+			mime := aud.MIMEType
+			if mime == "" {
+				mime = "application/octet-stream"
+			}
+			fmt.Printf("\n[Saved audio: %s (%s, %d bytes)]\n", outPath, mime, len(payload))
+		} else if aud.URL != "" {
+			mime := aud.MIMEType
+			if mime == "" {
+				mime = "unknown"
+			}
+			fmt.Printf("\n[Generated audio URL: %s (%s)]\n", aud.URL, mime)
+		}
+	}
+}
+
+func isRawPCMMIME(mimeType string) bool {
+	base := strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0]))
+	return base == "audio/l16" || base == "audio/pcm"
+}
+
+func parsePCMRate(mimeType string) int {
+	const defaultRate = 24000
+	for _, param := range strings.Split(mimeType, ";")[1:] {
+		k, v, ok := strings.Cut(param, "=")
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(k), "rate") {
+			if rate, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && rate > 0 {
+				return rate
+			}
+		}
+	}
+	return defaultRate
+}
+
+func wrapPCMAsWAV(pcm []byte, sampleRate int) []byte {
+	const (
+		numChannels   = 1
+		bitsPerSample = 16
+		headerSize    = 44
+	)
+	if sampleRate <= 0 {
+		sampleRate = 24000
+	}
+	dataSize := uint32(len(pcm))
+	byteRate := uint32(sampleRate * numChannels * bitsPerSample / 8)
+	blockAlign := uint16(numChannels * bitsPerSample / 8)
+
+	out := make([]byte, headerSize+len(pcm))
+	copy(out[0:4], "RIFF")
+	binary.LittleEndian.PutUint32(out[4:8], 36+dataSize)
+	copy(out[8:12], "WAVE")
+	copy(out[12:16], "fmt ")
+	binary.LittleEndian.PutUint32(out[16:20], 16)
+	binary.LittleEndian.PutUint16(out[20:22], 1)
+	binary.LittleEndian.PutUint16(out[22:24], numChannels)
+	binary.LittleEndian.PutUint32(out[24:28], uint32(sampleRate))
+	binary.LittleEndian.PutUint32(out[28:32], byteRate)
+	binary.LittleEndian.PutUint16(out[32:34], blockAlign)
+	binary.LittleEndian.PutUint16(out[34:36], bitsPerSample)
+	copy(out[36:40], "data")
+	binary.LittleEndian.PutUint32(out[40:44], dataSize)
+	copy(out[44:], pcm)
+	return out
+}
+
 func extFromMIME(mimeType string) string {
 	base := strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0]))
 	switch base {
@@ -452,6 +585,18 @@ func extFromMIME(mimeType string) string {
 		return ".gif"
 	case "image/svg+xml":
 		return ".svg"
+	case "audio/mpeg", "audio/mp3":
+		return ".mp3"
+	case "audio/wav", "audio/x-wav":
+		return ".wav"
+	case "audio/ogg":
+		return ".ogg"
+	case "audio/opus":
+		return ".opus"
+	case "audio/flac":
+		return ".flac"
+	case "audio/aac":
+		return ".aac"
 	default:
 		return ".bin"
 	}

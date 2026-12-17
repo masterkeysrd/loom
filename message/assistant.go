@@ -70,3 +70,27 @@ func (a *Assistant) ServerToolResults() []*ServerToolResult {
 	}
 	return results
 }
+
+// Images returns all [ImageBlock] values present in the assistant's content,
+// including images nested inside [ServerToolResult] content blocks, in order.
+func (a *Assistant) Images() []*ImageBlock {
+	var images []*ImageBlock
+	for _, b := range a.Content {
+		switch blk := b.(type) {
+		case *ImageBlock:
+			if blk != nil {
+				images = append(images, blk)
+			}
+		case *ServerToolResult:
+			if blk == nil {
+				continue
+			}
+			for _, nested := range blk.Content {
+				if img, ok := nested.(*ImageBlock); ok && img != nil {
+					images = append(images, img)
+				}
+			}
+		}
+	}
+	return images
+}

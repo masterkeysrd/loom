@@ -210,6 +210,7 @@ type ServerToolResult struct {
 	Content    Content        `json:"content,omitempty"`
 	Output     any            `json:"output,omitempty"`
 	IsError    bool           `json:"is_error,omitempty"`
+	Partial    bool           `json:"partial,omitempty"`
 	Extras     map[string]any `json:"extras,omitempty"`
 }
 

@@ -318,3 +318,26 @@ func TestCloneToolDefinitionBlock(t *testing.T) {
 		t.Error("extras map was not cloned")
 	}
 }
+
+func TestCloneBlock_ServerToolResultPartial(t *testing.T) {
+	for _, partial := range []bool{true, false} {
+		orig := &ServerToolResult{
+			ToolCallID: "img_1",
+			Name:       "image_generation",
+			Content: Content{
+				&ImageBlock{Data: []byte("preview"), MIMEType: "image/png"},
+			},
+			Partial: partial,
+		}
+		cloned := CloneBlock(orig).(*ServerToolResult)
+		if cloned == orig {
+			t.Fatal("expected new pointer for ServerToolResult")
+		}
+		if cloned.Partial != orig.Partial {
+			t.Fatalf("Partial = %v, want %v", cloned.Partial, orig.Partial)
+		}
+		if !reflect.DeepEqual(cloned, orig) {
+			t.Fatalf("cloned ServerToolResult mismatch: got %#v, want %#v", cloned, orig)
+		}
+	}
+}

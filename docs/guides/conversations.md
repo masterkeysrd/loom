@@ -130,6 +130,55 @@ Annotations serialize with a `type` discriminator. Unknown types decode as `*mes
 
 Use `text.Annotations.Clone()` to copy the list without shifting citation offsets. Built-in citation spans and nested JSON maps and arrays in `GenericAnnotation.Fields` are copied independently. Other Go values and custom annotation implementations are copied as-is.
 
+### Conversational Image Generation
+
+Loom represents generated images uniformly across providers while preserving progressive streaming previews and multi-turn editing state.
+
+#### Discovering Image-Capable Models
+
+Check a `profile.Profile` before invoking a model to see whether it declares image output support:
+
+```go
+if prof.HasOutputModalities() && prof.SupportsOutputModality(profile.ModalityImage) {
+    // Model declares native image output support
+}
+```
+
+Output modality metadata is used for capability discovery; Loom performs no client-side output blocking, so unprofiled or custom models can still be invoked directly.
+
+#### Reading Generated Images
+
+Use `assistant.Images()` to read all generated `*message.ImageBlock` values from a `*message.Assistant` response in order, regardless of provider representation:
+
+```go
+for _, img := range assistant.Images() {
+    // img.Data holds decoded image bytes (or img.URL when URL-backed) and img.MIMEType holds e.g. "image/png"
+    fmt.Printf("Generated image: %s (%d bytes)\n", img.MIMEType, len(img.Data))
+}
+```
+
+`assistant.Images()` returns both top-level `*message.ImageBlock` blocks (from Gemini and Antigravity) and `*message.ImageBlock` blocks nested inside `*message.ServerToolResult` (from OpenAI Responses `image_generation`).
+
+#### Streaming Partial Previews
+
+During `Stream()`, providers that emit progressive previews yield intermediate `*message.ServerToolResult` chunks with `Partial: true` containing preview images. `message.AssistantAggregator` automatically coalesces chunks sharing the same `ToolCallID`, replacing earlier previews with the finalized result (`Partial: false`). Consequently, `Invoke()` and persisted `MessageList` history retain only the finalized image.
+
+#### Multi-Turn Image Editing
+
+Pass prior `*message.Assistant` messages containing generated images back in `MessageList` history to iterate on or edit images across turns:
+
+```go
+history = append(history, assistant, message.NewUserText("Change the sky to a starry night."))
+edited, err := model.Invoke(ctx, history)
+```
+
+Strict input-modality validation still applies to replayed history: if a message contains top-level `*message.ImageBlock` items and the target model's `Modalities.Inputs` does not include `profile.ModalityImage`, Loom fails immediately with `profile.ErrUnsupportedModality` (while performing no client-side output blocking).
+
+For provider-specific configuration and options, see:
+- [Google GenAI](./providers/google.md) (`loomgenai.ImageGeneration`)
+- [OpenAI](./providers/openai.md) (`loomopenai.WithImageGeneration`)
+- [Google Antigravity](./providers/antigravity.md) (`loomantigravity.ImageGeneration`)
+
 ## 3. Managing History (MessageList)
 
 A `MessageList` is a specialized slice of messages that provides critical functionality for state management and persistence. **Always use `MessageList` instead of a raw `[]message.Message` when storing history in your Graph State.**

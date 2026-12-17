@@ -231,6 +231,17 @@ func (a *AssistantAggregator) upsert(incoming Block) {
 		pt := &ServerToolCallChunk{Index: incoming.Index}
 		pt.Aggregate(incoming)
 		a.blocks = append(a.blocks, pt)
+	case *ServerToolResult:
+		if incoming.ToolCallID != "" {
+			for i, v := range slices.Backward(a.blocks) {
+				existing, ok := v.(*ServerToolResult)
+				if ok && existing.ToolCallID == incoming.ToolCallID {
+					a.blocks[i] = CloneBlock(incoming)
+					return
+				}
+			}
+		}
+		a.blocks = append(a.blocks, CloneBlock(incoming))
 	default:
 		// Make a defensive copy of incoming block so two aggregators
 		// sharing a chunk stream do not mutate shared pointers.

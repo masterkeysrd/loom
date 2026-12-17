@@ -119,3 +119,61 @@ func TestFormatMultimodal(t *testing.T) {
 		t.Errorf("xml format mismatch: %q", xml)
 	}
 }
+
+func TestAssistantImages(t *testing.T) {
+	t.Run("empty when no images", func(t *testing.T) {
+		msg := &Assistant{
+			Content: Content{
+				&TextBlock{Text: "hello"},
+				&ServerToolResult{
+					ToolCallID: "search_1",
+					Name:       "web_search",
+					Content:    Content{&TextBlock{Text: "results"}},
+				},
+			},
+		}
+		if imgs := msg.Images(); len(imgs) != 0 {
+			t.Fatalf("expected 0 images, got %d", len(imgs))
+		}
+	})
+
+	t.Run("collects top-level and nested server tool result images in order", func(t *testing.T) {
+		img1 := &ImageBlock{Data: []byte("top-1"), MIMEType: "image/png"}
+		img2 := &ImageBlock{Data: []byte("nested-1"), MIMEType: "image/jpeg"}
+		img3 := &ImageBlock{URL: "https://example.com/nested-2.png", MIMEType: "image/png"}
+		img4 := &ImageBlock{Data: []byte("top-2"), MIMEType: "image/webp"}
+
+		var nilImage *ImageBlock
+		var nilResult *ServerToolResult
+
+		msg := &Assistant{
+			Content: Content{
+				nil,
+				nilImage,
+				nilResult,
+				&TextBlock{Text: "intro"},
+				img1,
+				&ServerToolResult{
+					ToolCallID: "img_1",
+					Name:       "image_generation",
+					Content: Content{
+						nil,
+						nilImage,
+						&TextBlock{Text: "caption"},
+						img2,
+						img3,
+					},
+				},
+				img4,
+			},
+		}
+
+		imgs := msg.Images()
+		if len(imgs) != 4 {
+			t.Fatalf("expected 4 images, got %d", len(imgs))
+		}
+		if imgs[0] != img1 || imgs[1] != img2 || imgs[2] != img3 || imgs[3] != img4 {
+			t.Fatalf("images out of order or mismatched: %#v", imgs)
+		}
+	})
+}

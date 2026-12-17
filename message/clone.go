@@ -113,6 +113,7 @@ func CloneBlock(block Block) Block {
 			Content:    CloneContent(current.Content),
 			Output:     current.Output,
 			IsError:    current.IsError,
+			Partial:    current.Partial,
 			Extras:     maps.Clone(current.Extras),
 		}
 		if m, ok := current.Output.(map[string]any); ok {

@@ -1019,3 +1019,160 @@ func TestAggregatorResetClearsAnnotationError(t *testing.T) {
 		t.Fatalf("text = %q, want %q", got, "recovered")
 	}
 }
+
+func TestAggregatorCoalescesPartialServerToolResults(t *testing.T) {
+	agg := NewAssistantAggregator()
+	agg.Add(&AssistantChunk{
+		Content: Content{
+			&TextBlock{Text: "Generating image..."},
+		},
+	})
+	agg.Add(&AssistantChunk{
+		Content: Content{
+			&ServerToolResult{
+				ToolCallID: "img_1",
+				Name:       "image_generation",
+				Partial:    true,
+				Content: Content{
+					&ImageBlock{Data: []byte("preview-1"), MIMEType: "image/png"},
+				},
+			},
+		},
+	})
+	agg.Add(&AssistantChunk{
+		Content: Content{
+			&ServerToolResult{
+				ToolCallID: "img_1",
+				Name:       "image_generation",
+				Partial:    true,
+				Content: Content{
+					&ImageBlock{Data: []byte("preview-2"), MIMEType: "image/png"},
+				},
+			},
+		},
+	})
+	agg.Add(&AssistantChunk{
+		Content: Content{
+			&ServerToolResult{
+				ToolCallID: "img_1",
+				Name:       "image_generation",
+				Partial:    false,
+				Content: Content{
+					&ImageBlock{Data: []byte("final-image"), MIMEType: "image/png"},
+				},
+			},
+		},
+	})
+	agg.Add(&AssistantChunk{
+		Content: Content{
+			&TextBlock{Text: "Done."},
+		},
+	})
+
+	msg := builtAssistant(t, agg)
+	if len(msg.Content) != 3 {
+		t.Fatalf("expected 3 content blocks, got %d", len(msg.Content))
+	}
+	if txt := textBlockAt(t, msg.Content, 0); txt.Text != "Generating image..." {
+		t.Errorf("block 0 text = %q, want %q", txt.Text, "Generating image...")
+	}
+	str, ok := msg.Content[1].(*ServerToolResult)
+	if !ok {
+		t.Fatalf("block 1 = %T, want *ServerToolResult", msg.Content[1])
+	}
+	if str.ToolCallID != "img_1" || str.Partial {
+		t.Errorf("block 1 = %+v, want ToolCallID=img_1 and Partial=false", str)
+	}
+	if len(str.Content) != 1 {
+		t.Fatalf("expected 1 image in finalized ServerToolResult, got %d", len(str.Content))
+	}
+	img, ok := str.Content[0].(*ImageBlock)
+	if !ok || string(img.Data) != "final-image" {
+		t.Errorf("final image = %#v, want final-image", str.Content[0])
+	}
+	if txt := textBlockAt(t, msg.Content, 2); txt.Text != "Done." {
+		t.Errorf("block 2 text = %q, want %q", txt.Text, "Done.")
+	}
+	if imgs := msg.Images(); len(imgs) != 1 || string(imgs[0].Data) != "final-image" {
+		t.Errorf("msg.Images() = %#v, want single final-image", imgs)
+	}
+}
+
+func TestAggregatorServerToolResultDistinctAndEmptyToolCallIDs(t *testing.T) {
+	agg := NewAssistantAggregator()
+	agg.Add(&AssistantChunk{
+		Content: Content{
+			&ServerToolResult{ToolCallID: "img_1", Name: "image_generation", Partial: true, Content: Content{&ImageBlock{Data: []byte("p1")}}},
+			&ServerToolResult{ToolCallID: "img_2", Name: "image_generation", Partial: false, Content: Content{&ImageBlock{Data: []byte("f2")}}},
+			&ServerToolResult{ToolCallID: "", Name: "image_generation", Partial: true, Content: Content{&ImageBlock{Data: []byte("anon-1")}}},
+			&ServerToolResult{ToolCallID: "", Name: "image_generation", Partial: false, Content: Content{&ImageBlock{Data: []byte("anon-2")}}},
+			&ServerToolResult{ToolCallID: "img_1", Name: "image_generation", Partial: false, Content: Content{&ImageBlock{Data: []byte("f1")}}},
+		},
+	})
+
+	msg := builtAssistant(t, agg)
+	if len(msg.Content) != 4 {
+		t.Fatalf("expected 4 content blocks, got %d", len(msg.Content))
+	}
+
+	r0 := msg.Content[0].(*ServerToolResult)
+	r1 := msg.Content[1].(*ServerToolResult)
+	r2 := msg.Content[2].(*ServerToolResult)
+	r3 := msg.Content[3].(*ServerToolResult)
+
+	if r0.ToolCallID != "img_1" || r0.Partial || string(r0.Content[0].(*ImageBlock).Data) != "f1" {
+		t.Errorf("block 0 unexpected: %#v", r0)
+	}
+	if r1.ToolCallID != "img_2" || r1.Partial || string(r1.Content[0].(*ImageBlock).Data) != "f2" {
+		t.Errorf("block 1 unexpected: %#v", r1)
+	}
+	if r2.ToolCallID != "" || !r2.Partial || string(r2.Content[0].(*ImageBlock).Data) != "anon-1" {
+		t.Errorf("block 2 unexpected: %#v", r2)
+	}
+	if r3.ToolCallID != "" || r3.Partial || string(r3.Content[0].(*ImageBlock).Data) != "anon-2" {
+		t.Errorf("block 3 unexpected: %#v", r3)
+	}
+}
+
+func TestServerToolResultPartialJSONRoundTrip(t *testing.T) {
+	orig := Content{
+		&ServerToolResult{
+			ToolCallID: "img_partial",
+			Name:       "image_generation",
+			Partial:    true,
+			Content: Content{
+				&ImageBlock{Data: []byte("preview"), MIMEType: "image/png"},
+			},
+		},
+		&ServerToolResult{
+			ToolCallID: "img_final",
+			Name:       "image_generation",
+			Partial:    false,
+			Content: Content{
+				&ImageBlock{Data: []byte("final"), MIMEType: "image/png"},
+			},
+		},
+	}
+
+	data, err := json.Marshal(orig)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+
+	var decoded Content
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal failed: %v", err)
+	}
+	if len(decoded) != 2 {
+		t.Fatalf("decoded length = %d, want 2", len(decoded))
+	}
+
+	first, ok := decoded[0].(*ServerToolResult)
+	if !ok || !first.Partial || first.ToolCallID != "img_partial" {
+		t.Fatalf("decoded[0] = %#v, want Partial=true for img_partial", decoded[0])
+	}
+	second, ok := decoded[1].(*ServerToolResult)
+	if !ok || second.Partial || second.ToolCallID != "img_final" {
+		t.Fatalf("decoded[1] = %#v, want Partial=false for img_final", decoded[1])
+	}
+}

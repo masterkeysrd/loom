@@ -499,3 +499,48 @@ fmt.Println(txResp.Text)
 * Non-streaming transcription is automatically selected for `whisper-1`, timestamped requests (`Timestamps` -> `verbose_json`), speaker diarization (`Diarize: true` -> `diarized_json`, optionally with `KnownSpeakerNames` / `KnownSpeakerReferences`), and explicit `ResponseFormat` values (`"verbose_json"`, `"diarized_json"`, `"text"`, `"srt"`, `"vtt"`).
 * Direct `/v1/audio/translations` (`Config.Translate = true`) is not supported because the endpoint is deprecated; use `audio.TranscriptionFromLLM` for audio translation.
 * Calls automatically record OpenTelemetry client spans decorated with `openai.api.type` (`"audio.speech"`, `"audio.transcriptions.stream"`, or `"audio.transcriptions"`).
+
+## 12. Realtime Live Sessions (`live`)
+
+`loomopenai.Provider` implements [`live.Provider`](../live.md) over the OpenAI Realtime WebSocket API (`/v1/realtime`). See the [Live guide](../live.md) for portable session lifecycle, audio streaming, automatic tool execution, and history recording.
+
+```go
+liveModel, err := live.NewModel(provider, "gpt-realtime", &live.ModelConfig{
+    Instructions: "You are a concise voice assistant.",
+    Config: live.SessionConfig{
+        Modalities:   []profile.Modality{profile.ModalityAudio},
+        Voice:        "marin",
+        InputFormat:  live.AudioFormat{Encoding: "pcm16", SampleRate: 24000},
+        OutputFormat: live.AudioFormat{Encoding: "pcm16", SampleRate: 24000},
+        TranscribeIn: true,
+        TurnDetection: &live.TurnDetection{
+            Mode:            "auto",
+            SilenceDuration: 500 * time.Millisecond,
+        },
+    },
+})
+if err != nil {
+    log.Fatal(err)
+}
+
+// Optional OpenAI Realtime-specific settings
+liveModel = liveModel.WithExtension(loomopenai.RealtimeOptions{
+    NoiseReduction:     "near_field", // "near_field" or "far_field"
+    SemanticVAD:        true,         // use semantic_vad instead of server_vad
+    Eagerness:          "medium",     // "low", "medium", "high", "auto"
+    MaxOutputTokens:    1024,
+    TranscriptionModel: "gpt-transcribe",
+    // Speed:   &speed,              // output playback speed multiplier
+    // VoiceID: "voice_1234",        // custom voice ID
+})
+
+session, err := liveModel.Connect(ctx, nil)
+if err != nil {
+    log.Fatal(err)
+}
+defer session.Close()
+```
+
+* Audio frames sent as `*message.AudioBlock` stream via `input_audio_buffer.append`; text/multimodal turns and batched `*message.Tool` results are sent as `conversation.item.create` followed by `response.create`.
+* Calls automatically record OpenTelemetry client spans decorated with `openai.api.type = "realtime"`.
+

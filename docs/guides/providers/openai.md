@@ -349,3 +349,56 @@ fmt.Printf("Vector dimensions: %d\n", vec.Dimension())
 ```
 
 Calls to OpenAI embeddings automatically record OpenTelemetry client spans decorated with `openai.api.type = "embeddings"`.
+
+## 9. Image Generation & Editing 🖼️
+
+`loomopenai.Provider` natively implements the [`image.Provider`](../image.md) interface, routing text-to-image requests to `/v1/images/generations` and image editing requests (when source `Images` or a `Mask` are provided) to `/v1/images/edits` for models such as `gpt-image-2`, `gpt-image-2.6-sunburst`, `gpt-image-2.6-flare`, and legacy `dall-e-*` models:
+
+```go
+import (
+    "context"
+    "log"
+    "os"
+
+    "github.com/masterkeysrd/loom/image"
+    loomopenai "github.com/masterkeysrd/loom/providers/openai"
+)
+
+provider, err := loomopenai.NewDefaultProvider()
+if err != nil {
+    log.Fatal(err)
+}
+
+imgModel, err := image.NewModel(provider, "gpt-image-2", &image.ModelConfig{
+    Output: image.OutputConfig{
+        Size:    "1024x1024",
+        Quality: "high",
+        Format:  "png",
+    },
+})
+if err != nil {
+    log.Fatal(err)
+}
+
+imgModel = imgModel.WithExtension(loomopenai.ImageOptions{
+    Moderation: "auto",
+})
+
+resp, err := imgModel.Invoke(context.Background(), image.Prompt("A minimalist mountain emblem"))
+if err != nil {
+    log.Fatal(err)
+}
+
+if first := resp.First(); first != nil {
+    _ = os.WriteFile("emblem.png", first.Data, 0o644)
+}
+```
+
+### Provider Options (`loomopenai.ImageOptions`)
+
+Use `loomopenai.ImageOptions` with `WithExtension` or `image.Request.Extensions` for OpenAI-specific settings:
+* `Compression`, `Moderation`, `Complexity`, `InputFidelity` (edits only), `SafetyIdentifier`, `User`.
+* `FrameCount`, `FrameDurationMs` (animated GIF output).
+* `ResponseFormat` (`"b64_json"` or `"url"`) and `Style` (`"vivid"` or `"natural"`) for legacy `dall-e-*` models.
+
+Calls automatically record OpenTelemetry client spans decorated with `openai.api.type = "images.generate"` or `"images.edit"`.

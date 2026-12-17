@@ -31,8 +31,55 @@ var _ llm.ModelLister = (*Provider)(nil)
 var _ llm.QuotaProvider = (*Provider)(nil)
 var _ llm.TokenCounter = (*Provider)(nil)
 var _ llm.Extension = Session{}
+var _ llm.Extension = ImageGeneration{}
 
 type APIError = sdk.APIError
+
+// ImageGenerationExtensionID is the unique identifier for the ImageGeneration extension.
+const ImageGenerationExtensionID = "antigravity.image_generation"
+
+// ImageGeneration configures native multimodal image output on Gemini models
+// served through Cloud Code / Antigravity.
+type ImageGeneration struct {
+	// Modalities specifies requested response modalities (for example,
+	// [profile.ModalityText, profile.ModalityImage] or [profile.ModalityImage]).
+	// When empty, defaults to [profile.ModalityText, profile.ModalityImage].
+	Modalities []profile.Modality
+	// AspectRatio sets the output aspect ratio (for example, "1:1", "16:9", "9:16", "4:3", "3:4").
+	AspectRatio string
+	// ImageSize sets the output resolution (for example, "1K", "2K", "4K").
+	ImageSize string
+	// PersonGeneration controls person generation ("ALLOW_ALL", "ALLOW_ADULT", "ALLOW_NONE").
+	PersonGeneration string
+	// OutputMIMEType sets the generated image MIME type.
+	OutputMIMEType string
+	// OutputCompressionQuality sets JPEG compression quality 0-100.
+	OutputCompressionQuality *int32
+}
+
+// ExtensionID returns ImageGenerationExtensionID.
+func (ImageGeneration) ExtensionID() string { return ImageGenerationExtensionID }
+
+func extractImageGeneration(req *llm.Request) (ImageGeneration, bool) {
+	if req == nil || req.Extensions == nil {
+		return ImageGeneration{}, false
+	}
+	ext, ok := req.Extensions[ImageGenerationExtensionID]
+	if !ok || ext == nil {
+		return ImageGeneration{}, false
+	}
+	switch v := ext.(type) {
+	case ImageGeneration:
+		return v, true
+	case *ImageGeneration:
+		if v == nil {
+			return ImageGeneration{}, false
+		}
+		return *v, true
+	default:
+		return ImageGeneration{}, false
+	}
+}
 
 // SessionExtensionID is the unique identifier for the Session extension.
 const SessionExtensionID = "antigravity.session"
@@ -472,6 +519,11 @@ func toModelProfile(m sdk.AvailableModel) profile.Profile {
 		inputs = append(inputs, profile.ModalityAudio)
 	}
 
+	outputs := []profile.Modality{profile.ModalityText}
+	if strings.Contains(strings.ToLower(m.ID), "-image") {
+		outputs = append(outputs, profile.ModalityImage)
+	}
+
 	return profile.Profile{
 		ID:          m.ID,
 		Name:        m.DisplayName,
@@ -490,7 +542,7 @@ func toModelProfile(m sdk.AvailableModel) profile.Profile {
 		},
 		Modalities: profile.Modalities{
 			Inputs:  inputs,
-			Outputs: []profile.Modality{profile.ModalityText},
+			Outputs: outputs,
 		},
 	}
 }
@@ -674,6 +726,9 @@ func compactModelProfiles(raw map[string]profile.Profile) map[string]profile.Pro
 				if len(prof.Modalities.Inputs) > len(existing.Modalities.Inputs) {
 					existing.Modalities.Inputs = prof.Modalities.Inputs
 				}
+				if len(prof.Modalities.Outputs) > len(existing.Modalities.Outputs) {
+					existing.Modalities.Outputs = prof.Modalities.Outputs
+				}
 			}
 			families[base] = existing
 			if familyEfforts[base] == nil {
@@ -700,6 +755,9 @@ func compactModelProfiles(raw map[string]profile.Profile) map[string]profile.Pro
 				}
 				if len(existing.Modalities.Inputs) > len(prof.Modalities.Inputs) {
 					prof.Modalities.Inputs = existing.Modalities.Inputs
+				}
+				if len(existing.Modalities.Outputs) > len(prof.Modalities.Outputs) {
+					prof.Modalities.Outputs = existing.Modalities.Outputs
 				}
 			}
 			families[id] = prof

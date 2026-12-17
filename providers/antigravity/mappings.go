@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -17,6 +19,9 @@ import (
 const (
 	// ThoughtSignatureKey is the key in message block Extras storing Google's thought signature.
 	ThoughtSignatureKey = "thought_signature"
+
+	// ThoughtKey is the key in message block Extras marking interim thought blocks (such as thought images).
+	ThoughtKey = "thought"
 
 	// DummyThoughtSignature is Google's documented fallback signature for functionCall parts
 	// in conversational history when an explicit signature was not preserved.
@@ -95,6 +100,20 @@ func toGenerateContentRequest(req *llm.Request) (sdk.GenerateContentRequest, err
 		}
 		if req.Thinking.Effort != "" {
 			cfg.ThinkingConfig.ThinkingLevel = strings.ToUpper(req.Thinking.Effort)
+		}
+		hasConfig = true
+	}
+	if imgGen, ok := extractImageGeneration(req); ok {
+		cfg.ResponseModalities = toResponseModalities(imgGen.Modalities)
+		if imgGen.AspectRatio != "" || imgGen.ImageSize != "" || imgGen.PersonGeneration != "" ||
+			imgGen.OutputMIMEType != "" || imgGen.OutputCompressionQuality != nil {
+			cfg.ImageConfig = &sdk.ImageConfig{
+				AspectRatio:              imgGen.AspectRatio,
+				ImageSize:                imgGen.ImageSize,
+				PersonGeneration:         imgGen.PersonGeneration,
+				OutputMIMEType:           imgGen.OutputMIMEType,
+				OutputCompressionQuality: imgGen.OutputCompressionQuality,
+			}
 		}
 		hasConfig = true
 	}
@@ -385,6 +404,28 @@ func toAssistantPartsForModel(content message.Content, model string) ([]sdk.Part
 			}
 			parts = append(parts, p)
 
+		case *message.ImageBlock:
+			if isClaudeModel(model) {
+				return nil, profile.NewUnsupportedModalityError("antigravity", model, profile.ModalityImage, "claude assistant messages do not support image content")
+			}
+			if v == nil {
+				return nil, profile.NewUnsupportedModalityError("antigravity", model, profile.ModalityImage, "nil image block")
+			}
+			p, err := mediaPart(model, profile.ModalityImage, v.Data, v.URL, v.MIMEType)
+			if err != nil {
+				return nil, err
+			}
+			if sig, ok := v.Extras[ThoughtSignatureKey].(string); ok && sig != "" {
+				p.ThoughtSignature = sig
+			} else if pendingSig != "" {
+				p.ThoughtSignature = pendingSig
+				pendingSig = ""
+			}
+			if thought, ok := v.Extras[ThoughtKey].(bool); ok && thought {
+				p.Thought = true
+			}
+			parts = append(parts, p)
+
 		default:
 			if mod, label, ok := mediaBlockModality(block); ok {
 				return nil, profile.NewUnsupportedModalityError("antigravity", model, mod, fmt.Sprintf("assistant messages do not support %s content", label))
@@ -487,11 +528,82 @@ func (h *groundingHistory) mapPart(part sdk.Part, model string, claude bool, can
 	return responseBlock(part, extras)
 }
 
+func toResponseModalities(modalities []profile.Modality) []string {
+	if len(modalities) == 0 {
+		return []string{"TEXT", "IMAGE"}
+	}
+	out := make([]string, 0, len(modalities))
+	for _, m := range modalities {
+		switch m {
+		case profile.ModalityText:
+			out = append(out, "TEXT")
+		case profile.ModalityImage:
+			out = append(out, "IMAGE")
+		case profile.ModalityAudio:
+			out = append(out, "AUDIO")
+		default:
+			if s := strings.TrimSpace(string(m)); s != "" {
+				out = append(out, strings.ToUpper(s))
+			}
+		}
+	}
+	if len(out) == 0 {
+		return []string{"TEXT", "IMAGE"}
+	}
+	return out
+}
+
+func withThoughtExtra(extras map[string]any, thought bool) map[string]any {
+	if !thought {
+		return extras
+	}
+	out := make(map[string]any, len(extras)+1)
+	maps.Copy(out, extras)
+	out[ThoughtKey] = true
+	return out
+}
+
+func mediaResponseBlock(mimeType string, data []byte, uri string, extras map[string]any) message.Block {
+	lower := strings.ToLower(strings.TrimSpace(mimeType))
+	switch {
+	case strings.HasPrefix(lower, "image/"):
+		return &message.ImageBlock{Data: data, MIMEType: mimeType, URL: uri, Extras: extras}
+	case strings.HasPrefix(lower, "audio/"):
+		return &message.AudioBlock{Data: data, MIMEType: mimeType, URL: uri, Extras: extras}
+	case strings.HasPrefix(lower, "video/"):
+		return &message.VideoBlock{Data: data, MIMEType: mimeType, URL: uri, Extras: extras}
+	default:
+		return &message.DocumentBlock{Data: data, MIMEType: mimeType, URL: uri, Extras: extras}
+	}
+}
+
 func responseBlock(part sdk.Part, extras map[string]any) message.Block {
 	switch {
 	case part.FunctionCall != nil:
 		call := part.FunctionCall
 		return &message.ToolCall{ID: call.ID, Name: call.Name, Args: call.Args, Extras: extras}
+	case part.InlineData != nil:
+		var data []byte
+		if part.InlineData.Data != "" {
+			decoded, ok := decodeBase64Any(part.InlineData.Data)
+			if !ok {
+				return nil
+			}
+			data = decoded
+		}
+		if len(data) == 0 && len(extras) == 0 && !part.Thought {
+			return nil
+		}
+		mimeType := part.InlineData.MIMEType
+		if mimeType == "" && len(data) > 0 {
+			mimeType = http.DetectContentType(data)
+		}
+		return mediaResponseBlock(mimeType, data, "", withThoughtExtra(extras, part.Thought))
+	case part.FileData != nil:
+		if part.FileData.FileURI == "" && len(extras) == 0 && !part.Thought {
+			return nil
+		}
+		return mediaResponseBlock(part.FileData.MIMEType, nil, part.FileData.FileURI, withThoughtExtra(extras, part.Thought))
 	case part.Thought:
 		return &message.ThinkingBlock{Thinking: part.Text, Extras: extras}
 	case part.Text != "" || part.ThoughtSignature != "":

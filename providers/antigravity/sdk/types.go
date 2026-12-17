@@ -101,14 +101,25 @@ type FunctionResponse struct {
 
 // GenerationConfig holds knobs for controlling the generation process.
 type GenerationConfig struct {
-	Temperature      *float32        `json:"temperature,omitempty"`
-	TopP             *float32        `json:"topP,omitempty"`
-	TopK             *float32        `json:"topK,omitempty"`
-	MaxOutputTokens  int32           `json:"maxOutputTokens,omitempty"`
-	StopSequences    []string        `json:"stopSequences,omitempty"`
-	ThinkingConfig   *ThinkingConfig `json:"thinkingConfig,omitempty"`
-	ResponseMIMEType string          `json:"responseMimeType,omitempty"`
-	ResponseSchema   any             `json:"responseSchema,omitempty"`
+	Temperature        *float32        `json:"temperature,omitempty"`
+	TopP               *float32        `json:"topP,omitempty"`
+	TopK               *float32        `json:"topK,omitempty"`
+	MaxOutputTokens    int32           `json:"maxOutputTokens,omitempty"`
+	StopSequences      []string        `json:"stopSequences,omitempty"`
+	ThinkingConfig     *ThinkingConfig `json:"thinkingConfig,omitempty"`
+	ResponseMIMEType   string          `json:"responseMimeType,omitempty"`
+	ResponseSchema     any             `json:"responseSchema,omitempty"`
+	ResponseModalities []string        `json:"responseModalities,omitempty"`
+	ImageConfig        *ImageConfig    `json:"imageConfig,omitempty"`
+}
+
+// ImageConfig configures native multimodal image generation parameters.
+type ImageConfig struct {
+	AspectRatio              string `json:"aspectRatio,omitempty"`
+	ImageSize                string `json:"imageSize,omitempty"`
+	PersonGeneration         string `json:"personGeneration,omitempty"`
+	OutputMIMEType           string `json:"outputMimeType,omitempty"`
+	OutputCompressionQuality *int32 `json:"outputCompressionQuality,omitempty"`
 }
 
 // ThinkingConfig controls reasoning and chain-of-thought token generation.

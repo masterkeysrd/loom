@@ -20,6 +20,7 @@ import (
 	"github.com/masterkeysrd/loom/auth"
 	"github.com/masterkeysrd/loom/llm"
 	"github.com/masterkeysrd/loom/message"
+	"github.com/masterkeysrd/loom/profile"
 	"github.com/masterkeysrd/loom/providers/antigravity/sdk"
 	"github.com/masterkeysrd/loom/tool"
 	"golang.org/x/oauth2"
@@ -2329,5 +2330,181 @@ func TestParallelToolCallThoughtSignatures(t *testing.T) {
 	}
 	if partsUnsigned[1].ThoughtSignature != "" {
 		t.Errorf("expected call 2 signature to remain empty, got %q", partsUnsigned[1].ThoughtSignature)
+	}
+}
+
+func TestToModelProfileAndCompaction_ImageOutputs(t *testing.T) {
+	imgProf := toModelProfile(sdk.AvailableModel{
+		ID:             "gemini-2.5-flash-image",
+		DisplayName:    "Gemini 2.5 Flash Image",
+		SupportsImages: true,
+	})
+	wantImgOutputs := []profile.Modality{profile.ModalityText, profile.ModalityImage}
+	if !slices.Equal(imgProf.Modalities.Outputs, wantImgOutputs) {
+		t.Errorf("toModelProfile(-image) Outputs = %v, want %v", imgProf.Modalities.Outputs, wantImgOutputs)
+	}
+
+	txtProf := toModelProfile(sdk.AvailableModel{
+		ID:             "gemini-2.5-flash",
+		DisplayName:    "Gemini 2.5 Flash",
+		SupportsImages: true,
+	})
+	wantTxtOutputs := []profile.Modality{profile.ModalityText}
+	if !slices.Equal(txtProf.Modalities.Outputs, wantTxtOutputs) {
+		t.Errorf("toModelProfile(non-image) Outputs = %v, want %v", txtProf.Modalities.Outputs, wantTxtOutputs)
+	}
+
+	// Compaction preserves richer Outputs across merged variants regardless of map iteration order.
+	raw := map[string]profile.Profile{
+		"gemini-3-pro-image-low": {
+			ID:         "gemini-3-pro-image-low",
+			Name:       "Gemini 3 Pro Image (Low)",
+			Modalities: profile.Modalities{Inputs: []profile.Modality{profile.ModalityText}, Outputs: []profile.Modality{profile.ModalityText}},
+		},
+		"gemini-3-pro-image-high": {
+			ID:         "gemini-3-pro-image-high",
+			Name:       "Gemini 3 Pro Image (High)",
+			Modalities: profile.Modalities{Inputs: []profile.Modality{profile.ModalityText, profile.ModalityImage}, Outputs: []profile.Modality{profile.ModalityText, profile.ModalityImage}},
+		},
+		"gemini-3-pro-image": {
+			ID:         "gemini-3-pro-image",
+			Name:       "Gemini 3 Pro Image",
+			Modalities: profile.Modalities{Inputs: []profile.Modality{profile.ModalityText}, Outputs: []profile.Modality{profile.ModalityText}},
+		},
+	}
+	compacted := compactModelProfiles(raw)
+	got, ok := compacted["gemini-3-pro-image"]
+	if !ok {
+		t.Fatal("expected compacted profile for gemini-3-pro-image")
+	}
+	if !slices.Equal(got.Modalities.Outputs, wantImgOutputs) {
+		t.Errorf("compacted Outputs = %v, want %v", got.Modalities.Outputs, wantImgOutputs)
+	}
+	if !slices.Equal(got.Modalities.Inputs, []profile.Modality{profile.ModalityText, profile.ModalityImage}) {
+		t.Errorf("compacted Inputs = %v, want [text image]", got.Modalities.Inputs)
+	}
+}
+
+func TestImageGeneration_StreamAndMultiTurnReplay(t *testing.T) {
+	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x00, 0x00, 0x0d}
+	pngB64 := base64.StdEncoding.EncodeToString(pngBytes)
+
+	var seenRequests []sdk.RequestEnvelope
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1internal:loadCodeAssist":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"cloudaicompanionProject": "proj-img"})
+		case "/v1internal:streamGenerateContent":
+			var env sdk.RequestEnvelope
+			if err := json.NewDecoder(r.Body).Decode(&env); err != nil {
+				t.Errorf("decode request envelope: %v", err)
+			}
+			seenRequests = append(seenRequests, env)
+
+			w.Header().Set("Content-Type", "text/event-stream")
+			resp := sdk.ResponseEnvelope{
+				Response: &sdk.GenerateContentResponse{
+					Candidates: []*sdk.Candidate{{
+						Content: &sdk.Content{
+							Role: "model",
+							Parts: []sdk.Part{
+								{Text: "Generated."},
+								{
+									InlineData:       &sdk.Blob{MIMEType: "image/png", Data: pngB64},
+									ThoughtSignature: "sig-gen-1",
+								},
+							},
+						},
+						FinishReason: "STOP",
+					}},
+				},
+			}
+			data, _ := json.Marshal(resp)
+			fmt.Fprintf(w, "data: %s\n\n", data)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	p, err := NewProvider(&Config{
+		TokenSource: auth.StaticTokenSource("tok"),
+		BaseURL:     server.URL,
+	})
+	if err != nil {
+		t.Fatalf("NewProvider: %v", err)
+	}
+	// Profile only declares text output, verifying client-side validation does NOT block output modalities.
+	p.OverrideProfile("gemini-2.5-flash-image", profile.Profile{
+		ID:           "gemini-2.5-flash-image",
+		Capabilities: profile.Capabilities{Completion: true},
+		Modalities:   profile.Modalities{Inputs: []profile.Modality{profile.ModalityText, profile.ModalityImage}, Outputs: []profile.Modality{profile.ModalityText}},
+	})
+	p.recordAvailableModels([]sdk.AvailableModel{{ID: "gemini-2.5-flash-image"}}, "tok")
+
+	ctx := context.Background()
+	u1 := message.NewUserText("Draw a red square")
+	s1, err := p.Stream(ctx, &llm.Request{
+		Model:    "gemini-2.5-flash-image",
+		Messages: []message.Message{u1},
+		Extensions: map[string]llm.Extension{
+			ImageGenerationExtensionID: ImageGeneration{
+				AspectRatio: "1:1",
+				ImageSize:   "1K",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("turn 1 Stream failed: %v", err)
+	}
+	agg := message.NewAssistantAggregator()
+	for chunk, err := range s1 {
+		if err != nil {
+			t.Fatalf("turn 1 chunk err: %v", err)
+		}
+		agg.Add(&chunk)
+	}
+	a1, err := agg.Build()
+	if err != nil {
+		t.Fatalf("agg.Build: %v", err)
+	}
+	imgs := a1.Images()
+	if len(imgs) != 1 || imgs[0].MIMEType != "image/png" || !slices.Equal(imgs[0].Data, pngBytes) {
+		t.Fatalf("expected 1 png image from assistant, got %+v", imgs)
+	}
+
+	// Turn 2: replay assistant message with ImageBlock for editing
+	u2 := message.NewUserText("Make it blue")
+	s2, err := p.Stream(ctx, &llm.Request{
+		Model:    "gemini-2.5-flash-image",
+		Messages: []message.Message{u1, a1, u2},
+		Extensions: map[string]llm.Extension{
+			ImageGenerationExtensionID: ImageGeneration{
+				Modalities: []profile.Modality{profile.ModalityImage},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("turn 2 Stream failed: %v", err)
+	}
+	for range s2 {
+	}
+
+	if len(seenRequests) != 2 {
+		t.Fatalf("expected 2 requests, got %d", len(seenRequests))
+	}
+	gc1 := seenRequests[0].Request.GenerationConfig
+	if gc1 == nil || !slices.Equal(gc1.ResponseModalities, []string{"TEXT", "IMAGE"}) ||
+		gc1.ImageConfig == nil || gc1.ImageConfig.AspectRatio != "1:1" || gc1.ImageConfig.ImageSize != "1K" {
+		t.Errorf("turn 1 GenerationConfig mismatch: %+v", gc1)
+	}
+	turn2Contents := seenRequests[1].Request.Contents
+	if len(turn2Contents) != 3 || len(turn2Contents[1].Parts) != 2 {
+		t.Fatalf("turn 2 contents mismatch: %+v", turn2Contents)
+	}
+	imgPart := turn2Contents[1].Parts[1]
+	if imgPart.InlineData == nil || imgPart.InlineData.Data != pngB64 || imgPart.ThoughtSignature != "sig-gen-1" {
+		t.Errorf("turn 2 replayed image part mismatch: %+v", imgPart)
 	}
 }

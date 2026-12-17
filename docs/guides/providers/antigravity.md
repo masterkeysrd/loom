@@ -203,6 +203,20 @@ model = model.WithExtension(loomantigravity.Session{
 })
 ```
 
+### Conversational Image Generation (`loomantigravity.ImageGeneration`)
+
+Attach `loomantigravity.ImageGeneration` via `WithExtension` (or per-call `llm.WithCallExtension`) to request native multimodal image outputs on Gemini image-capable models:
+
+```go
+model = model.WithExtension(loomantigravity.ImageGeneration{
+    Modalities:  []profile.Modality{profile.ModalityText, profile.ModalityImage}, // default when empty
+    AspectRatio: "16:9",
+    ImageSize:   "2K",
+})
+```
+
+Generated images are decoded into `*message.ImageBlock` values in the streamed response and accessible via `resp.Images()` on the aggregated `*message.Assistant` (along with any `thought_signature` and interim `thought` metadata in `Extras`). Pass the assistant message back in subsequent turns for multi-turn image editing on Gemini models; Claude models do not support `*message.ImageBlock` in assistant history and reject it with `profile.ErrUnsupportedModality`.
+
 ---
 
 ## 4. Quota & Rate Limit Inspection (`llm.QuotaProvider`)

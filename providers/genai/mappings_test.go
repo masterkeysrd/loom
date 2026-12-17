@@ -986,8 +986,8 @@ func TestToGenerateContentArgs_WireModalityValidation(t *testing.T) {
 			}
 		})
 
-		if tc.modality == profile.ModalityImage {
-			t.Run("assistant_rejects_empty_image", func(t *testing.T) {
+		if tc.modality == profile.ModalityImage || tc.modality == profile.ModalityAudio {
+			t.Run("assistant_rejects_empty_"+tc.name, func(t *testing.T) {
 				req := &llm.Request{
 					Model: "gemini-2.5-flash",
 					Messages: message.MessageList{
@@ -999,7 +999,7 @@ func TestToGenerateContentArgs_WireModalityValidation(t *testing.T) {
 				}
 				_, _, err := toGenerateContentArgs(req)
 				if !errors.Is(err, profile.ErrUnsupportedModality) {
-					t.Fatalf("expected ErrUnsupportedModality for empty image in assistant message, got %v", err)
+					t.Fatalf("expected ErrUnsupportedModality for empty %s in assistant message, got %v", tc.name, err)
 				}
 			})
 		} else {
@@ -1730,6 +1730,271 @@ func TestToModelParts_ImageReplay(t *testing.T) {
 			&message.ImageBlock{
 				Data:     []byte("img"),
 				MIMEType: "image/png",
+				Extras:   map[string]any{ThoughtSignatureKey: "!!!not-base64!!!"},
+			},
+		})
+		if err == nil {
+			t.Fatal("expected error for invalid base64 thought signature")
+		}
+	})
+}
+
+func TestToGenerateContentArgs_AudioGeneration(t *testing.T) {
+	t.Run("empty value extension defaults to AUDIO with nil SpeechConfig", func(t *testing.T) {
+		req := &llm.Request{
+			Model:    "gemini-3.1-flash-tts-preview",
+			Messages: message.MessageList{message.NewUser(&message.TextBlock{Text: "Hello world"})},
+			Extensions: map[string]llm.Extension{
+				AudioGenerationExtensionID: AudioGeneration{},
+			},
+		}
+
+		_, cfg, err := toGenerateContentArgs(req)
+		if err != nil {
+			t.Fatalf("toGenerateContentArgs failed: %v", err)
+		}
+		wantModalities := []string{"AUDIO"}
+		if !reflect.DeepEqual(cfg.ResponseModalities, wantModalities) {
+			t.Errorf("ResponseModalities = %v, want %v", cfg.ResponseModalities, wantModalities)
+		}
+		if cfg.SpeechConfig != nil {
+			t.Errorf("SpeechConfig = %+v, want nil", cfg.SpeechConfig)
+		}
+	})
+
+	t.Run("pointer extension with explicit TEXT and AUDIO for Lyria and single Voice", func(t *testing.T) {
+		req := &llm.Request{
+			Model:    "lyria-3-clip-preview",
+			Messages: message.MessageList{message.NewUser(&message.TextBlock{Text: "Upbeat synthwave track"})},
+			Extensions: map[string]llm.Extension{
+				AudioGenerationExtensionID: &AudioGeneration{
+					Modalities:        []profile.Modality{profile.ModalityText, profile.ModalityAudio},
+					Voice:             "Kore",
+					LanguageCode:      "en-US",
+					TextNormalization: genai.TextNormalizationEnabled,
+				},
+			},
+		}
+
+		_, cfg, err := toGenerateContentArgs(req)
+		if err != nil {
+			t.Fatalf("toGenerateContentArgs failed: %v", err)
+		}
+		wantModalities := []string{"TEXT", "AUDIO"}
+		if !reflect.DeepEqual(cfg.ResponseModalities, wantModalities) {
+			t.Errorf("ResponseModalities = %v, want %v", cfg.ResponseModalities, wantModalities)
+		}
+		if cfg.SpeechConfig == nil {
+			t.Fatal("expected non-nil SpeechConfig")
+		}
+		if cfg.SpeechConfig.LanguageCode != "en-US" {
+			t.Errorf("LanguageCode = %q, want %q", cfg.SpeechConfig.LanguageCode, "en-US")
+		}
+		if cfg.SpeechConfig.TextNormalization != genai.TextNormalizationEnabled {
+			t.Errorf("TextNormalization = %q, want %q", cfg.SpeechConfig.TextNormalization, genai.TextNormalizationEnabled)
+		}
+		if cfg.SpeechConfig.VoiceConfig == nil || cfg.SpeechConfig.VoiceConfig.PrebuiltVoiceConfig == nil {
+			t.Fatalf("expected VoiceConfig.PrebuiltVoiceConfig, got %+v", cfg.SpeechConfig.VoiceConfig)
+		}
+		if cfg.SpeechConfig.VoiceConfig.PrebuiltVoiceConfig.VoiceName != "Kore" {
+			t.Errorf("VoiceName = %q, want %q", cfg.SpeechConfig.VoiceConfig.PrebuiltVoiceConfig.VoiceName, "Kore")
+		}
+		if cfg.SpeechConfig.MultiSpeakerVoiceConfig != nil {
+			t.Errorf("expected nil MultiSpeakerVoiceConfig, got %+v", cfg.SpeechConfig.MultiSpeakerVoiceConfig)
+		}
+	})
+
+	t.Run("MultiSpeaker configures SpeakerVoiceConfigs and takes precedence over Voice", func(t *testing.T) {
+		req := &llm.Request{
+			Model:    "gemini-3.1-flash-tts-preview",
+			Messages: message.MessageList{message.NewUser(&message.TextBlock{Text: "Joe: Hi!\nJane: Hello!"})},
+			Extensions: map[string]llm.Extension{
+				AudioGenerationExtensionID: AudioGeneration{
+					Voice: "Ignored",
+					MultiSpeaker: []SpeakerVoice{
+						{Speaker: "Joe", Voice: "Puck"},
+						{Speaker: "Jane", Voice: "Zephyr"},
+					},
+					LanguageCode:      "en-GB",
+					TextNormalization: genai.TextNormalizationDisabled,
+				},
+			},
+		}
+
+		_, cfg, err := toGenerateContentArgs(req)
+		if err != nil {
+			t.Fatalf("toGenerateContentArgs failed: %v", err)
+		}
+		if cfg.SpeechConfig == nil || cfg.SpeechConfig.MultiSpeakerVoiceConfig == nil {
+			t.Fatalf("expected MultiSpeakerVoiceConfig, got %+v", cfg.SpeechConfig)
+		}
+		if cfg.SpeechConfig.VoiceConfig != nil {
+			t.Errorf("expected VoiceConfig to be nil when MultiSpeaker is set, got %+v", cfg.SpeechConfig.VoiceConfig)
+		}
+		gotSpeakers := cfg.SpeechConfig.MultiSpeakerVoiceConfig.SpeakerVoiceConfigs
+		if len(gotSpeakers) != 2 {
+			t.Fatalf("expected 2 SpeakerVoiceConfigs, got %d", len(gotSpeakers))
+		}
+		if gotSpeakers[0].Speaker != "Joe" || gotSpeakers[0].VoiceConfig.PrebuiltVoiceConfig.VoiceName != "Puck" {
+			t.Errorf("speaker[0] = %+v, want Joe/Puck", gotSpeakers[0])
+		}
+		if gotSpeakers[1].Speaker != "Jane" || gotSpeakers[1].VoiceConfig.PrebuiltVoiceConfig.VoiceName != "Zephyr" {
+			t.Errorf("speaker[1] = %+v, want Jane/Zephyr", gotSpeakers[1])
+		}
+		if cfg.SpeechConfig.LanguageCode != "en-GB" || cfg.SpeechConfig.TextNormalization != genai.TextNormalizationDisabled {
+			t.Errorf("unexpected SpeechConfig metadata: %+v", cfg.SpeechConfig)
+		}
+	})
+
+	t.Run("nil pointer extension is ignored", func(t *testing.T) {
+		var nilExt *AudioGeneration
+		req := &llm.Request{
+			Model:    "gemini-3.1-flash-tts-preview",
+			Messages: message.MessageList{message.NewUser(&message.TextBlock{Text: "hi"})},
+			Extensions: map[string]llm.Extension{
+				AudioGenerationExtensionID: nilExt,
+			},
+		}
+
+		_, cfg, err := toGenerateContentArgs(req)
+		if err != nil {
+			t.Fatalf("toGenerateContentArgs failed: %v", err)
+		}
+		if len(cfg.ResponseModalities) != 0 || cfg.SpeechConfig != nil {
+			t.Errorf("expected nil pointer extension to be ignored, got modalities=%v speechConfig=%+v", cfg.ResponseModalities, cfg.SpeechConfig)
+		}
+	})
+
+	t.Run("combines ImageGeneration and AudioGeneration without clobbering or duplicating modalities", func(t *testing.T) {
+		req := &llm.Request{
+			Model:    "gemini-2.5-flash",
+			Messages: message.MessageList{message.NewUser(&message.TextBlock{Text: "Draw and narrate"})},
+			Extensions: map[string]llm.Extension{
+				ImageGenerationExtensionID: ImageGeneration{
+					Modalities: []profile.Modality{profile.ModalityText, profile.ModalityImage},
+				},
+				AudioGenerationExtensionID: AudioGeneration{
+					Modalities: []profile.Modality{profile.ModalityText, profile.ModalityAudio},
+					Voice:      "Kore",
+				},
+			},
+		}
+
+		_, cfg, err := toGenerateContentArgs(req)
+		if err != nil {
+			t.Fatalf("toGenerateContentArgs failed: %v", err)
+		}
+		wantModalities := []string{"TEXT", "IMAGE", "AUDIO"}
+		if !reflect.DeepEqual(cfg.ResponseModalities, wantModalities) {
+			t.Errorf("ResponseModalities = %v, want %v", cfg.ResponseModalities, wantModalities)
+		}
+		if cfg.SpeechConfig == nil || cfg.SpeechConfig.VoiceConfig.PrebuiltVoiceConfig.VoiceName != "Kore" {
+			t.Errorf("expected SpeechConfig with Voice Kore, got %+v", cfg.SpeechConfig)
+		}
+	})
+}
+
+func TestToModelParts_AudioReplay(t *testing.T) {
+	sigBytes := []byte("audio-replay-sig")
+	encodedSig := encodeThoughtSignature(sigBytes)
+
+	t.Run("replays inline, url, and thought audio", func(t *testing.T) {
+		content := message.Content{
+			&message.AudioBlock{
+				Data:     []byte("interim-audio"),
+				MIMEType: "audio/mpeg",
+				Extras: map[string]any{
+					ThoughtKey:          true,
+					ThoughtSignatureKey: encodedSig,
+				},
+			},
+			&message.AudioBlock{
+				Data:     []byte("final-audio"),
+				MIMEType: "audio/mpeg",
+				Extras: map[string]any{
+					ThoughtSignatureKey: encodedSig,
+				},
+			},
+			&message.AudioBlock{
+				URL:      "gs://bucket/song.mp3",
+				MIMEType: "audio/mpeg",
+			},
+		}
+
+		parts, err := toModelPartsForModel("lyria-3-clip-preview", content)
+		if err != nil {
+			t.Fatalf("toModelPartsForModel failed: %v", err)
+		}
+		if len(parts) != 3 {
+			t.Fatalf("expected 3 parts, got %d", len(parts))
+		}
+
+		if !parts[0].Thought || parts[0].InlineData == nil || string(parts[0].InlineData.Data) != "interim-audio" || parts[0].InlineData.MIMEType != "audio/mpeg" {
+			t.Errorf("parts[0] mismatch: %+v", parts[0])
+		}
+		if !reflect.DeepEqual(parts[0].ThoughtSignature, sigBytes) {
+			t.Errorf("parts[0] ThoughtSignature = %v, want %v", parts[0].ThoughtSignature, sigBytes)
+		}
+
+		if parts[1].Thought || parts[1].InlineData == nil || string(parts[1].InlineData.Data) != "final-audio" {
+			t.Errorf("parts[1] mismatch: %+v", parts[1])
+		}
+		if !reflect.DeepEqual(parts[1].ThoughtSignature, sigBytes) {
+			t.Errorf("parts[1] ThoughtSignature = %v, want %v", parts[1].ThoughtSignature, sigBytes)
+		}
+
+		if parts[2].Thought || parts[2].FileData == nil || parts[2].FileData.FileURI != "gs://bucket/song.mp3" || parts[2].FileData.MIMEType != "audio/mpeg" {
+			t.Errorf("parts[2] mismatch: %+v", parts[2])
+		}
+	})
+
+	t.Run("attaches pendingSig to non-thought audio without signature", func(t *testing.T) {
+		content := message.Content{
+			&message.ThinkingBlock{
+				Thinking: "",
+				Extras:   map[string]any{ThoughtSignatureKey: encodedSig},
+			},
+			&message.AudioBlock{
+				Data:     []byte("interim"),
+				MIMEType: "audio/pcm",
+				Extras:   map[string]any{ThoughtKey: true},
+			},
+			&message.AudioBlock{
+				Data:     []byte("final"),
+				MIMEType: "audio/pcm",
+			},
+		}
+
+		parts, err := toModelPartsForModel("gemini-3.1-flash-tts-preview", content)
+		if err != nil {
+			t.Fatalf("toModelPartsForModel failed: %v", err)
+		}
+		if len(parts) != 2 {
+			t.Fatalf("expected 2 parts, got %d", len(parts))
+		}
+		if len(parts[0].ThoughtSignature) != 0 {
+			t.Errorf("thought audio should not consume pendingSig, got %v", parts[0].ThoughtSignature)
+		}
+		if !reflect.DeepEqual(parts[1].ThoughtSignature, sigBytes) {
+			t.Errorf("non-thought audio should receive pendingSig %v, got %v", sigBytes, parts[1].ThoughtSignature)
+		}
+	})
+
+	t.Run("rejects nil and empty assistant audio blocks with ErrUnsupportedModality", func(t *testing.T) {
+		var nilAud *message.AudioBlock
+		if _, err := toModelPartsForModel("lyria-3-clip-preview", message.Content{nilAud}); !errors.Is(err, profile.ErrUnsupportedModality) {
+			t.Fatalf("expected ErrUnsupportedModality for nil AudioBlock, got %v", err)
+		}
+		if _, err := toModelPartsForModel("lyria-3-clip-preview", message.Content{&message.AudioBlock{MIMEType: "audio/mpeg"}}); !errors.Is(err, profile.ErrUnsupportedModality) {
+			t.Fatalf("expected ErrUnsupportedModality for empty AudioBlock, got %v", err)
+		}
+	})
+
+	t.Run("rejects invalid thought signature on audio block", func(t *testing.T) {
+		_, err := toModelPartsForModel("lyria-3-clip-preview", message.Content{
+			&message.AudioBlock{
+				Data:     []byte("aud"),
+				MIMEType: "audio/mpeg",
 				Extras:   map[string]any{ThoughtSignatureKey: "!!!not-base64!!!"},
 			},
 		})

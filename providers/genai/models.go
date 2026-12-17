@@ -107,6 +107,7 @@ func toModelProfile(m *genai.Model) profile.Profile {
 	}
 
 	isGeminiChat := supportsGenerate && strings.HasPrefix(lower, "gemini-")
+	isLyria := supportsGenerate && strings.HasPrefix(lower, "lyria-")
 
 	var inputs, outputs []profile.Modality
 	switch {
@@ -122,10 +123,18 @@ func toModelProfile(m *genai.Model) profile.Profile {
 				profile.ModalityAudio,
 				profile.ModalityPDF,
 			)
+		} else if isLyria {
+			inputs = append(inputs, profile.ModalityImage)
 		}
-		outputs = []profile.Modality{profile.ModalityText}
-		if strings.Contains(lower, "-image") {
-			outputs = append(outputs, profile.ModalityImage)
+		switch {
+		case isLyria:
+			outputs = []profile.Modality{profile.ModalityText, profile.ModalityAudio}
+		case strings.Contains(lower, "-tts"):
+			outputs = []profile.Modality{profile.ModalityAudio}
+		case strings.Contains(lower, "-image"):
+			outputs = []profile.Modality{profile.ModalityText, profile.ModalityImage}
+		default:
+			outputs = []profile.Modality{profile.ModalityText}
 		}
 	}
 
@@ -138,7 +147,7 @@ func toModelProfile(m *genai.Model) profile.Profile {
 		Capabilities: profile.Capabilities{
 			Completion:  supportsGenerate,
 			Embedding:   supportsEmbed,
-			Attachment:  isGeminiChat,
+			Attachment:  isGeminiChat || isLyria,
 			Reasoning:   m.Thinking,
 			ToolCall:    supportsGenerate,
 			Temperature: m.MaxTemperature > 0 || m.Temperature > 0 || supportsGenerate,
@@ -160,6 +169,10 @@ func inferGenAIFamily(lower string) string {
 		return "gemini-embedding"
 	case strings.HasPrefix(lower, "gemma-"):
 		return "gemma"
+	case strings.HasPrefix(lower, "lyria-"):
+		return "lyria"
+	case strings.HasPrefix(lower, "gemini-") && strings.Contains(lower, "-tts"):
+		return "gemini-tts"
 	case strings.HasPrefix(lower, "gemini-") && strings.Contains(lower, "flash"):
 		return "gemini-flash"
 	case strings.HasPrefix(lower, "gemini-") && strings.Contains(lower, "pro"):

@@ -238,3 +238,101 @@ func TestToModelProfile_ImageOutputs(t *testing.T) {
 		t.Errorf("gemini-9-flash Outputs = %v, want %v", models[1].Modalities.Outputs, wantTextOutputs)
 	}
 }
+
+func TestToModelProfile_AudioAndLyriaModels(t *testing.T) {
+	p := newTestGenAIProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1beta/models" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"models": []map[string]any{
+				{
+					"name":                       "models/lyria-3-clip-preview",
+					"displayName":                "Lyria 3 Clip Preview",
+					"inputTokenLimit":            131072,
+					"outputTokenLimit":           65536,
+					"supportedGenerationMethods": []string{"generateContent"},
+				},
+				{
+					"name":                       "models/gemini-3.1-flash-tts-preview",
+					"displayName":                "Gemini 3.1 Flash TTS Preview",
+					"inputTokenLimit":            8192,
+					"outputTokenLimit":           16384,
+					"supportedGenerationMethods": []string{"generateContent"},
+				},
+				{
+					"name":                       "models/lyria-9-pro-preview",
+					"displayName":                "Lyria 9 Pro Preview",
+					"inputTokenLimit":            131072,
+					"outputTokenLimit":           65536,
+					"supportedGenerationMethods": []string{"generateContent"},
+				},
+				{
+					"name":                       "models/gemini-9-flash-tts",
+					"displayName":                "Gemini 9 Flash TTS",
+					"inputTokenLimit":            16384,
+					"outputTokenLimit":           32768,
+					"supportedGenerationMethods": []string{"generateContent"},
+				},
+			},
+		})
+	})
+
+	models, err := p.ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels failed: %v", err)
+	}
+	if len(models) != 4 {
+		t.Fatalf("expected 4 models, got %d", len(models))
+	}
+
+	// 1. Live discovery for static lyria-3-clip-preview
+	lyriaStatic := models[0]
+	if lyriaStatic.ID != "lyria-3-clip-preview" {
+		t.Errorf("ID = %q, want %q", lyriaStatic.ID, "lyria-3-clip-preview")
+	}
+	if want := []profile.Modality{profile.ModalityText, profile.ModalityImage}; !reflect.DeepEqual(lyriaStatic.Modalities.Inputs, want) {
+		t.Errorf("lyria-3-clip-preview Inputs = %v, want %v", lyriaStatic.Modalities.Inputs, want)
+	}
+	if want := []profile.Modality{profile.ModalityText, profile.ModalityAudio}; !reflect.DeepEqual(lyriaStatic.Modalities.Outputs, want) {
+		t.Errorf("lyria-3-clip-preview Outputs = %v, want %v", lyriaStatic.Modalities.Outputs, want)
+	}
+	if !lyriaStatic.Capabilities.Attachment {
+		t.Error("expected lyria-3-clip-preview Capabilities.Attachment = true")
+	}
+
+	// 2. Live discovery for static gemini-3.1-flash-tts-preview
+	ttsStatic := models[1]
+	if ttsStatic.ID != "gemini-3.1-flash-tts-preview" {
+		t.Errorf("ID = %q, want %q", ttsStatic.ID, "gemini-3.1-flash-tts-preview")
+	}
+	if want := []profile.Modality{profile.ModalityAudio}; !reflect.DeepEqual(ttsStatic.Modalities.Outputs, want) {
+		t.Errorf("gemini-3.1-flash-tts-preview Outputs = %v, want %v", ttsStatic.Modalities.Outputs, want)
+	}
+
+	// 3. Uncataloged Lyria model inferred from toModelProfile
+	lyriaFuture := models[2]
+	if lyriaFuture.Family != "lyria" {
+		t.Errorf("lyria-9-pro-preview Family = %q, want %q", lyriaFuture.Family, "lyria")
+	}
+	if want := []profile.Modality{profile.ModalityText, profile.ModalityImage}; !reflect.DeepEqual(lyriaFuture.Modalities.Inputs, want) {
+		t.Errorf("lyria-9-pro-preview Inputs = %v, want %v", lyriaFuture.Modalities.Inputs, want)
+	}
+	if want := []profile.Modality{profile.ModalityText, profile.ModalityAudio}; !reflect.DeepEqual(lyriaFuture.Modalities.Outputs, want) {
+		t.Errorf("lyria-9-pro-preview Outputs = %v, want %v", lyriaFuture.Modalities.Outputs, want)
+	}
+	if !lyriaFuture.Capabilities.Attachment {
+		t.Error("expected lyria-9-pro-preview Capabilities.Attachment = true")
+	}
+
+	// 4. Uncataloged TTS model inferred from toModelProfile
+	ttsFuture := models[3]
+	if ttsFuture.Family != "gemini-tts" {
+		t.Errorf("gemini-9-flash-tts Family = %q, want %q", ttsFuture.Family, "gemini-tts")
+	}
+	if want := []profile.Modality{profile.ModalityAudio}; !reflect.DeepEqual(ttsFuture.Modalities.Outputs, want) {
+		t.Errorf("gemini-9-flash-tts Outputs = %v, want %v", ttsFuture.Modalities.Outputs, want)
+	}
+}

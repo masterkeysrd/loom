@@ -308,3 +308,251 @@ func TestImageGeneration_ExtensionAndStreamRoundTrip(t *testing.T) {
 		t.Errorf("expected inlineData in assistant replay part, got %#v", part0)
 	}
 }
+
+func TestAudioGeneration_ExtensionAndStreamRoundTrip(t *testing.T) {
+	if got := (AudioGeneration{}).ExtensionID(); got != AudioGenerationExtensionID {
+		t.Fatalf("ExtensionID() = %q, want %q", got, AudioGenerationExtensionID)
+	}
+
+	t.Run("streaming PCM audio chunks coalesced via AssistantAggregator and read via Audio", func(t *testing.T) {
+		var capturedBody map[string]any
+		pcmChunk1 := []byte{1, 2, 3, 4}
+		pcmChunk2 := []byte{5, 6, 7, 8}
+
+		p := newTestGenAIProvider(t, func(w http.ResponseWriter, r *http.Request) {
+			raw, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Fatalf("read request body: %v", err)
+			}
+			if err := json.Unmarshal(raw, &capturedBody); err != nil {
+				t.Fatalf("unmarshal request body: %v", err)
+			}
+
+			w.Header().Set("Content-Type", "text/event-stream")
+			p1, _ := json.Marshal(map[string]any{
+				"candidates": []map[string]any{{
+					"content": map[string]any{
+						"role": "model",
+						"parts": []map[string]any{{
+							"inlineData": map[string]any{
+								"mimeType": "audio/L16;codec=pcm;rate=24000",
+								"data":     base64.StdEncoding.EncodeToString(pcmChunk1),
+							},
+						}},
+					},
+				}},
+			})
+			p2, _ := json.Marshal(map[string]any{
+				"candidates": []map[string]any{{
+					"content": map[string]any{
+						"role": "model",
+						"parts": []map[string]any{{
+							"inlineData": map[string]any{
+								"mimeType": "audio/L16;codec=pcm;rate=24000",
+								"data":     base64.StdEncoding.EncodeToString(pcmChunk2),
+							},
+						}},
+					},
+					"finishReason": "STOP",
+				}},
+			})
+			_, _ = w.Write([]byte("data: " + string(p1) + "\n\n"))
+			_, _ = w.Write([]byte("data: " + string(p2) + "\n\n"))
+		})
+
+		req := &llm.Request{
+			Model: "gemini-3.1-flash-tts-preview",
+			Messages: message.MessageList{
+				message.NewUser(&message.TextBlock{Text: "Say hello in a warm voice."}),
+			},
+			Extensions: map[string]llm.Extension{
+				AudioGenerationExtensionID: AudioGeneration{
+					Voice:             "Kore",
+					LanguageCode:      "en-US",
+					TextNormalization: genai.TextNormalizationEnabled,
+				},
+			},
+		}
+
+		streamResp, err := p.Stream(context.Background(), req)
+		if err != nil {
+			t.Fatalf("Stream failed: %v", err)
+		}
+
+		agg := message.NewAssistantAggregator()
+		for chunk, err := range streamResp {
+			if err != nil {
+				t.Fatalf("stream chunk error: %v", err)
+			}
+			agg.Add(&chunk)
+		}
+		asst, err := agg.Build()
+		if err != nil {
+			t.Fatalf("Build failed: %v", err)
+		}
+
+		audios := asst.Audio()
+		if len(audios) != 1 {
+			t.Fatalf("expected 1 coalesced audio block, got %d", len(audios))
+		}
+		wantPCM := append(append([]byte(nil), pcmChunk1...), pcmChunk2...)
+		if !reflect.DeepEqual(audios[0].Data, wantPCM) {
+			t.Errorf("coalesced audio Data = %v, want %v", audios[0].Data, wantPCM)
+		}
+		if audios[0].MIMEType != "audio/L16;codec=pcm;rate=24000" {
+			t.Errorf("MIMEType = %q, want %q", audios[0].MIMEType, "audio/L16;codec=pcm;rate=24000")
+		}
+
+		genCfg, ok := capturedBody["generationConfig"].(map[string]any)
+		if !ok {
+			t.Fatalf("expected generationConfig in request body, got %#v", capturedBody)
+		}
+		if want := []any{"AUDIO"}; !reflect.DeepEqual(genCfg["responseModalities"], want) {
+			t.Errorf("responseModalities = %#v, want %#v", genCfg["responseModalities"], want)
+		}
+		speechCfg, ok := genCfg["speechConfig"].(map[string]any)
+		if !ok {
+			t.Fatalf("expected speechConfig in generationConfig, got %#v", genCfg)
+		}
+		if speechCfg["languageCode"] != "en-US" || speechCfg["textNormalization"] != "ENABLED" {
+			t.Errorf("unexpected speechConfig fields: %#v", speechCfg)
+		}
+		voiceCfg, _ := speechCfg["voiceConfig"].(map[string]any)
+		prebuilt, _ := voiceCfg["prebuiltVoiceConfig"].(map[string]any)
+		if prebuilt["voiceName"] != "Kore" {
+			t.Errorf("voiceName = %#v, want %q", prebuilt["voiceName"], "Kore")
+		}
+	})
+
+	t.Run("Lyria text lyrics plus MP3 audio stream and multi-turn replay", func(t *testing.T) {
+		var capturedBody map[string]any
+		mp3Bytes := []byte("ID3-fake-mp3-output")
+		sig := []byte("lyria-sig")
+
+		p := newTestGenAIProvider(t, func(w http.ResponseWriter, r *http.Request) {
+			raw, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Fatalf("read request body: %v", err)
+			}
+			if err := json.Unmarshal(raw, &capturedBody); err != nil {
+				t.Fatalf("unmarshal request body: %v", err)
+			}
+
+			w.Header().Set("Content-Type", "text/event-stream")
+			p1, _ := json.Marshal(map[string]any{
+				"candidates": []map[string]any{{
+					"content": map[string]any{
+						"role":  "model",
+						"parts": []map[string]any{{"text": "[Verse 1]\nNeon lights "}},
+					},
+				}},
+			})
+			p2, _ := json.Marshal(map[string]any{
+				"candidates": []map[string]any{{
+					"content": map[string]any{
+						"role": "model",
+						"parts": []map[string]any{
+							{"text": "in the rain\n"},
+							{
+								"inlineData": map[string]any{
+									"mimeType": "audio/mpeg",
+									"data":     base64.StdEncoding.EncodeToString(mp3Bytes),
+								},
+								"thoughtSignature": base64.StdEncoding.EncodeToString(sig),
+							},
+						},
+					},
+					"finishReason": "STOP",
+				}},
+			})
+			_, _ = w.Write([]byte("data: " + string(p1) + "\n\n"))
+			_, _ = w.Write([]byte("data: " + string(p2) + "\n\n"))
+		})
+
+		priorAudio := []byte("prior-mp3-bytes")
+		priorSig := encodeThoughtSignature([]byte("prior-audio-sig"))
+
+		req := &llm.Request{
+			Model: "lyria-3-clip-preview",
+			Messages: message.MessageList{
+				message.NewUser(&message.TextBlock{Text: "Write a synthwave chorus."}),
+				&message.Assistant{
+					Content: message.Content{
+						&message.TextBlock{Text: "[Chorus]\nNight drive"},
+						&message.AudioBlock{
+							Data:     priorAudio,
+							MIMEType: "audio/mpeg",
+							Extras:   map[string]any{ThoughtSignatureKey: priorSig},
+						},
+					},
+				},
+				message.NewUser(&message.TextBlock{Text: "Make the tempo faster."}),
+			},
+			Extensions: map[string]llm.Extension{
+				AudioGenerationExtensionID: AudioGeneration{
+					Modalities: []profile.Modality{profile.ModalityText, profile.ModalityAudio},
+				},
+			},
+		}
+
+		streamResp, err := p.Stream(context.Background(), req)
+		if err != nil {
+			t.Fatalf("Stream failed: %v", err)
+		}
+
+		agg := message.NewAssistantAggregator()
+		for chunk, err := range streamResp {
+			if err != nil {
+				t.Fatalf("stream chunk error: %v", err)
+			}
+			agg.Add(&chunk)
+		}
+		asst, err := agg.Build()
+		if err != nil {
+			t.Fatalf("Build failed: %v", err)
+		}
+
+		if gotText, wantText := asst.Content.Text(), "[Verse 1]\nNeon lights in the rain\n"; gotText != wantText {
+			t.Errorf("asst.Content.Text() = %q, want %q", gotText, wantText)
+		}
+		audios := asst.Audio()
+		if len(audios) != 1 {
+			t.Fatalf("expected 1 audio block, got %d", len(audios))
+		}
+		if !reflect.DeepEqual(audios[0].Data, mp3Bytes) || audios[0].MIMEType != "audio/mpeg" {
+			t.Errorf("unexpected audio block: %+v", audios[0])
+		}
+		if audios[0].Extras[ThoughtSignatureKey] != encodeThoughtSignature(sig) {
+			t.Errorf("unexpected ThoughtSignature: %#v", audios[0].Extras)
+		}
+
+		genCfg, ok := capturedBody["generationConfig"].(map[string]any)
+		if !ok {
+			t.Fatalf("expected generationConfig in request body, got %#v", capturedBody)
+		}
+		if want := []any{"TEXT", "AUDIO"}; !reflect.DeepEqual(genCfg["responseModalities"], want) {
+			t.Errorf("responseModalities = %#v, want %#v", genCfg["responseModalities"], want)
+		}
+
+		contents, ok := capturedBody["contents"].([]any)
+		if !ok || len(contents) != 3 {
+			t.Fatalf("expected 3 contents in request body, got %#v", capturedBody["contents"])
+		}
+		modelTurn, _ := contents[1].(map[string]any)
+		if modelTurn["role"] != "model" {
+			t.Errorf("expected role=model for assistant replay turn, got %#v", modelTurn["role"])
+		}
+		parts, _ := modelTurn["parts"].([]any)
+		if len(parts) != 2 {
+			t.Fatalf("expected 2 parts in assistant replay turn, got %#v", modelTurn["parts"])
+		}
+		audioPart, _ := parts[1].(map[string]any)
+		if audioPart["thoughtSignature"] != priorSig {
+			t.Errorf("expected thoughtSignature=%q in assistant replay audio part, got %#v", priorSig, audioPart["thoughtSignature"])
+		}
+		inlineData, ok := audioPart["inlineData"].(map[string]any)
+		if !ok || inlineData["mimeType"] != "audio/mpeg" {
+			t.Errorf("expected audio/mpeg inlineData in assistant replay part, got %#v", audioPart)
+		}
+	})
+}

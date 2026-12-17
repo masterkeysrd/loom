@@ -94,25 +94,7 @@ func toGenerateContentArgs(req *llm.Request) ([]*genai.Content, *genai.GenerateC
 			ig = v
 		}
 		if ig != nil {
-			modalities := make([]string, 0, len(ig.Modalities))
-			for _, m := range ig.Modalities {
-				switch m {
-				case profile.ModalityText:
-					modalities = append(modalities, "TEXT")
-				case profile.ModalityImage:
-					modalities = append(modalities, "IMAGE")
-				case profile.ModalityAudio:
-					modalities = append(modalities, "AUDIO")
-				default:
-					if s := strings.ToUpper(strings.TrimSpace(string(m))); s != "" {
-						modalities = append(modalities, s)
-					}
-				}
-			}
-			if len(modalities) == 0 {
-				modalities = []string{"TEXT", "IMAGE"}
-			}
-			config.ResponseModalities = modalities
+			config.ResponseModalities = mergeResponseModalities(config.ResponseModalities, ig.Modalities, "TEXT", "IMAGE")
 
 			if ig.AspectRatio != "" || ig.ImageSize != "" || ig.PersonGeneration != "" ||
 				ig.OutputMIMEType != "" || ig.OutputCompressionQuality != nil {
@@ -126,6 +108,49 @@ func toGenerateContentArgs(req *llm.Request) ([]*genai.Content, *genai.GenerateC
 					imgCfg.OutputCompressionQuality = new(*ig.OutputCompressionQuality)
 				}
 				config.ImageConfig = imgCfg
+			}
+		}
+	}
+
+	if ext, ok := req.Extensions[AudioGenerationExtensionID]; ok {
+		var ag *AudioGeneration
+		switch v := ext.(type) {
+		case AudioGeneration:
+			ag = &v
+		case *AudioGeneration:
+			ag = v
+		}
+		if ag != nil {
+			config.ResponseModalities = mergeResponseModalities(config.ResponseModalities, ag.Modalities, "AUDIO")
+
+			if ag.Voice != "" || len(ag.MultiSpeaker) > 0 || ag.LanguageCode != "" || ag.TextNormalization != "" {
+				speechCfg := &genai.SpeechConfig{
+					LanguageCode:      ag.LanguageCode,
+					TextNormalization: ag.TextNormalization,
+				}
+				if len(ag.MultiSpeaker) > 0 {
+					speakerCfgs := make([]*genai.SpeakerVoiceConfig, 0, len(ag.MultiSpeaker))
+					for _, sv := range ag.MultiSpeaker {
+						speakerCfgs = append(speakerCfgs, &genai.SpeakerVoiceConfig{
+							Speaker: sv.Speaker,
+							VoiceConfig: &genai.VoiceConfig{
+								PrebuiltVoiceConfig: &genai.PrebuiltVoiceConfig{
+									VoiceName: sv.Voice,
+								},
+							},
+						})
+					}
+					speechCfg.MultiSpeakerVoiceConfig = &genai.MultiSpeakerVoiceConfig{
+						SpeakerVoiceConfigs: speakerCfgs,
+					}
+				} else if ag.Voice != "" {
+					speechCfg.VoiceConfig = &genai.VoiceConfig{
+						PrebuiltVoiceConfig: &genai.PrebuiltVoiceConfig{
+							VoiceName: ag.Voice,
+						},
+					}
+				}
+				config.SpeechConfig = speechCfg
 			}
 		}
 	}
@@ -270,6 +295,35 @@ func toGenerateContentArgs(req *llm.Request) ([]*genai.Content, *genai.GenerateC
 	}
 
 	return contents, config, nil
+}
+
+func mergeResponseModalities(existing []string, modalities []profile.Modality, defaults ...string) []string {
+	converted := make([]string, 0, len(modalities))
+	for _, m := range modalities {
+		var s string
+		switch m {
+		case profile.ModalityText:
+			s = "TEXT"
+		case profile.ModalityImage:
+			s = "IMAGE"
+		case profile.ModalityAudio:
+			s = "AUDIO"
+		default:
+			s = strings.ToUpper(strings.TrimSpace(string(m)))
+		}
+		if s != "" {
+			converted = append(converted, s)
+		}
+	}
+	if len(converted) == 0 {
+		converted = defaults
+	}
+	for _, s := range converted {
+		if !slices.Contains(existing, s) {
+			existing = append(existing, s)
+		}
+	}
+	return existing
 }
 
 func extractSystemText(model string, content message.Content) (string, error) {
@@ -514,7 +568,24 @@ func toModelPartsForModel(model string, content message.Content) ([]*genai.Part,
 			}
 			parts = append(parts, part)
 		case *message.AudioBlock:
-			return nil, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityAudio, "assistant messages do not support audio blocks")
+			if v == nil {
+				return nil, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityAudio, "audio block cannot be nil")
+			}
+			part, err := mediaBlockToPart(profile.ModalityAudio, v.Data, v.URL, v.MIMEType)
+			if err != nil {
+				return nil, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityAudio, err.Error())
+			}
+			if s, ok := v.Extras[ThoughtSignatureKey].(string); ok && s != "" {
+				decodedSig, err := decodeThoughtSignature(s)
+				if err != nil {
+					return nil, fmt.Errorf("decode thought signature for audio block: %w", err)
+				}
+				part.ThoughtSignature = decodedSig
+			}
+			if thought, ok := v.Extras[ThoughtKey].(bool); ok && thought {
+				part.Thought = true
+			}
+			parts = append(parts, part)
 		case *message.VideoBlock:
 			return nil, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityVideo, "assistant messages do not support video blocks")
 		case *message.DocumentBlock:

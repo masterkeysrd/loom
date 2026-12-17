@@ -161,6 +161,64 @@ if err != nil {
 }
 ```
 
+### Conversational Audio & Music Generation (Lyria 3 & Gemini TTS)
+
+Configure Gemini TTS models (such as `gemini-3.1-flash-tts-preview`) and Lyria 3 music generation models (`lyria-3-clip-preview` and `lyria-3-pro-preview`) using `loomgenai.AudioGeneration`, and read generated audio blocks via `resp.Audio()`:
+
+```go
+// 1. Speech synthesis with Gemini TTS
+ttsModel, err := llm.NewModel(provider, "gemini-3.1-flash-tts-preview", nil)
+if err != nil {
+    log.Fatal(err)
+}
+
+ttsResp, err := ttsModel.Invoke(ctx, message.MessageList{
+    message.NewUser(&message.TextBlock{Text: "Say warmly: Welcome to Loom!"}),
+}, llm.WithExtensionOption(loomgenai.AudioGeneration{
+    Voice:        "Kore",
+    LanguageCode: "en-US",
+}))
+if err != nil {
+    log.Fatal(err)
+}
+
+for _, aud := range ttsResp.Audio() {
+    // aud.Data contains raw audio bytes and aud.MIMEType holds e.g. "audio/L16;codec=pcm;rate=24000"
+    fmt.Printf("Generated speech: %s (%d bytes)\n", aud.MIMEType, len(aud.Data))
+}
+
+// 2. Multi-speaker synthesis
+multiResp, err := ttsModel.Invoke(ctx, message.MessageList{
+    message.NewUser(&message.TextBlock{Text: "Joe: Ready to ship?\nJane: Always ready."}),
+}, llm.WithExtensionOption(loomgenai.AudioGeneration{
+    MultiSpeaker: []loomgenai.SpeakerVoice{
+        {Speaker: "Joe", Voice: "Puck"},
+        {Speaker: "Jane", Voice: "Zephyr"},
+    },
+}))
+
+// 3. Music generation with Lyria 3 (text lyrics + MP3 audio)
+lyriaModel, err := llm.NewModel(provider, "lyria-3-clip-preview", nil)
+if err != nil {
+    log.Fatal(err)
+}
+
+songResp, err := lyriaModel.Invoke(ctx, message.MessageList{
+    message.NewUser(&message.TextBlock{Text: "Create an upbeat synthwave track with a chorus."}),
+}, llm.WithExtensionOption(loomgenai.AudioGeneration{
+    Modalities: []profile.Modality{profile.ModalityText, profile.ModalityAudio},
+}))
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(songResp.Content.Text())
+for _, track := range songResp.Audio() {
+    fmt.Printf("Generated music: %s (%d bytes)\n", track.MIMEType, len(track.Data))
+}
+```
+
+When `Modalities` is omitted, `loomgenai.AudioGeneration` defaults to `[profile.ModalityAudio]`. Streaming audio chunks (`audio/pcm`, `audio/L16`, `audio/mpeg`, etc.) are automatically coalesced by `message.AssistantAggregator`, and assistant `AudioBlock` responses (along with any `thought_signature` extras) can be passed back in subsequent turns for multi-turn refinement.
+
 ### Dedicated Imagen Generation & Editing
 
 `loomgenai.Provider` also implements the [`image.Provider`](../image.md) interface for Google Imagen models (such as `imagen-4.0-generate-001` and `imagen-3.0-capability-001`) via Vertex AI (`genai.BackendVertexAI` / `genai.BackendEnterprise`). Text-only prompts route to `Models.GenerateImages`, while requests with reference `Images` (and an optional `Mask`) route to `Models.EditImage`. Use `loomgenai.ImagenOptions` to pass Imagen-specific settings such as `Seed`, `GuidanceScale`, `PersonGeneration`, `SafetyFilterLevel`, `EnhancePrompt`, `EditMode`, and `MaskMode`:

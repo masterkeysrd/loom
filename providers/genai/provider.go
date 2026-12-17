@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -94,6 +95,35 @@ type ImageGeneration struct {
 }
 
 func (ImageGeneration) ExtensionID() string { return ImageGenerationExtensionID }
+
+const AudioGenerationExtensionID = "google-genai.audio_generation"
+
+// SpeakerVoice maps a speaker name in the prompt to a prebuilt voice name
+// for multi-speaker speech synthesis.
+type SpeakerVoice struct {
+	Speaker string
+	Voice   string
+}
+
+// AudioGeneration configures native multimodal audio output for Gemini TTS
+// and Lyria models (such as gemini-3.1-flash-tts-preview,
+// lyria-3-clip-preview, and lyria-3-pro-preview).
+type AudioGeneration struct {
+	// Modalities specifies requested response modalities (for example,
+	// [profile.ModalityAudio] or [profile.ModalityText, profile.ModalityAudio]).
+	// When empty, defaults to [profile.ModalityAudio].
+	Modalities []profile.Modality
+	// Voice selects a prebuilt voice name (e.g. "Kore", "Puck", "Zephyr").
+	Voice string
+	// MultiSpeaker configures distinct voices per speaker (mutually exclusive with Voice).
+	MultiSpeaker []SpeakerVoice
+	// LanguageCode sets the ISO 639-1 / BCP-47 language code for speech synthesis.
+	LanguageCode string
+	// TextNormalization controls text normalization before speech synthesis.
+	TextNormalization genai.TextNormalization
+}
+
+func (AudioGeneration) ExtensionID() string { return AudioGenerationExtensionID }
 
 // Provider is the Google GenAI backend client that implements [llm.Provider].
 //
@@ -350,10 +380,40 @@ func (p *Provider) validateLLMRequest(req *llm.Request) error {
 	if !prof.Capabilities.Completion && (prof.Capabilities.Embedding || prof.Capabilities.Decision) {
 		return profile.NewUnsupportedCapabilityError(p.Name(), req.Model, "completion", "model profile does not support completion")
 	}
-	if err := prof.ValidateMessagesModalities(p.Name(), req.Model, req.Messages); err != nil {
+	if err := validateMessagesModalities(p.Name(), req.Model, prof, req.Messages); err != nil {
 		return err
 	}
 	return prof.ValidateToolCallCapability(p.Name(), req.Model, len(req.Tools) > 0)
+}
+
+func validateMessagesModalities(provider, model string, prof profile.Profile, msgs message.MessageList) error {
+	if !prof.HasInputModalities() {
+		return nil
+	}
+	assistantProf := prof
+	if prof.HasOutputModalities() {
+		combined := make([]profile.Modality, 0, len(prof.Modalities.Inputs)+len(prof.Modalities.Outputs))
+		combined = append(combined, prof.Modalities.Inputs...)
+		for _, m := range prof.Modalities.Outputs {
+			if !slices.Contains(combined, m) {
+				combined = append(combined, m)
+			}
+		}
+		assistantProf.Modalities.Inputs = combined
+	}
+	for i, msg := range msgs {
+		if msg == nil {
+			continue
+		}
+		target := prof
+		if msg.Role() == message.RoleAssistant {
+			target = assistantProf
+		}
+		if err := target.ValidateContentModalities(provider, model, msg.GetContent()); err != nil {
+			return fmt.Errorf("message[%d] (%s): %w", i, msg.Role(), err)
+		}
+	}
+	return nil
 }
 
 // DeleteCache deletes an existing Google GenAI context cache resource.

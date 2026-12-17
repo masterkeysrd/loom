@@ -2508,3 +2508,178 @@ func TestImageGeneration_StreamAndMultiTurnReplay(t *testing.T) {
 		t.Errorf("turn 2 replayed image part mismatch: %+v", imgPart)
 	}
 }
+
+func TestToModelProfileAndCompaction_AudioOutputs(t *testing.T) {
+	ttsProf := toModelProfile(sdk.AvailableModel{
+		ID:          "gemini-2.5-flash-preview-tts",
+		DisplayName: "Gemini 2.5 Flash TTS",
+	})
+	wantAudioOutputs := []profile.Modality{profile.ModalityText, profile.ModalityAudio}
+	if !slices.Equal(ttsProf.Modalities.Outputs, wantAudioOutputs) {
+		t.Errorf("toModelProfile(-tts) Outputs = %v, want %v", ttsProf.Modalities.Outputs, wantAudioOutputs)
+	}
+
+	lyriaProf := toModelProfile(sdk.AvailableModel{
+		ID:          "lyria-3-pro-preview",
+		DisplayName: "Lyria 3 Pro",
+	})
+	if !slices.Equal(lyriaProf.Modalities.Outputs, wantAudioOutputs) {
+		t.Errorf("toModelProfile(lyria-) Outputs = %v, want %v", lyriaProf.Modalities.Outputs, wantAudioOutputs)
+	}
+
+	txtProf := toModelProfile(sdk.AvailableModel{
+		ID:          "gemini-2.5-flash",
+		DisplayName: "Gemini 2.5 Flash",
+	})
+	wantTxtOutputs := []profile.Modality{profile.ModalityText}
+	if !slices.Equal(txtProf.Modalities.Outputs, wantTxtOutputs) {
+		t.Errorf("toModelProfile(text) Outputs = %v, want %v", txtProf.Modalities.Outputs, wantTxtOutputs)
+	}
+}
+
+func TestAudioGeneration_StreamCoalesceAndMultiTurnReplay(t *testing.T) {
+	pcmChunk1 := []byte{0x01, 0x02, 0x03, 0x04}
+	pcmChunk2 := []byte{0x05, 0x06, 0x07, 0x08}
+	pcmCombined := append(append([]byte(nil), pcmChunk1...), pcmChunk2...)
+	pcmMIME := "audio/L16;codec=pcm;rate=24000"
+
+	var seenRequests []sdk.RequestEnvelope
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1internal:loadCodeAssist":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"cloudaicompanionProject": "proj-aud"})
+		case "/v1internal:streamGenerateContent":
+			var env sdk.RequestEnvelope
+			if err := json.NewDecoder(r.Body).Decode(&env); err != nil {
+				t.Errorf("decode request envelope: %v", err)
+			}
+			seenRequests = append(seenRequests, env)
+
+			w.Header().Set("Content-Type", "text/event-stream")
+			chunk1 := sdk.ResponseEnvelope{
+				Response: &sdk.GenerateContentResponse{
+					Candidates: []*sdk.Candidate{{
+						Content: &sdk.Content{
+							Role: "model",
+							Parts: []sdk.Part{
+								{InlineData: &sdk.Blob{MIMEType: pcmMIME, Data: base64.StdEncoding.EncodeToString(pcmChunk1)}},
+							},
+						},
+					}},
+				},
+			}
+			chunk2 := sdk.ResponseEnvelope{
+				Response: &sdk.GenerateContentResponse{
+					Candidates: []*sdk.Candidate{{
+						Content: &sdk.Content{
+							Role: "model",
+							Parts: []sdk.Part{
+								{
+									InlineData:       &sdk.Blob{MIMEType: pcmMIME, Data: base64.StdEncoding.EncodeToString(pcmChunk2)},
+									ThoughtSignature: "sig-aud-1",
+								},
+							},
+						},
+						FinishReason: "STOP",
+					}},
+				},
+			}
+			d1, _ := json.Marshal(chunk1)
+			d2, _ := json.Marshal(chunk2)
+			fmt.Fprintf(w, "data: %s\n\ndata: %s\n\n", d1, d2)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	p, err := NewProvider(&Config{
+		TokenSource: auth.StaticTokenSource("tok"),
+		BaseURL:     server.URL,
+	})
+	if err != nil {
+		t.Fatalf("NewProvider: %v", err)
+	}
+	// Profile only declares text output, verifying client-side validation does NOT block output modalities.
+	p.OverrideProfile("gemini-2.5-flash-preview-tts", profile.Profile{
+		ID:           "gemini-2.5-flash-preview-tts",
+		Capabilities: profile.Capabilities{Completion: true},
+		Modalities:   profile.Modalities{Inputs: []profile.Modality{profile.ModalityText, profile.ModalityAudio}, Outputs: []profile.Modality{profile.ModalityText}},
+	})
+	p.recordAvailableModels([]sdk.AvailableModel{{ID: "gemini-2.5-flash-preview-tts"}}, "tok")
+
+	ctx := context.Background()
+	u1 := message.NewUserText("Say hello warmly")
+	s1, err := p.Stream(ctx, &llm.Request{
+		Model:    "gemini-2.5-flash-preview-tts",
+		Messages: []message.Message{u1},
+		Extensions: map[string]llm.Extension{
+			AudioGenerationExtensionID: AudioGeneration{
+				Voice:        "Kore",
+				LanguageCode: "en-US",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("turn 1 Stream failed: %v", err)
+	}
+	agg := message.NewAssistantAggregator()
+	for chunk, err := range s1 {
+		if err != nil {
+			t.Fatalf("turn 1 chunk err: %v", err)
+		}
+		agg.Add(&chunk)
+	}
+	a1, err := agg.Build()
+	if err != nil {
+		t.Fatalf("agg.Build: %v", err)
+	}
+	audios := a1.Audio()
+	if len(audios) != 1 || audios[0].MIMEType != pcmMIME || !slices.Equal(audios[0].Data, pcmCombined) {
+		t.Fatalf("expected 1 coalesced pcm audio block from assistant, got %+v", audios)
+	}
+	if audios[0].Extras[ThoughtSignatureKey] != "sig-aud-1" {
+		t.Errorf("expected coalesced ThoughtSignature 'sig-aud-1', got %v", audios[0].Extras[ThoughtSignatureKey])
+	}
+
+	// Turn 2: replay assistant message with AudioBlock in multi-turn conversation.
+	u2 := message.NewUserText("Say it again slower")
+	s2, err := p.Stream(ctx, &llm.Request{
+		Model:    "gemini-2.5-flash-preview-tts",
+		Messages: []message.Message{u1, a1, u2},
+		Extensions: map[string]llm.Extension{
+			AudioGenerationExtensionID: AudioGeneration{
+				Modalities: []profile.Modality{profile.ModalityText, profile.ModalityAudio},
+				Voice:      "Puck",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("turn 2 Stream failed: %v", err)
+	}
+	for range s2 {
+	}
+
+	if len(seenRequests) != 2 {
+		t.Fatalf("expected 2 requests, got %d", len(seenRequests))
+	}
+	gc1 := seenRequests[0].Request.GenerationConfig
+	if gc1 == nil || !slices.Equal(gc1.ResponseModalities, []string{"AUDIO"}) ||
+		gc1.SpeechConfig == nil || gc1.SpeechConfig.LanguageCode != "en-US" ||
+		gc1.SpeechConfig.VoiceConfig == nil || gc1.SpeechConfig.VoiceConfig.PrebuiltVoiceConfig == nil ||
+		gc1.SpeechConfig.VoiceConfig.PrebuiltVoiceConfig.VoiceName != "Kore" {
+		t.Errorf("turn 1 GenerationConfig mismatch: %+v", gc1)
+	}
+
+	turn2Contents := seenRequests[1].Request.Contents
+	if len(turn2Contents) != 3 || len(turn2Contents[1].Parts) != 1 {
+		t.Fatalf("turn 2 contents mismatch: %+v", turn2Contents)
+	}
+	audPart := turn2Contents[1].Parts[0]
+	wantB64 := base64.StdEncoding.EncodeToString(pcmCombined)
+	if audPart.InlineData == nil || audPart.InlineData.Data != wantB64 ||
+		audPart.InlineData.MIMEType != pcmMIME || audPart.ThoughtSignature != "sig-aud-1" {
+		t.Errorf("turn 2 replayed audio part mismatch: %+v", audPart)
+	}
+}

@@ -78,7 +78,7 @@ func TestToGenerateContentRequest_RejectsMediaInSystemAndToolAndAssistant(t *tes
 			}
 		})
 
-		if mb.name != "image" {
+		if mb.name != "image" && mb.name != "audio" {
 			t.Run("assistant_"+mb.name, func(t *testing.T) {
 				req := &llm.Request{
 					Model: "gemini-2.5-pro",
@@ -139,27 +139,37 @@ func TestToGenerateContentRequest_RejectsMediaInSystemAndToolAndAssistant(t *tes
 		t.Fatal("expected error for ToolCall in Tool message")
 	}
 
-	// Claude models reject ImageBlock in assistant messages.
-	_, err := toGenerateContentRequest(&llm.Request{
-		Model: "claude-sonnet-4-5",
-		Messages: []message.Message{
-			message.NewUserText("hi"),
-			&message.Assistant{Content: message.Content{
-				&message.ImageBlock{Data: []byte{1, 2, 3}, MIMEType: "image/png"},
-			}},
-		},
-	})
-	if !errors.Is(err, profile.ErrUnsupportedModality) {
-		t.Fatalf("expected ErrUnsupportedModality for claude assistant image, got: %v", err)
-	}
-
-	// Gemini rejects empty/nil ImageBlock in assistant messages.
+	// Claude models reject ImageBlock and AudioBlock in assistant messages.
 	for _, tc := range []struct {
 		name  string
-		block *message.ImageBlock
+		block message.Block
+	}{
+		{"image", &message.ImageBlock{Data: []byte{1, 2, 3}, MIMEType: "image/png"}},
+		{"audio", &message.AudioBlock{Data: []byte{1, 2, 3}, MIMEType: "audio/mp3"}},
+	} {
+		t.Run("claude_assistant_"+tc.name, func(t *testing.T) {
+			_, err := toGenerateContentRequest(&llm.Request{
+				Model: "claude-sonnet-4-5",
+				Messages: []message.Message{
+					message.NewUserText("hi"),
+					&message.Assistant{Content: message.Content{tc.block}},
+				},
+			})
+			if !errors.Is(err, profile.ErrUnsupportedModality) {
+				t.Fatalf("expected ErrUnsupportedModality for claude assistant %s, got: %v", tc.name, err)
+			}
+		})
+	}
+
+	// Gemini rejects empty/nil ImageBlock and AudioBlock in assistant messages.
+	for _, tc := range []struct {
+		name  string
+		block message.Block
 	}{
 		{"empty_image", &message.ImageBlock{MIMEType: "image/png"}},
-		{"nil_image", nil},
+		{"nil_image", (*message.ImageBlock)(nil)},
+		{"empty_audio", &message.AudioBlock{MIMEType: "audio/pcm"}},
+		{"nil_audio", (*message.AudioBlock)(nil)},
 	} {
 		t.Run("gemini_assistant_"+tc.name, func(t *testing.T) {
 			_, err := toGenerateContentRequest(&llm.Request{
@@ -770,5 +780,191 @@ func TestToAssistantParts_GeminiImageReplay(t *testing.T) {
 	}
 	if parts[1].ThoughtSignature != "sig-explicit" || parts[1].Thought {
 		t.Errorf("expected explicit signature and Thought=false on part 1, got sig=%q thought=%v", parts[1].ThoughtSignature, parts[1].Thought)
+	}
+}
+
+func TestToGenerateContentRequest_AudioGenerationExtension(t *testing.T) {
+	t.Run("default_modalities_by_value", func(t *testing.T) {
+		wire, err := toGenerateContentRequest(&llm.Request{
+			Model:    "gemini-2.5-flash-preview-tts",
+			Messages: []message.Message{message.NewUserText("say hello")},
+			Extensions: map[string]llm.Extension{
+				AudioGenerationExtensionID: AudioGeneration{},
+			},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if wire.GenerationConfig == nil {
+			t.Fatal("expected GenerationConfig to be populated")
+		}
+		want := []string{"AUDIO"}
+		if !reflect.DeepEqual(wire.GenerationConfig.ResponseModalities, want) {
+			t.Errorf("ResponseModalities = %v, want %v", wire.GenerationConfig.ResponseModalities, want)
+		}
+		if wire.GenerationConfig.SpeechConfig != nil {
+			t.Errorf("expected nil SpeechConfig when no speech parameters set, got %+v", wire.GenerationConfig.SpeechConfig)
+		}
+	})
+
+	t.Run("single_voice_and_language_by_pointer", func(t *testing.T) {
+		wire, err := toGenerateContentRequest(&llm.Request{
+			Model:    "gemini-2.5-flash-preview-tts",
+			Messages: []message.Message{message.NewUserText("read this aloud")},
+			Extensions: map[string]llm.Extension{
+				AudioGenerationExtensionID: &AudioGeneration{
+					Modalities:   []profile.Modality{profile.ModalityText, profile.ModalityAudio},
+					Voice:        "Kore",
+					LanguageCode: "en-US",
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if wire.GenerationConfig == nil {
+			t.Fatal("expected GenerationConfig to be populated")
+		}
+		wantModalities := []string{"TEXT", "AUDIO"}
+		if !reflect.DeepEqual(wire.GenerationConfig.ResponseModalities, wantModalities) {
+			t.Errorf("ResponseModalities = %v, want %v", wire.GenerationConfig.ResponseModalities, wantModalities)
+		}
+		sc := wire.GenerationConfig.SpeechConfig
+		if sc == nil || sc.LanguageCode != "en-US" || sc.VoiceConfig == nil ||
+			sc.VoiceConfig.PrebuiltVoiceConfig == nil || sc.VoiceConfig.PrebuiltVoiceConfig.VoiceName != "Kore" {
+			t.Fatalf("unexpected SpeechConfig: %+v", sc)
+		}
+		if sc.MultiSpeakerVoiceConfig != nil {
+			t.Errorf("expected nil MultiSpeakerVoiceConfig, got %+v", sc.MultiSpeakerVoiceConfig)
+		}
+	})
+
+	t.Run("multi_speaker_config", func(t *testing.T) {
+		wire, err := toGenerateContentRequest(&llm.Request{
+			Model:    "gemini-2.5-pro-preview-tts",
+			Messages: []message.Message{message.NewUserText("Joe: Hi!\nJane: Hello!")},
+			Extensions: map[string]llm.Extension{
+				AudioGenerationExtensionID: AudioGeneration{
+					MultiSpeaker: []SpeakerVoice{
+						{Speaker: "Joe", Voice: "Kore"},
+						{Speaker: "Jane", Voice: "Puck"},
+					},
+					LanguageCode: "en-GB",
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		sc := wire.GenerationConfig.SpeechConfig
+		if sc == nil || sc.LanguageCode != "en-GB" || sc.MultiSpeakerVoiceConfig == nil {
+			t.Fatalf("expected MultiSpeakerVoiceConfig, got %+v", sc)
+		}
+		got := sc.MultiSpeakerVoiceConfig.SpeakerVoiceConfigs
+		if len(got) != 2 ||
+			got[0].Speaker != "Joe" || got[0].VoiceConfig == nil || got[0].VoiceConfig.PrebuiltVoiceConfig == nil || got[0].VoiceConfig.PrebuiltVoiceConfig.VoiceName != "Kore" ||
+			got[1].Speaker != "Jane" || got[1].VoiceConfig == nil || got[1].VoiceConfig.PrebuiltVoiceConfig == nil || got[1].VoiceConfig.PrebuiltVoiceConfig.VoiceName != "Puck" {
+			t.Fatalf("unexpected SpeakerVoiceConfigs: %+v", got)
+		}
+	})
+
+	t.Run("combined_with_image_generation", func(t *testing.T) {
+		wire, err := toGenerateContentRequest(&llm.Request{
+			Model:    "gemini-2.5-flash",
+			Messages: []message.Message{message.NewUserText("illustrate and narrate")},
+			Extensions: map[string]llm.Extension{
+				ImageGenerationExtensionID: ImageGeneration{
+					Modalities:  []profile.Modality{profile.ModalityText, profile.ModalityImage},
+					AspectRatio: "16:9",
+				},
+				AudioGenerationExtensionID: AudioGeneration{
+					Modalities: []profile.Modality{profile.ModalityText, profile.ModalityAudio},
+					Voice:      "Puck",
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		wantModalities := []string{"TEXT", "IMAGE", "AUDIO"}
+		if !reflect.DeepEqual(wire.GenerationConfig.ResponseModalities, wantModalities) {
+			t.Errorf("ResponseModalities = %v, want %v", wire.GenerationConfig.ResponseModalities, wantModalities)
+		}
+		if wire.GenerationConfig.ImageConfig == nil || wire.GenerationConfig.ImageConfig.AspectRatio != "16:9" {
+			t.Errorf("expected ImageConfig preserved, got %+v", wire.GenerationConfig.ImageConfig)
+		}
+		if wire.GenerationConfig.SpeechConfig == nil || wire.GenerationConfig.SpeechConfig.VoiceConfig == nil ||
+			wire.GenerationConfig.SpeechConfig.VoiceConfig.PrebuiltVoiceConfig.VoiceName != "Puck" {
+			t.Errorf("expected SpeechConfig populated, got %+v", wire.GenerationConfig.SpeechConfig)
+		}
+	})
+
+	t.Run("nil_pointer_ignored", func(t *testing.T) {
+		var nilExt *AudioGeneration
+		wire, err := toGenerateContentRequest(&llm.Request{
+			Model:    "gemini-2.5-flash-preview-tts",
+			Messages: []message.Message{message.NewUserText("hi")},
+			Extensions: map[string]llm.Extension{
+				AudioGenerationExtensionID: nilExt,
+			},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if wire.GenerationConfig != nil {
+			t.Errorf("expected nil GenerationConfig for nil *AudioGeneration, got %+v", wire.GenerationConfig)
+		}
+	})
+}
+
+func TestToAssistantParts_GeminiAudioReplay(t *testing.T) {
+	audioBytes := []byte("pcm-bytes")
+	parts, err := toAssistantPartsForModel(message.Content{
+		&message.TextBlock{Text: "", Extras: map[string]any{ThoughtSignatureKey: "sig-pending"}},
+		&message.AudioBlock{
+			Data:     audioBytes,
+			MIMEType: "audio/L16;codec=pcm;rate=24000",
+			Extras:   map[string]any{ThoughtKey: true},
+		},
+		&message.AudioBlock{
+			URL:      "gs://bucket/final.wav",
+			MIMEType: "audio/wav",
+			Extras:   map[string]any{ThoughtSignatureKey: "sig-explicit"},
+		},
+	}, "gemini-2.5-flash-preview-tts")
+	if err != nil {
+		t.Fatalf("toAssistantPartsForModel failed: %v", err)
+	}
+	if len(parts) != 2 {
+		t.Fatalf("expected 2 parts, got %d (%+v)", len(parts), parts)
+	}
+
+	if parts[0].InlineData == nil || parts[0].InlineData.MIMEType != "audio/L16;codec=pcm;rate=24000" ||
+		parts[0].InlineData.Data != base64.StdEncoding.EncodeToString(audioBytes) {
+		t.Errorf("unexpected inline part 0: %+v", parts[0])
+	}
+	if parts[0].ThoughtSignature != "sig-pending" || !parts[0].Thought {
+		t.Errorf("expected pending signature and Thought=true on part 0, got sig=%q thought=%v", parts[0].ThoughtSignature, parts[0].Thought)
+	}
+
+	if parts[1].FileData == nil || parts[1].FileData.FileURI != "gs://bucket/final.wav" || parts[1].FileData.MIMEType != "audio/wav" {
+		t.Errorf("unexpected fileData part 1: %+v", parts[1])
+	}
+	if parts[1].ThoughtSignature != "sig-explicit" || parts[1].Thought {
+		t.Errorf("expected explicit signature and Thought=false on part 1, got sig=%q thought=%v", parts[1].ThoughtSignature, parts[1].Thought)
+	}
+
+	// Empty audio block on Gemini is rejected.
+	if _, err := toAssistantPartsForModel(message.Content{
+		&message.AudioBlock{MIMEType: "audio/pcm"},
+	}, "gemini-2.5-flash-preview-tts"); !errors.Is(err, profile.ErrUnsupportedModality) {
+		t.Errorf("expected ErrUnsupportedModality for empty audio block on Gemini, got %v", err)
+	}
+
+	// Audio block on Claude is rejected.
+	if _, err := toAssistantPartsForModel(message.Content{
+		&message.AudioBlock{Data: audioBytes, MIMEType: "audio/pcm"},
+	}, "claude-sonnet-4-5"); !errors.Is(err, profile.ErrUnsupportedModality) {
+		t.Errorf("expected ErrUnsupportedModality for audio block on Claude, got %v", err)
 	}
 }

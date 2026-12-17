@@ -217,6 +217,20 @@ model = model.WithExtension(loomantigravity.ImageGeneration{
 
 Generated images are decoded into `*message.ImageBlock` values in the streamed response and accessible via `resp.Images()` on the aggregated `*message.Assistant` (along with any `thought_signature` and interim `thought` metadata in `Extras`). Pass the assistant message back in subsequent turns for multi-turn image editing on Gemini models; Claude models do not support `*message.ImageBlock` in assistant history and reject it with `profile.ErrUnsupportedModality`.
 
+### Conversational Audio Generation (`loomantigravity.AudioGeneration`)
+
+Attach `loomantigravity.AudioGeneration` via `WithExtension` (or per-call `llm.WithCallExtension`) to request native multimodal audio output (single-speaker or multi-speaker) on Gemini audio-capable models:
+
+```go
+model = model.WithExtension(loomantigravity.AudioGeneration{
+    Modalities:   []profile.Modality{profile.ModalityAudio}, // default when empty
+    Voice:        "Kore",
+    LanguageCode: "en-US",
+})
+```
+
+Use `MultiSpeaker: []loomantigravity.SpeakerVoice{{Speaker: "Joe", Voice: "Kore"}, {Speaker: "Jane", Voice: "Puck"}}` for multi-speaker dialogue. Streamed audio chunks are decoded into `*message.AudioBlock` values, coalesced by `AssistantAggregator`, and accessible via `resp.Audio()` on the aggregated `*message.Assistant` (along with any `thought_signature` metadata in `Extras`). Pass the assistant message back in subsequent turns for multi-turn audio replay on Gemini models; Claude models do not support `*message.AudioBlock` in assistant history and reject it with `profile.ErrUnsupportedModality`.
+
 ---
 
 ## 4. Quota & Rate Limit Inspection (`llm.QuotaProvider`)

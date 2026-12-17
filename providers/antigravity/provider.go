@@ -32,6 +32,7 @@ var _ llm.QuotaProvider = (*Provider)(nil)
 var _ llm.TokenCounter = (*Provider)(nil)
 var _ llm.Extension = Session{}
 var _ llm.Extension = ImageGeneration{}
+var _ llm.Extension = AudioGeneration{}
 
 type APIError = sdk.APIError
 
@@ -78,6 +79,54 @@ func extractImageGeneration(req *llm.Request) (ImageGeneration, bool) {
 		return *v, true
 	default:
 		return ImageGeneration{}, false
+	}
+}
+
+// AudioGenerationExtensionID is the unique identifier for the AudioGeneration extension.
+const AudioGenerationExtensionID = "antigravity.audio_generation"
+
+// SpeakerVoice pairs a speaker name with a prebuilt voice name for multi-speaker synthesis.
+type SpeakerVoice struct {
+	Speaker string
+	Voice   string
+}
+
+// AudioGeneration configures native multimodal audio output on Gemini models
+// served through Cloud Code / Antigravity.
+type AudioGeneration struct {
+	// Modalities specifies requested response modalities (for example,
+	// [profile.ModalityAudio] or [profile.ModalityText, profile.ModalityAudio]).
+	// When empty, defaults to [profile.ModalityAudio].
+	Modalities []profile.Modality
+	// Voice selects a prebuilt single-speaker voice name (for example, "Kore", "Puck").
+	Voice string
+	// MultiSpeaker configures per-speaker prebuilt voices for multi-speaker synthesis.
+	MultiSpeaker []SpeakerVoice
+	// LanguageCode sets the BCP-47 language code for speech synthesis (for example, "en-US").
+	LanguageCode string
+}
+
+// ExtensionID returns AudioGenerationExtensionID.
+func (AudioGeneration) ExtensionID() string { return AudioGenerationExtensionID }
+
+func extractAudioGeneration(req *llm.Request) (AudioGeneration, bool) {
+	if req == nil || req.Extensions == nil {
+		return AudioGeneration{}, false
+	}
+	ext, ok := req.Extensions[AudioGenerationExtensionID]
+	if !ok || ext == nil {
+		return AudioGeneration{}, false
+	}
+	switch v := ext.(type) {
+	case AudioGeneration:
+		return v, true
+	case *AudioGeneration:
+		if v == nil {
+			return AudioGeneration{}, false
+		}
+		return *v, true
+	default:
+		return AudioGeneration{}, false
 	}
 }
 
@@ -519,9 +568,13 @@ func toModelProfile(m sdk.AvailableModel) profile.Profile {
 		inputs = append(inputs, profile.ModalityAudio)
 	}
 
+	lower := strings.ToLower(m.ID)
 	outputs := []profile.Modality{profile.ModalityText}
-	if strings.Contains(strings.ToLower(m.ID), "-image") {
+	if strings.Contains(lower, "-image") {
 		outputs = append(outputs, profile.ModalityImage)
+	}
+	if strings.HasPrefix(lower, "lyria-") || strings.Contains(lower, "-tts") {
+		outputs = append(outputs, profile.ModalityAudio)
 	}
 
 	return profile.Profile{

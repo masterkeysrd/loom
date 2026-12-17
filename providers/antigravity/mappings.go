@@ -104,7 +104,7 @@ func toGenerateContentRequest(req *llm.Request) (sdk.GenerateContentRequest, err
 		hasConfig = true
 	}
 	if imgGen, ok := extractImageGeneration(req); ok {
-		cfg.ResponseModalities = toResponseModalities(imgGen.Modalities)
+		cfg.ResponseModalities = mergeResponseModalities(cfg.ResponseModalities, toResponseModalities(imgGen.Modalities, "TEXT", "IMAGE"))
 		if imgGen.AspectRatio != "" || imgGen.ImageSize != "" || imgGen.PersonGeneration != "" ||
 			imgGen.OutputMIMEType != "" || imgGen.OutputCompressionQuality != nil {
 			cfg.ImageConfig = &sdk.ImageConfig{
@@ -114,6 +114,13 @@ func toGenerateContentRequest(req *llm.Request) (sdk.GenerateContentRequest, err
 				OutputMIMEType:           imgGen.OutputMIMEType,
 				OutputCompressionQuality: imgGen.OutputCompressionQuality,
 			}
+		}
+		hasConfig = true
+	}
+	if audioGen, ok := extractAudioGeneration(req); ok {
+		cfg.ResponseModalities = mergeResponseModalities(cfg.ResponseModalities, toResponseModalities(audioGen.Modalities, "AUDIO"))
+		if speechCfg := toSpeechConfig(audioGen); speechCfg != nil {
+			cfg.SpeechConfig = speechCfg
 		}
 		hasConfig = true
 	}
@@ -426,6 +433,28 @@ func toAssistantPartsForModel(content message.Content, model string) ([]sdk.Part
 			}
 			parts = append(parts, p)
 
+		case *message.AudioBlock:
+			if isClaudeModel(model) {
+				return nil, profile.NewUnsupportedModalityError("antigravity", model, profile.ModalityAudio, "claude assistant messages do not support audio content")
+			}
+			if v == nil {
+				return nil, profile.NewUnsupportedModalityError("antigravity", model, profile.ModalityAudio, "nil audio block")
+			}
+			p, err := mediaPart(model, profile.ModalityAudio, v.Data, v.URL, v.MIMEType)
+			if err != nil {
+				return nil, err
+			}
+			if sig, ok := v.Extras[ThoughtSignatureKey].(string); ok && sig != "" {
+				p.ThoughtSignature = sig
+			} else if pendingSig != "" {
+				p.ThoughtSignature = pendingSig
+				pendingSig = ""
+			}
+			if thought, ok := v.Extras[ThoughtKey].(bool); ok && thought {
+				p.Thought = true
+			}
+			parts = append(parts, p)
+
 		default:
 			if mod, label, ok := mediaBlockModality(block); ok {
 				return nil, profile.NewUnsupportedModalityError("antigravity", model, mod, fmt.Sprintf("assistant messages do not support %s content", label))
@@ -528,9 +557,12 @@ func (h *groundingHistory) mapPart(part sdk.Part, model string, claude bool, can
 	return responseBlock(part, extras)
 }
 
-func toResponseModalities(modalities []profile.Modality) []string {
+func toResponseModalities(modalities []profile.Modality, fallback ...string) []string {
+	if len(fallback) == 0 {
+		fallback = []string{"TEXT", "IMAGE"}
+	}
 	if len(modalities) == 0 {
-		return []string{"TEXT", "IMAGE"}
+		return slices.Clone(fallback)
 	}
 	out := make([]string, 0, len(modalities))
 	for _, m := range modalities {
@@ -548,9 +580,57 @@ func toResponseModalities(modalities []profile.Modality) []string {
 		}
 	}
 	if len(out) == 0 {
-		return []string{"TEXT", "IMAGE"}
+		return slices.Clone(fallback)
 	}
 	return out
+}
+
+func mergeResponseModalities(existing, incoming []string) []string {
+	out := slices.Clone(existing)
+	for _, m := range incoming {
+		if !slices.Contains(out, m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func toSpeechConfig(audioGen AudioGeneration) *sdk.SpeechConfig {
+	var voiceCfg *sdk.VoiceConfig
+	if audioGen.Voice != "" {
+		voiceCfg = &sdk.VoiceConfig{
+			PrebuiltVoiceConfig: &sdk.PrebuiltVoiceConfig{VoiceName: audioGen.Voice},
+		}
+	}
+	var multiSpeakerCfg *sdk.MultiSpeakerVoiceConfig
+	if len(audioGen.MultiSpeaker) > 0 {
+		speakerConfigs := make([]sdk.SpeakerVoiceConfig, 0, len(audioGen.MultiSpeaker))
+		for _, s := range audioGen.MultiSpeaker {
+			if s.Speaker == "" && s.Voice == "" {
+				continue
+			}
+			sc := sdk.SpeakerVoiceConfig{Speaker: s.Speaker}
+			if s.Voice != "" {
+				sc.VoiceConfig = &sdk.VoiceConfig{
+					PrebuiltVoiceConfig: &sdk.PrebuiltVoiceConfig{VoiceName: s.Voice},
+				}
+			}
+			speakerConfigs = append(speakerConfigs, sc)
+		}
+		if len(speakerConfigs) > 0 {
+			multiSpeakerCfg = &sdk.MultiSpeakerVoiceConfig{
+				SpeakerVoiceConfigs: speakerConfigs,
+			}
+		}
+	}
+	if voiceCfg == nil && audioGen.LanguageCode == "" && multiSpeakerCfg == nil {
+		return nil
+	}
+	return &sdk.SpeechConfig{
+		VoiceConfig:             voiceCfg,
+		LanguageCode:            audioGen.LanguageCode,
+		MultiSpeakerVoiceConfig: multiSpeakerCfg,
+	}
 }
 
 func withThoughtExtra(extras map[string]any, thought bool) map[string]any {

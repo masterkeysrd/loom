@@ -111,6 +111,35 @@ type GenerationConfig struct {
 	ResponseSchema     any             `json:"responseSchema,omitempty"`
 	ResponseModalities []string        `json:"responseModalities,omitempty"`
 	ImageConfig        *ImageConfig    `json:"imageConfig,omitempty"`
+	SpeechConfig       *SpeechConfig   `json:"speechConfig,omitempty"`
+}
+
+// PrebuiltVoiceConfig selects a named prebuilt voice for speech synthesis.
+type PrebuiltVoiceConfig struct {
+	VoiceName string `json:"voiceName,omitempty"`
+}
+
+// VoiceConfig specifies voice selection settings for speech generation.
+type VoiceConfig struct {
+	PrebuiltVoiceConfig *PrebuiltVoiceConfig `json:"prebuiltVoiceConfig,omitempty"`
+}
+
+// SpeakerVoiceConfig binds a speaker identifier to a voice configuration.
+type SpeakerVoiceConfig struct {
+	Speaker     string       `json:"speaker,omitempty"`
+	VoiceConfig *VoiceConfig `json:"voiceConfig,omitempty"`
+}
+
+// MultiSpeakerVoiceConfig configures multi-speaker dialogue voice assignments.
+type MultiSpeakerVoiceConfig struct {
+	SpeakerVoiceConfigs []SpeakerVoiceConfig `json:"speakerVoiceConfigs,omitempty"`
+}
+
+// SpeechConfig configures native multimodal audio/speech generation parameters.
+type SpeechConfig struct {
+	VoiceConfig             *VoiceConfig             `json:"voiceConfig,omitempty"`
+	LanguageCode            string                   `json:"languageCode,omitempty"`
+	MultiSpeakerVoiceConfig *MultiSpeakerVoiceConfig `json:"multiSpeakerVoiceConfig,omitempty"`
 }
 
 // ImageConfig configures native multimodal image generation parameters.

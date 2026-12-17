@@ -72,6 +72,8 @@ for chunk, err := range stream {
 }
 ```
 
+> **Note (`mcp/go-sdk` v1.9.0+):** Numeric values inside `chunk.StructuredContent` are decoded as `json.Number` (rather than `float64`) to preserve precision for integers above `2^53`. Use `json.Number` methods (such as `.Int64()` or `.Float64()`) when reading numbers directly from `StructuredContent` maps.
+
 ## Give the tools to a model
 
 With an initialized `llm.Model`, bind the tools you discovered before invoking the model. The returned assistant message can include tool calls. Use a [tool container](./tools.md#2-using-the-tool-container) to execute those calls and pass the results back in the conversation.

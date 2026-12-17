@@ -95,6 +95,8 @@ config := mcp.Config{
 ```
 Loom spins up a local loopback listener on-demand when an authorization challenge occurs, receives the authorization code, and cleanly closes the listener before completing the exchange.
 
+> **Note (`mcp/go-sdk` v1.9.0+):** Authorization server metadata discovery requires **S256 PKCE** support, and MCP HTTP/OAuth clients reject cross-origin or method-changing redirects by default unless a custom `HTTPClient` with its own `CheckRedirect` policy is supplied.
+
 ### Headless M2M OAuth2 (`mcp.ClientCredentialsProvider`)
 For backend services, cron jobs, and daemons requiring machine-to-machine authentication without user intervention:
 
@@ -149,7 +151,7 @@ When establishing a connection, Loom negotiates protocol version `2026-07-28` vi
 Under MCP v2, persistent standalone SSE GET streams are replaced by request-scoped streamable HTTP transports and stateless subscription listening via `subscriptions/listen`.
 
 ### Client-Side TTL Caching (SEP-2549)
-Loom's MCP transport honors server-provided cache controls and expiration metadata, enabling low-latency responses for static resource listings and tool definitions.
+Loom's MCP transport honors server-provided cache controls and expiration metadata, enabling low-latency responses for static resource listings and tool definitions. Client list/read caches are bounded to 512 entries per category and do not retain results with `ttlMs <= 0`.
 
 ### Multi Round-Trip Request Handling (SEP-2322)
 During complex tool execution, MCP servers can issue intermediate `InputRequest` payloads (such as requesting missing arguments, OAuth scopes, or interactive confirmations). Loom automatically captures these elicitation requests, passes them to your `ElicitationProvider`, and retries the call with `InputResponse` and preserved `RequestState`.

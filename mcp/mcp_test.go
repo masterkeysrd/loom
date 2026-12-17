@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -659,5 +660,147 @@ func TestEnterpriseProvider_GetHandler(t *testing.T) {
 	}
 	if handler == nil {
 		t.Fatal("expected non-nil handler")
+	}
+}
+
+func TestStructuredContentNumbersPrecisionAndIntArgs(t *testing.T) {
+	type MetricsInput struct {
+		Count int64 `json:"count" jsonschema:"exact integer count"`
+	}
+	type MetricsOutput struct {
+		Count   int64   `json:"count"`
+		LargeID int64   `json:"large_id"`
+		Ratio   float64 `json:"ratio"`
+	}
+
+	const largeID int64 = 9007199254740993 // 2^53 + 1; loses precision if decoded as float64
+
+	server := mcp.NewServer(&mcp.Implementation{
+		Name:    "test-numbers-server",
+		Version: "1.0.0",
+	}, nil)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "metrics",
+		Description: "Returns numeric structured output",
+	}, func(_ context.Context, _ *mcp.CallToolRequest, input MetricsInput) (*mcp.CallToolResult, MetricsOutput, error) {
+		return nil, MetricsOutput{
+			Count:   input.Count,
+			LargeID: largeID,
+			Ratio:   1.25,
+		}, nil
+	})
+
+	handler := mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server {
+		return server
+	}, &mcp.StreamableHTTPOptions{Stateless: true})
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	client := NewClient(Config{
+		Transport: "http",
+		URL:       srv.URL,
+	})
+	defer client.Close()
+
+	ctx := context.Background()
+
+	cases := []struct {
+		name      string
+		arg       any
+		wantCount string
+	}{
+		{name: "fractional integer literal", arg: json.Number("3.0"), wantCount: "3"},
+		{name: "scientific integer literal", arg: json.Number("1e2"), wantCount: "100"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stream, err := client.CallTool(ctx, "metrics", map[string]any{"count": tc.arg})
+			if err != nil {
+				t.Fatalf("CallTool failed: %v", err)
+			}
+
+			var finalChunk message.ToolChunk
+			for chunk, err := range stream {
+				if err != nil {
+					t.Fatalf("stream yielded error: %v", err)
+				}
+				finalChunk = chunk
+			}
+
+			if finalChunk.IsError {
+				t.Fatalf("expected non-error tool chunk, got content: %v", finalChunk.Content)
+			}
+
+			sc, ok := finalChunk.StructuredContent.(map[string]any)
+			if !ok {
+				t.Fatalf("expected map[string]any StructuredContent, got %T", finalChunk.StructuredContent)
+			}
+
+			gotLargeID, ok := sc["large_id"].(json.Number)
+			if !ok {
+				t.Fatalf("expected large_id to decode as json.Number, got %T (%v)", sc["large_id"], sc["large_id"])
+			}
+			if gotLargeID.String() != "9007199254740993" {
+				t.Fatalf("expected exact large_id 9007199254740993, got %q", gotLargeID.String())
+			}
+
+			gotCount, ok := sc["count"].(json.Number)
+			if !ok {
+				t.Fatalf("expected count to decode as json.Number, got %T (%v)", sc["count"], sc["count"])
+			}
+			if gotCount.String() != tc.wantCount {
+				t.Fatalf("expected count %q, got %q", tc.wantCount, gotCount.String())
+			}
+
+			toolMsg := &message.Tool{
+				ToolCallID:        "call-1",
+				Name:              "metrics",
+				StructuredContent: finalChunk.StructuredContent,
+			}
+			canon, err := toolMsg.CanonicalStructuredContent()
+			if err != nil {
+				t.Fatalf("CanonicalStructuredContent failed: %v", err)
+			}
+			wantCanon := fmt.Sprintf(`{"count":%s,"large_id":9007199254740993,"ratio":1.25}`, tc.wantCount)
+			if string(canon) != wantCanon {
+				t.Fatalf("canonical structured content mismatch:\ngot:  %s\nwant: %s", string(canon), wantCanon)
+			}
+
+			encoded, err := json.Marshal(toolMsg)
+			if err != nil {
+				t.Fatalf("json.Marshal(toolMsg) failed: %v", err)
+			}
+			if !strings.Contains(string(encoded), `"large_id":9007199254740993`) {
+				t.Fatalf("expected marshaled tool message to preserve large_id precision, got: %s", string(encoded))
+			}
+		})
+	}
+}
+
+func TestHTTPTransportBlocksCrossOriginRedirect(t *testing.T) {
+	targetServer := mcp.NewServer(&mcp.Implementation{
+		Name:    "target-server",
+		Version: "1.0.0",
+	}, nil)
+	target := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server {
+		return targetServer
+	}, &mcp.StreamableHTTPOptions{Stateless: true}))
+	defer target.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer redirector.Close()
+
+	client := NewClient(Config{
+		Transport: "http",
+		URL:       redirector.URL,
+	})
+	defer client.Close()
+
+	if _, err := client.Info(context.Background()); err == nil {
+		t.Fatal("expected cross-origin redirect to be rejected by default")
 	}
 }

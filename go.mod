@@ -12,7 +12,7 @@ require (
 	github.com/microsoft/copilot-sdk/go/v2 v2.0.11
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/ollama/ollama v0.40.21
-	github.com/openai/openai-go/v3 v3.111.0
+	github.com/openai/openai-go/v4 v4.12.0
 	github.com/tidwall/gjson v1.21.3
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.73.0
 	go.opentelemetry.io/otel v1.48.0

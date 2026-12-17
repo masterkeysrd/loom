@@ -9,9 +9,9 @@ import (
 	"github.com/masterkeysrd/loom/llm"
 	"github.com/masterkeysrd/loom/message"
 	"github.com/masterkeysrd/loom/profile"
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/packages/param"
-	"github.com/openai/openai-go/v3/shared"
+	"github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/packages/param"
+	"github.com/openai/openai-go/v4/shared"
 )
 
 func toUserMessageParam(m *message.User) (openai.ChatCompletionMessageParamUnion, error) {

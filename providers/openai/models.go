@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/masterkeysrd/loom/profile"
-	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v4"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )

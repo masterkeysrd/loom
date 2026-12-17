@@ -14,9 +14,9 @@ import (
 	"github.com/masterkeysrd/loom/embedding"
 	"github.com/masterkeysrd/loom/message"
 	"github.com/masterkeysrd/loom/profile"
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/packages/param"
+	"github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/packages/param"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -143,6 +143,7 @@ func TestProvider_Embed_RoundTrip(t *testing.T) {
 
 	client := openai.NewClient(
 		option.WithBaseURL(server.URL),
+		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
 	p := NewProvider(&client)
@@ -214,7 +215,7 @@ func TestProvider_Embed_Errors(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := openai.NewClient(option.WithBaseURL(server.URL), option.WithAPIKey("test"))
+	client := openai.NewClient(option.WithBaseURL(server.URL), option.WithUnsafeAllowHTTP(), option.WithAPIKey("test"))
 	p3 := NewProvider(&client)
 
 	if _, err := p3.Embed(context.Background(), nil); err == nil {

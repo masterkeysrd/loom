@@ -14,9 +14,9 @@ import (
 	"github.com/masterkeysrd/loom/decision"
 	"github.com/masterkeysrd/loom/message"
 	"github.com/masterkeysrd/loom/profile"
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/packages/param"
+	"github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/packages/param"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -314,6 +314,7 @@ func TestProvider_Evaluate_RoundTrip(t *testing.T) {
 
 	client := openai.NewClient(
 		option.WithBaseURL(server.URL),
+		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test"),
 	)
 	p := NewProvider(&client)
@@ -448,6 +449,7 @@ func TestProvider_Evaluate_Error(t *testing.T) {
 
 	client := openai.NewClient(
 		option.WithBaseURL(server.URL),
+		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test"),
 	)
 	p := NewProvider(&client)

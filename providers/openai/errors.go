@@ -4,7 +4,7 @@ import (
 	"errors"
 
 	"github.com/masterkeysrd/loom/llm"
-	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v4"
 )
 
 // codeContextLengthExceeded is the documented OpenAI error code for requests

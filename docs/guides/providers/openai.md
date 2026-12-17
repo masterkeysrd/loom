@@ -20,6 +20,8 @@ The OpenAI provider uses the `OPENAI_API_KEY` environment variable for authentic
 export OPENAI_API_KEY='your-api-key-here'
 ```
 
+> **Note (`openai-go/v4`):** Authenticated OpenAI requests require HTTPS (including custom `OPENAI_BASE_URL` values). For local loopback HTTP endpoints in development or tests, construct a custom `openai.NewClient(...)` with `option.WithUnsafeAllowHTTP()` and pass it to `loomopenai.NewProvider`.
+
 ## 3. Basic Usage
 
 ```go

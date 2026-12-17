@@ -3,8 +3,8 @@ package loomcodex
 import (
 	"slices"
 
-	"github.com/openai/openai-go/v3/packages/param"
-	"github.com/openai/openai-go/v3/responses"
+	"github.com/openai/openai-go/v4/packages/param"
+	"github.com/openai/openai-go/v4/responses"
 )
 
 // adaptRequest prepares encoded developer messages and function tools for direct Codex inference.

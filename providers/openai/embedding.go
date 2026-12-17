@@ -9,7 +9,7 @@ import (
 	"github.com/masterkeysrd/loom/message"
 	"github.com/masterkeysrd/loom/profile"
 	"github.com/masterkeysrd/loom/stream"
-	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v4"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -160,8 +160,9 @@ func extractOpenAITextWithModel(model string, in embedding.Input) (string, error
 func toEmbeddingResponse(request *embedding.Request, res *openai.CreateEmbeddingResponse) *embedding.Response {
 	vecs := make([]embedding.Vector, len(res.Data))
 	for i, item := range res.Data {
-		v := make(embedding.Vector, len(item.Embedding))
-		for j, f := range item.Embedding {
+		floats := item.Embedding.OfFloatArray
+		v := make(embedding.Vector, len(floats))
+		for j, f := range floats {
 			v[j] = float32(f)
 		}
 		idx := int(item.Index)

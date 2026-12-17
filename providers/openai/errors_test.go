@@ -9,8 +9,8 @@ import (
 
 	"github.com/masterkeysrd/loom/llm"
 	"github.com/masterkeysrd/loom/message"
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
 )
 
 func newErrorTestProvider(t *testing.T, handler http.HandlerFunc, opts ...Option) *Provider {
@@ -20,6 +20,7 @@ func newErrorTestProvider(t *testing.T, handler http.HandlerFunc, opts ...Option
 
 	client := openai.NewClient(
 		option.WithBaseURL(server.URL),
+		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test"),
 		option.WithMaxRetries(0),
 	)

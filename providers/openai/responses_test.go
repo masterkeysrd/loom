@@ -17,9 +17,9 @@ import (
 	"github.com/masterkeysrd/loom/message"
 	"github.com/masterkeysrd/loom/profile"
 	"github.com/masterkeysrd/loom/tool"
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/responses"
+	"github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/responses"
 )
 
 type citationTestPart struct {
@@ -67,7 +67,7 @@ func collectCitationEvents(t *testing.T, events ...string) (*message.Assistant, 
 	}))
 	t.Cleanup(server.Close)
 
-	client := openai.NewClient(option.WithBaseURL(server.URL), option.WithAPIKey("test"))
+	client := openai.NewClient(option.WithBaseURL(server.URL), option.WithUnsafeAllowHTTP(), option.WithAPIKey("test"))
 	stream := StreamResponsesRequest(
 		t.Context(), &client.Responses, responses.ResponseNewParams{}, "openai", false,
 	)

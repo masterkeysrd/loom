@@ -1,5 +1,6 @@
-// Command audio_gen runs conversational audio and music generation across
-// Google GenAI (Lyria 3 & Gemini TTS), OpenAI Chat Audio, and Antigravity.
+// Command audio_gen runs conversational audio/music generation (-mode chat),
+// streaming text-to-speech (-mode tts), and streaming speech-to-text (-mode stt)
+// across Google GenAI, OpenAI, and Antigravity.
 package main
 
 import (
@@ -15,7 +16,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/masterkeysrd/loom/audio"
 	loomauth "github.com/masterkeysrd/loom/auth"
 	"github.com/masterkeysrd/loom/llm"
 	"github.com/masterkeysrd/loom/message"
@@ -27,29 +30,37 @@ import (
 )
 
 type cliConfig struct {
-	provider  string
-	model     string
-	prompt    string
-	input     string
-	outDir    string
-	voice     string
-	format    string
-	language  string
-	audioOnly bool
-	tokenFile string
-	prod      bool
+	mode         string
+	provider     string
+	model        string
+	prompt       string
+	input        string
+	outDir       string
+	voice        string
+	format       string
+	language     string
+	instructions string
+	speed        float64
+	diarize      bool
+	audioOnly    bool
+	tokenFile    string
+	prod         bool
 }
 
 func main() {
 	var cfg cliConfig
+	flag.StringVar(&cfg.mode, "mode", "chat", "Mode: chat, tts, stt")
 	flag.StringVar(&cfg.provider, "provider", "genai", "Provider: genai, openai, antigravity")
-	flag.StringVar(&cfg.model, "model", "", "Model ID (defaults: lyria-3-clip-preview for genai, gpt-4o-audio-preview for openai, gemini-3.1-flash-tts-preview for antigravity)")
-	flag.StringVar(&cfg.prompt, "prompt", "", "Single-turn prompt (if omitted, starts an interactive REPL)")
-	flag.StringVar(&cfg.input, "input", "", "Optional local image or audio file to attach on the first turn (e.g. inspiration image for Lyria 3)")
+	flag.StringVar(&cfg.model, "model", "", "Model ID (chat defaults: lyria-3-clip-preview/gpt-4o-audio-preview/gemini-3.1-flash-tts-preview; tts defaults: gpt-4o-mini-tts/gemini-3.1-flash-tts-preview; stt defaults: gpt-transcribe/gemini-3.5-flash-lite/gemini-3.8-flash)")
+	flag.StringVar(&cfg.prompt, "prompt", "", "Single-turn prompt (if omitted in chat/tts, starts an interactive REPL; in stt, optional guiding prompt)")
+	flag.StringVar(&cfg.input, "input", "", "Input audio or image file (first-turn attachment in chat mode; audio file in stt mode)")
 	flag.StringVar(&cfg.outDir, "out", "./out", "Directory to save generated audio files")
-	flag.StringVar(&cfg.voice, "voice", "", "Voice name for Gemini/Antigravity TTS (e.g. Kore, Puck) or OpenAI Chat Audio (e.g. alloy, marin)")
-	flag.StringVar(&cfg.format, "format", "", "OpenAI audio format (pcm16, wav, mp3, flac, opus, aac)")
-	flag.StringVar(&cfg.language, "language", "", "BCP-47 / ISO 639-1 language code for Gemini/Antigravity TTS (e.g. en-US)")
+	flag.StringVar(&cfg.voice, "voice", "", "Voice name for Gemini/Antigravity TTS (e.g. Kore, Puck) or OpenAI (e.g. alloy, coral)")
+	flag.StringVar(&cfg.format, "format", "", "Audio format (pcm16, wav, mp3, flac, opus, aac; TTS mode defaults to mp3 for OpenAI)")
+	flag.StringVar(&cfg.language, "language", "", "BCP-47 / ISO 639-1 language code (e.g. en-US for Gemini/Antigravity TTS, en for STT)")
+	flag.StringVar(&cfg.instructions, "instructions", "", "TTS: speaking style instructions")
+	flag.Float64Var(&cfg.speed, "speed", 0, "TTS: speaking speed multiplier (e.g. 1.0, 1.25; 0 uses provider default)")
+	flag.BoolVar(&cfg.diarize, "diarize", false, "STT: enable speaker diarization")
 	flag.BoolVar(&cfg.audioOnly, "audio-only", false, "Gemini/Antigravity: request audio-only output without accompanying text")
 	flag.StringVar(&cfg.tokenFile, "token-file", "", "Antigravity token file path (defaults to ~/.config/loom/antigravity_token.json)")
 	flag.BoolVar(&cfg.prod, "prod", false, "Antigravity: use production endpoint instead of daily canary")
@@ -65,6 +76,19 @@ func main() {
 }
 
 func run(ctx context.Context, cfg cliConfig) error {
+	switch strings.ToLower(strings.TrimSpace(cfg.mode)) {
+	case "", "chat":
+		return runChat(ctx, cfg)
+	case "tts":
+		return runTTS(ctx, cfg)
+	case "stt":
+		return runSTT(ctx, cfg)
+	default:
+		return fmt.Errorf("unsupported mode %q (expected chat, tts, or stt)", cfg.mode)
+	}
+}
+
+func runChat(ctx context.Context, cfg cliConfig) error {
 	model, err := buildModel(ctx, cfg)
 	if err != nil {
 		return err
@@ -220,6 +244,404 @@ func buildModel(ctx context.Context, cfg cliConfig) (*llm.Model, error) {
 	}
 }
 
+func runTTS(ctx context.Context, cfg cliConfig) error {
+	tts, err := buildSpeechModel(ctx, cfg)
+	if err != nil {
+		return err
+	}
+
+	audioCount := 0
+	if cfg.prompt != "" {
+		return streamSpeechTurn(ctx, tts, cfg, cfg.prompt, &audioCount)
+	}
+
+	fmt.Printf("=== Loom Speech Synthesis (%s / %s) ===\n", cfg.provider, tts.Name())
+	fmt.Printf("Output directory: %s (type 'exit' to quit)\n", cfg.outDir)
+
+	scanner := bufio.NewScanner(os.Stdin)
+	for {
+		fmt.Print("\n> ")
+		if !scanner.Scan() {
+			break
+		}
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		if strings.EqualFold(line, "exit") || strings.EqualFold(line, "quit") {
+			break
+		}
+		if err := streamSpeechTurn(ctx, tts, cfg, line, &audioCount); err != nil {
+			fmt.Printf("Error: %v\n", err)
+		}
+	}
+	return scanner.Err()
+}
+
+func buildSpeechModel(ctx context.Context, cfg cliConfig) (*audio.SpeechModel, error) {
+	if cfg.speed < 0 {
+		return nil, fmt.Errorf("speed must be non-negative (got %v)", cfg.speed)
+	}
+	var speedPtr *float64
+	if cfg.speed > 0 {
+		s := cfg.speed
+		speedPtr = &s
+	}
+
+	switch strings.ToLower(strings.TrimSpace(cfg.provider)) {
+	case "openai":
+		p, err := loomopenai.NewDefaultProvider()
+		if err != nil {
+			return nil, err
+		}
+		modelID := cfg.model
+		if modelID == "" {
+			modelID = "gpt-4o-mini-tts"
+		}
+		voice := cfg.voice
+		if voice == "" {
+			voice = "alloy"
+		}
+		format := cfg.format
+		if format == "" {
+			format = "mp3"
+		}
+		return audio.NewSpeechModel(p, modelID, &audio.SpeechModelConfig{
+			Output: audio.SpeechOutputConfig{
+				Voice:    voice,
+				Format:   format,
+				Speed:    speedPtr,
+				Language: cfg.language,
+			},
+		})
+
+	case "genai":
+		p, err := loomgenai.NewDefaultProvider(ctx)
+		if err != nil {
+			return nil, err
+		}
+		modelID := cfg.model
+		if modelID == "" {
+			modelID = "gemini-3.1-flash-tts-preview"
+		}
+		llmModel, err := llm.NewModel(p, modelID, nil)
+		if err != nil {
+			return nil, err
+		}
+		isTTS := strings.Contains(strings.ToLower(modelID), "-tts")
+		ext := loomgenai.AudioGeneration{
+			Voice:        cfg.voice,
+			LanguageCode: cfg.language,
+		}
+		if cfg.audioOnly || isTTS {
+			ext.Modalities = []profile.Modality{profile.ModalityAudio}
+		} else {
+			ext.Modalities = []profile.Modality{profile.ModalityText, profile.ModalityAudio}
+		}
+		return audio.SpeechFromLLM(llmModel, &audio.SpeechModelConfig{
+			Output: audio.SpeechOutputConfig{
+				Voice:    cfg.voice,
+				Format:   cfg.format,
+				Speed:    speedPtr,
+				Language: cfg.language,
+			},
+			Extensions: map[string]audio.Extension{
+				loomgenai.AudioGenerationExtensionID: ext,
+			},
+		})
+
+	case "antigravity":
+		p, err := newAntigravityProvider(ctx, cfg.tokenFile, cfg.prod)
+		if err != nil {
+			return nil, err
+		}
+		modelID := cfg.model
+		if modelID == "" {
+			modelID = "gemini-3.1-flash-tts-preview"
+		}
+		llmModel, err := llm.NewModel(p, modelID, nil)
+		if err != nil {
+			return nil, err
+		}
+		isTTS := strings.Contains(strings.ToLower(modelID), "-tts")
+		ext := loomantigravity.AudioGeneration{
+			Voice:        cfg.voice,
+			LanguageCode: cfg.language,
+		}
+		if cfg.audioOnly || isTTS {
+			ext.Modalities = []profile.Modality{profile.ModalityAudio}
+		} else {
+			ext.Modalities = []profile.Modality{profile.ModalityText, profile.ModalityAudio}
+		}
+		return audio.SpeechFromLLM(llmModel, &audio.SpeechModelConfig{
+			Output: audio.SpeechOutputConfig{
+				Voice:    cfg.voice,
+				Format:   cfg.format,
+				Speed:    speedPtr,
+				Language: cfg.language,
+			},
+			Extensions: map[string]audio.Extension{
+				loomantigravity.AudioGenerationExtensionID: ext,
+			},
+		})
+
+	default:
+		return nil, fmt.Errorf("unsupported provider %q (expected genai, openai, or antigravity)", cfg.provider)
+	}
+}
+
+func streamSpeechTurn(ctx context.Context, tts *audio.SpeechModel, cfg cliConfig, text string, counter *int) error {
+	req := &audio.SpeechRequest{
+		Input: audio.SpeechInput{
+			Text:         text,
+			Instructions: cfg.instructions,
+		},
+	}
+
+	spStream, err := tts.Stream(ctx, req)
+	if err != nil {
+		return err
+	}
+
+	var (
+		mimeType      string
+		outPath       string
+		outFile       *os.File
+		bytesWritten  int
+		pcmBuf        []byte
+		latestMetrics *message.TokenMetrics
+	)
+	defer func() {
+		if outFile != nil {
+			_ = outFile.Close()
+		}
+	}()
+
+	keepRawPCM := strings.EqualFold(strings.TrimSpace(cfg.format), "pcm") ||
+		strings.EqualFold(strings.TrimSpace(cfg.format), "pcm16")
+
+	for chunk, err := range spStream {
+		if err != nil {
+			return err
+		}
+		if mimeType == "" && chunk.MIMEType != "" {
+			mimeType = chunk.MIMEType
+		}
+		if chunk.Metrics != nil {
+			mc := *chunk.Metrics
+			latestMetrics = &mc
+		}
+		if len(chunk.Data) == 0 {
+			continue
+		}
+
+		if isRawPCMMIME(mimeType) && !keepRawPCM {
+			pcmBuf = append(pcmBuf, chunk.Data...)
+			continue
+		}
+
+		if outFile == nil {
+			if err := os.MkdirAll(cfg.outDir, 0o755); err != nil {
+				return fmt.Errorf("create output directory %s: %w", cfg.outDir, err)
+			}
+			*counter++
+			ext := extFromAudioMIME(mimeType)
+			if ext == ".bin" && cfg.format != "" {
+				ext = "." + strings.TrimPrefix(strings.ToLower(strings.TrimSpace(cfg.format)), ".")
+			}
+			outPath = filepath.Join(cfg.outDir, fmt.Sprintf("speech_%03d%s", *counter, ext))
+			f, err := os.Create(outPath)
+			if err != nil {
+				return fmt.Errorf("create %s: %w", outPath, err)
+			}
+			outFile = f
+		}
+		n, err := outFile.Write(chunk.Data)
+		bytesWritten += n
+		if err != nil {
+			return fmt.Errorf("write %s: %w", outPath, err)
+		}
+	}
+
+	if outFile != nil {
+		if err := outFile.Close(); err != nil {
+			outFile = nil
+			return fmt.Errorf("close %s: %w", outPath, err)
+		}
+		outFile = nil
+		fmt.Printf("[Saved speech: %s (%s, %d bytes)]\n", outPath, mimeType, bytesWritten)
+	} else if len(pcmBuf) > 0 {
+		if err := os.MkdirAll(cfg.outDir, 0o755); err != nil {
+			return fmt.Errorf("create output directory %s: %w", cfg.outDir, err)
+		}
+		*counter++
+		payload := wrapPCMAsWAV(pcmBuf, parsePCMRate(mimeType))
+		outPath = filepath.Join(cfg.outDir, fmt.Sprintf("speech_%03d.wav", *counter))
+		if err := os.WriteFile(outPath, payload, 0o644); err != nil {
+			return fmt.Errorf("write %s: %w", outPath, err)
+		}
+		fmt.Printf("[Saved speech: %s (%s, %d bytes)]\n", outPath, mimeType, len(payload))
+	} else {
+		fmt.Println("[No audio chunks returned]")
+	}
+
+	if latestMetrics != nil {
+		fmt.Printf("\033[90m[Tokens: In=%d, Out=%d, Total=%d]\033[0m\n",
+			latestMetrics.Tokens.Input, latestMetrics.Tokens.Output, latestMetrics.TotalTokens)
+	}
+	return nil
+}
+
+func runSTT(ctx context.Context, cfg cliConfig) error {
+	inputPath := strings.TrimSpace(cfg.input)
+	if inputPath == "" {
+		fmt.Print("Audio file path: ")
+		scanner := bufio.NewScanner(os.Stdin)
+		if scanner.Scan() {
+			inputPath = strings.TrimSpace(scanner.Text())
+		}
+		if err := scanner.Err(); err != nil {
+			return err
+		}
+		if inputPath == "" {
+			return errors.New("stt mode requires an input audio file (-input <audio-file>)")
+		}
+	}
+
+	data, err := os.ReadFile(inputPath)
+	if err != nil {
+		return fmt.Errorf("read input audio %q: %w", inputPath, err)
+	}
+	if len(data) == 0 {
+		return fmt.Errorf("input audio %q is empty", inputPath)
+	}
+	mimeType := detectAttachmentMIME(inputPath, data)
+
+	stt, err := buildTranscriptionModel(ctx, cfg)
+	if err != nil {
+		return err
+	}
+
+	req := audio.Clip(data, mimeType)
+	req.Input.Language = cfg.language
+	req.Input.Prompt = cfg.prompt
+	req.Config.Diarize = cfg.diarize
+
+	txStream, err := stt.Stream(ctx, req)
+	if err != nil {
+		return err
+	}
+
+	var (
+		textStarted   bool
+		segments      []audio.Segment
+		detectedLang  string
+		duration      time.Duration
+		latestMetrics *message.TokenMetrics
+	)
+	for chunk, err := range txStream {
+		if err != nil {
+			return err
+		}
+		if chunk.Text != "" {
+			if !textStarted {
+				fmt.Printf("\n[%s]:\n", stt.Name())
+				textStarted = true
+			}
+			fmt.Print(chunk.Text)
+		}
+		if len(chunk.Segments) > 0 {
+			segments = append(segments, chunk.Segments...)
+		}
+		if chunk.Language != "" {
+			detectedLang = chunk.Language
+		}
+		if chunk.Duration > 0 {
+			duration = chunk.Duration
+		}
+		if chunk.Metrics != nil {
+			mc := *chunk.Metrics
+			latestMetrics = &mc
+		}
+	}
+	if textStarted {
+		fmt.Println()
+	}
+
+	if len(segments) > 0 {
+		fmt.Println("\n[Segments]:")
+		for _, seg := range segments {
+			if seg.Speaker != "" {
+				fmt.Printf("[%s -> %s] %s: %s\n", seg.Start, seg.End, seg.Speaker, seg.Text)
+			} else {
+				fmt.Printf("[%s -> %s] %s\n", seg.Start, seg.End, seg.Text)
+			}
+		}
+	}
+	if detectedLang != "" || duration > 0 {
+		fmt.Printf("\033[90m[Language: %s, Duration: %s]\033[0m\n", detectedLang, duration)
+	}
+	if latestMetrics != nil {
+		fmt.Printf("\033[90m[Tokens: In=%d, Out=%d, Total=%d]\033[0m\n",
+			latestMetrics.Tokens.Input, latestMetrics.Tokens.Output, latestMetrics.TotalTokens)
+	}
+	return nil
+}
+
+func buildTranscriptionModel(ctx context.Context, cfg cliConfig) (*audio.TranscriptionModel, error) {
+	txCfg := &audio.TranscriptionModelConfig{
+		Config: audio.TranscriptionConfig{
+			Diarize: cfg.diarize,
+		},
+	}
+
+	switch strings.ToLower(strings.TrimSpace(cfg.provider)) {
+	case "openai":
+		p, err := loomopenai.NewDefaultProvider()
+		if err != nil {
+			return nil, err
+		}
+		modelID := cfg.model
+		if modelID == "" {
+			modelID = "gpt-transcribe"
+		}
+		return audio.NewTranscriptionModel(p, modelID, txCfg)
+
+	case "genai":
+		p, err := loomgenai.NewDefaultProvider(ctx)
+		if err != nil {
+			return nil, err
+		}
+		modelID := cfg.model
+		if modelID == "" {
+			modelID = "gemini-3.5-flash-lite"
+		}
+		llmModel, err := llm.NewModel(p, modelID, nil)
+		if err != nil {
+			return nil, err
+		}
+		return audio.TranscriptionFromLLM(llmModel, txCfg)
+
+	case "antigravity":
+		p, err := newAntigravityProvider(ctx, cfg.tokenFile, cfg.prod)
+		if err != nil {
+			return nil, err
+		}
+		modelID := cfg.model
+		if modelID == "" {
+			modelID = "gemini-3.8-flash"
+		}
+		llmModel, err := llm.NewModel(p, modelID, nil)
+		if err != nil {
+			return nil, err
+		}
+		return audio.TranscriptionFromLLM(llmModel, txCfg)
+
+	default:
+		return nil, fmt.Errorf("unsupported provider %q (expected genai, openai, or antigravity)", cfg.provider)
+	}
+}
+
 func newAntigravityProvider(ctx context.Context, tokenFile string, prod bool) (*loomantigravity.Provider, error) {
 	if tokenFile == "" {
 		if home, err := os.UserHomeDir(); err == nil {
@@ -274,14 +696,20 @@ func detectAttachmentMIME(path string, data []byte) string {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".wav":
 		return "audio/wav"
-	case ".mp3":
+	case ".mp3", ".mpga":
 		return "audio/mpeg"
 	case ".ogg":
 		return "audio/ogg"
+	case ".opus":
+		return "audio/opus"
 	case ".flac":
 		return "audio/flac"
 	case ".aac":
 		return "audio/aac"
+	case ".m4a":
+		return "audio/mp4"
+	case ".webm":
+		return "audio/webm"
 	case ".png":
 		return "image/png"
 	case ".jpg", ".jpeg":
@@ -395,6 +823,12 @@ func extFromAudioMIME(mimeType string) string {
 		return ".flac"
 	case "audio/aac":
 		return ".aac"
+	case "audio/mp4", "audio/m4a", "audio/x-m4a":
+		return ".m4a"
+	case "audio/webm":
+		return ".webm"
+	case "audio/pcm", "audio/l16":
+		return ".pcm"
 	default:
 		return ".bin"
 	}

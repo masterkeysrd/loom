@@ -112,6 +112,16 @@ func (p Profile) SupportsInputModality(m Modality) bool {
 	return slices.Contains(p.Modalities.Inputs, m)
 }
 
+// HasOutputModalities reports whether the profile explicitly declares supported output modalities.
+func (p Profile) HasOutputModalities() bool {
+	return len(p.Modalities.Outputs) > 0
+}
+
+// SupportsOutputModality reports whether m is listed in p.Modalities.Outputs.
+func (p Profile) SupportsOutputModality(m Modality) bool {
+	return slices.Contains(p.Modalities.Outputs, m)
+}
+
 func (p Profile) hasKnownCapabilities() bool {
 	c := p.Capabilities
 	return c.Completion || c.Decision || c.Embedding || c.Attachment || c.Reasoning || c.ToolCall || c.Temperature || len(p.Modalities.Inputs) > 0 || len(p.Modalities.Outputs) > 0

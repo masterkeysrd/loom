@@ -101,3 +101,62 @@ func TestValidateToolCallCapability(t *testing.T) {
 		t.Fatalf("expected ErrUnsupportedCapability, got: %v", err)
 	}
 }
+
+func TestOutputModalityHelpers(t *testing.T) {
+	t.Run("empty profile", func(t *testing.T) {
+		var empty Profile
+		if empty.HasOutputModalities() {
+			t.Fatal("expected HasOutputModalities() == false for empty profile")
+		}
+		if empty.SupportsOutputModality(ModalityText) {
+			t.Fatal("expected SupportsOutputModality(text) == false for empty profile")
+		}
+		if empty.SupportsOutputModality(ModalityImage) {
+			t.Fatal("expected SupportsOutputModality(image) == false for empty profile")
+		}
+	})
+
+	t.Run("text-only output profile", func(t *testing.T) {
+		p := Profile{
+			ID: "text-out",
+			Modalities: Modalities{
+				Inputs:  []Modality{ModalityText, ModalityImage},
+				Outputs: []Modality{ModalityText},
+			},
+		}
+		if !p.HasOutputModalities() {
+			t.Fatal("expected HasOutputModalities() == true")
+		}
+		if !p.SupportsOutputModality(ModalityText) {
+			t.Fatal("expected SupportsOutputModality(text) == true")
+		}
+		if p.SupportsOutputModality(ModalityImage) {
+			t.Fatal("expected SupportsOutputModality(image) == false")
+		}
+		if p.SupportsOutputModality(ModalityAudio) {
+			t.Fatal("expected SupportsOutputModality(audio) == false")
+		}
+	})
+
+	t.Run("image output profile", func(t *testing.T) {
+		p := Profile{
+			ID: "image-out",
+			Modalities: Modalities{
+				Inputs:  []Modality{ModalityText, ModalityImage},
+				Outputs: []Modality{ModalityText, ModalityImage},
+			},
+		}
+		if !p.HasOutputModalities() {
+			t.Fatal("expected HasOutputModalities() == true")
+		}
+		if !p.SupportsOutputModality(ModalityText) {
+			t.Fatal("expected SupportsOutputModality(text) == true")
+		}
+		if !p.SupportsOutputModality(ModalityImage) {
+			t.Fatal("expected SupportsOutputModality(image) == true")
+		}
+		if p.SupportsOutputModality(ModalityVideo) {
+			t.Fatal("expected SupportsOutputModality(video) == false")
+		}
+	})
+}

@@ -180,7 +180,7 @@ export function ThreadDetail() {
     } else if (opName) {
       colorClass = "bg-fuchsia-500";
       icon = <BrainCircuit size={14} />;
-    } else if (span.name.startsWith("HTTP") || span.attributes['http.method']) {
+    } else if (span.attributes['http.request.method'] || span.attributes['http.method'] || span.name.startsWith("HTTP")) {
       colorClass = "bg-blue-500";
       icon = <Globe size={14} />;
     } else if (span.name.includes("memory")) {

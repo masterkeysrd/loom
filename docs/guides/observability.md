@@ -50,10 +50,13 @@ By default, it will:
 
 ### Semantic Conventions (v1.41.1)
 
-Loom strictly adheres to the latest **OpenTelemetry GenAI Semantic Conventions**. This means spans and metrics are standardized:
+Loom strictly adheres to the **OpenTelemetry GenAI Semantic Conventions** (`semconv/v1.41.0`). This means spans and metrics are standardized:
 - **Inference Spans**: Named `chat {model}` with attributes for tokens (input/output/reasoning/cache), temperature, and response IDs.
 - **Tool Spans**: Named `execute_tool {name}`.
+- **Outbound HTTP Spans**: Instrumented via `otelhttp`. Client spans are named by the HTTP method (e.g., `POST`, `GET`) with `http.request.method` attributes, and sensitive query parameters (`X-Amz-Signature`, `X-Amz-Credential`, `X-Amz-Security-Token`, `sig`, `X-Goog-Signature`) are redacted in `url.full`.
 - **Histograms**: Use the official explicit bucket boundaries for precise distribution analysis.
+
+> **Note (`otelhttp` v0.73.0+):** HTTP body-size metrics (`http.client.request.body.size`, `http.server.request.body.size`, `http.server.response.body.size`) and the `url.scheme` label on client metrics are opt-in. Set `OTEL_GO_X_HTTP_METRICS_OPTIN` if your dashboards require them.
 
 ### Automatic Tracing
 
@@ -81,6 +84,10 @@ export OTEL_EXPORTER_OTLP_HEADERS="x-honeycomb-team=your-api-key"
 ```
 
 If your application already has OpenTelemetry configured, Loom will automatically use your existing `TracerProvider` and `MeterProvider` without any additional setup.
+
+> **Note (`otel` v1.48.0+):**
+> - When configuring OTLP exporters via environment variables, an explicit `http://` or `https://` scheme in `OTEL_EXPORTER_OTLP_ENDPOINT` (or its signal-specific variants) takes precedence over `OTEL_EXPORTER_OTLP_INSECURE`. Programmatic options passed via `telemetry.Init` still take precedence over environment variables.
+> - `TracerProvider.Shutdown` waits for in-flight `SpanProcessor` callbacks (`OnStart`, `OnEnd`, `ForceFlush`) to finish and must not be called from inside a `SpanProcessor`.
 
 ## Best Practices
 

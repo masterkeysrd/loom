@@ -143,6 +143,25 @@ type Session struct {
 	// SkipLargeOutputProcessing opts out of Copilot CLI spilling large Loom
 	// tool results to temporary files on disk for this request.
 	SkipLargeOutputProcessing bool
+
+	// MaxToolTurns overrides Config.MaxToolTurns for this session, bounding the
+	// default maximum logical model turns per request.
+	MaxToolTurns *uint32
+
+	// EnableHostHooks overrides Config.EnableHostHooks for this session. When
+	// false, user and plugin hooks from $COPILOT_HOME are disabled.
+	EnableHostHooks *bool
+
+	// ServiceTier overrides Config.ServiceTier for this session (e.g., flex).
+	ServiceTier *copilot.ServiceTierOptions
+
+	// ProgrammaticToolCalling overrides Config.ProgrammaticToolCalling for this
+	// session, enabling or disabling the `run_program` tool.
+	ProgrammaticToolCalling *copilot.ProgrammaticToolCallingConfig
+
+	// LifecycleMode overrides Config.SessionLifecycleMode for fresh sessions
+	// (e.g., SessionLifecycleModeInteractive or SessionLifecycleModePerTurn).
+	LifecycleMode copilot.SessionLifecycleMode
 }
 
 // ExtensionID returns [SessionExtensionID].
@@ -193,6 +212,14 @@ type Config struct {
 	// GitHubToken authenticates with GitHub Copilot explicitly (instead of
 	// stored CLI/gh auth).
 	GitHubToken string
+
+	// GitHubClientID selects the GitHub OAuth app for runtime-managed GitHub.com
+	// sign-in and Entra-to-GitHub token exchange.
+	GitHubClientID string
+
+	// GitHubClientSecret is the matching secret for browser sign-in when
+	// GitHubClientID is configured.
+	GitHubClientSecret string
 
 	// UseLoggedInUser controls whether stored OAuth/gh CLI credentials are used.
 	// When nil, the SDK defaults to true unless GitHubToken is set.
@@ -266,6 +293,26 @@ type Config struct {
 
 	// TraceWriter optionally receives structured SDK session/protocol trace lines.
 	TraceWriter io.Writer
+
+	// MaxToolTurns sets the default maximum logical model turns per request on
+	// newly created sessions.
+	MaxToolTurns *uint32
+
+	// EnableHostHooks controls whether user ($COPILOT_HOME/hooks) and plugin
+	// hooks run on newly created sessions. Nil inherits the SDK default (true).
+	EnableHostHooks *bool
+
+	// ServiceTier sets the default service tier preference (e.g., flex) on newly
+	// created sessions.
+	ServiceTier *copilot.ServiceTierOptions
+
+	// ProgrammaticToolCalling sets the default programmatic tool calling opt-in
+	// (`run_program` tool) on newly created sessions.
+	ProgrammaticToolCalling *copilot.ProgrammaticToolCallingConfig
+
+	// SessionLifecycleMode controls when local session end hooks run on newly
+	// created sessions (empty inherits the SDK host default).
+	SessionLifecycleMode copilot.SessionLifecycleMode
 }
 
 // Option customizes [Config] in [NewDefaultProvider].
@@ -305,6 +352,14 @@ func WithWorkingDir(dir string) Option {
 // WithGitHubToken sets an explicit GitHub token for Copilot authentication.
 func WithGitHubToken(token string) Option {
 	return func(c *Config) { c.GitHubToken = token }
+}
+
+// WithGitHubOAuth selects a custom GitHub OAuth app for runtime-managed sign-in.
+func WithGitHubOAuth(clientID, clientSecret string) Option {
+	return func(c *Config) {
+		c.GitHubClientID = clientID
+		c.GitHubClientSecret = clientSecret
+	}
 }
 
 // WithUseLoggedInUser controls whether stored OAuth/gh auth is used.
@@ -390,6 +445,48 @@ func WithTraceWriter(w io.Writer) Option {
 	return func(c *Config) { c.TraceWriter = w }
 }
 
+// WithMaxToolTurns sets the default maximum logical model turns per request.
+func WithMaxToolTurns(turns uint32) Option {
+	return func(c *Config) { c.MaxToolTurns = new(turns) }
+}
+
+// WithEnableHostHooks controls whether host user and plugin hooks are enabled.
+func WithEnableHostHooks(enabled bool) Option {
+	return func(c *Config) { c.EnableHostHooks = new(enabled) }
+}
+
+// WithServiceTier sets the default session service tier preference.
+func WithServiceTier(tier *copilot.ServiceTierOptions) Option {
+	return func(c *Config) {
+		c.ServiceTier = cloneServiceTier(tier)
+	}
+}
+
+func cloneServiceTier(tier *copilot.ServiceTierOptions) *copilot.ServiceTierOptions {
+	if tier == nil {
+		return nil
+	}
+	cp := *tier
+	if cp.TimeoutSeconds != nil {
+		cp.TimeoutSeconds = new(*cp.TimeoutSeconds)
+	}
+	return &cp
+}
+
+// WithProgrammaticToolCalling enables or disables programmatic tool calling (`run_program`).
+func WithProgrammaticToolCalling(enabled bool) Option {
+	return func(c *Config) {
+		c.ProgrammaticToolCalling = &copilot.ProgrammaticToolCallingConfig{
+			Enabled: new(enabled),
+		}
+	}
+}
+
+// WithSessionLifecycleMode controls when local session end hooks run.
+func WithSessionLifecycleMode(mode copilot.SessionLifecycleMode) Option {
+	return func(c *Config) { c.SessionLifecycleMode = mode }
+}
+
 func normalizeConfig(cfg *Config) Config {
 	var out Config
 	if cfg != nil {
@@ -402,6 +499,22 @@ func normalizeConfig(cfg *Config) Config {
 		if cfg.BYOKProvider != nil {
 			cp := *cfg.BYOKProvider
 			out.BYOKProvider = &cp
+		}
+		if cfg.MaxToolTurns != nil {
+			out.MaxToolTurns = new(*cfg.MaxToolTurns)
+		}
+		if cfg.EnableHostHooks != nil {
+			out.EnableHostHooks = new(*cfg.EnableHostHooks)
+		}
+		if cfg.ServiceTier != nil {
+			out.ServiceTier = cloneServiceTier(cfg.ServiceTier)
+		}
+		if cfg.ProgrammaticToolCalling != nil {
+			cp := *cfg.ProgrammaticToolCalling
+			if cp.Enabled != nil {
+				cp.Enabled = new(*cp.Enabled)
+			}
+			out.ProgrammaticToolCalling = &cp
 		}
 	}
 

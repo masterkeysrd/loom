@@ -223,6 +223,23 @@ func computePrefixDigest(
 	if ext.ReasoningSummary != "" {
 		writeStr("rsummary:" + string(ext.ReasoningSummary))
 	}
+	if ext.MaxToolTurns != nil {
+		writeStr(fmt.Sprintf("max_tool_turns:%d", *ext.MaxToolTurns))
+	}
+	if ext.EnableHostHooks != nil {
+		writeStr(fmt.Sprintf("host_hooks:%t", *ext.EnableHostHooks))
+	}
+	if ext.ServiceTier != nil {
+		b, _ := json.Marshal(ext.ServiceTier)
+		writeStr("service_tier:" + string(b))
+	}
+	if ext.ProgrammaticToolCalling != nil {
+		b, _ := json.Marshal(ext.ProgrammaticToolCalling)
+		writeStr("ptc:" + string(b))
+	}
+	if ext.LifecycleMode != "" {
+		writeStr("lifecycle:" + string(ext.LifecycleMode))
+	}
 
 	for _, m := range prefixMsgs {
 		writeStr("role:" + string(m.Role()))

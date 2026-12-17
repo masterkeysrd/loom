@@ -1365,3 +1365,75 @@ func TestCopilotModalityAndCapabilityValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestCopilotV2011SessionAndClientOptions(t *testing.T) {
+	t.Run("wires MaxToolTurns, EnableHostHooks, ServiceTier, ProgrammaticToolCalling, and LifecycleMode", func(t *testing.T) {
+		p, logPath := newTestProvider(
+			t,
+			"basic",
+			WithMaxToolTurns(6),
+			WithEnableHostHooks(false),
+			WithServiceTier(&copilot.ServiceTierOptions{Tier: "flex", TimeoutSeconds: new(int64(45))}),
+			WithProgrammaticToolCalling(true),
+			WithSessionLifecycleMode(copilot.SessionLifecycleModePerTurn),
+		)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		m, err := llm.NewModel(p, "gpt-5", nil)
+		if err != nil {
+			t.Fatalf("NewModel: %v", err)
+		}
+
+		r1, err := m.Invoke(ctx, []message.Message{message.NewUser(&message.TextBlock{Text: "turn 1"})})
+		if err != nil {
+			t.Fatalf("Invoke turn 1: %v", err)
+		}
+
+		// Changing a session option on the follow-up turn must invalidate warm reuse
+		// and issue a fresh session.create with the overridden option.
+		_, err = m.Invoke(ctx, []message.Message{
+			message.NewUser(&message.TextBlock{Text: "turn 1"}),
+			r1,
+			message.NewUser(&message.TextBlock{Text: "turn 2"}),
+		}, llm.WithExtensionOption(Session{
+			MaxToolTurns: new(uint32(2)),
+		}))
+		if err != nil {
+			t.Fatalf("Invoke turn 2: %v", err)
+		}
+
+		log := readMockLog(t, logPath)
+		if cnt := countLogPrefix(log, "CREATE:"); cnt != 2 {
+			t.Fatalf("expected 2 session creates when MaxToolTurns changes, got %d:\n%s", cnt, log)
+		}
+		for _, want := range []string{
+			`"maxToolTurns":6`,
+			`"maxToolTurns":2`,
+			`"enableHostHooks":false`,
+			`"tier":"flex"`,
+			`"timeoutSeconds":45`,
+			`"programmaticToolCalling":{"enabled":true}`,
+			`"sessionLifecycleMode":"per-turn"`,
+		} {
+			if !strings.Contains(log, want) {
+				t.Errorf("expected %s in mock log:\n%s", want, log)
+			}
+		}
+	})
+
+	t.Run("rejects blank GitHub OAuth client ID without panicking", func(t *testing.T) {
+		p, _ := newTestProvider(t, "basic", WithGitHubOAuth("   ", "secret"))
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		_, err := p.Stream(ctx, &llm.Request{
+			Model:    "gpt-5",
+			Messages: []message.Message{message.NewUser(&message.TextBlock{Text: "hi"})},
+		})
+		if err == nil || !strings.Contains(err.Error(), "non-blank client ID") {
+			t.Fatalf("expected non-blank client ID error, got %v", err)
+		}
+	})
+}

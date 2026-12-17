@@ -75,9 +75,15 @@ provider, err := loomcopilot.NewDefaultProvider(
     loomcopilot.WithWorkingDir("/path/to/repo"),
     loomcopilot.WithSystemMessageMode("replace"), // or "append"
     loomcopilot.WithIdleTTL(10 * time.Minute),
+    loomcopilot.WithMaxToolTurns(8),
+    loomcopilot.WithEnableHostHooks(false),
+    loomcopilot.WithProgrammaticToolCalling(false),
+    loomcopilot.WithSessionLifecycleMode(copilot.SessionLifecycleModePerTurn),
     loomcopilot.WithTraceWriter(os.Stderr), // structured SDK session trace lines
 )
 ```
+
+Additional provider options include `WithGitHubOAuth(clientID, clientSecret)` for custom GitHub OAuth apps and `WithServiceTier(...)` to configure a default service tier preference (such as `flex`).
 
 ### Per-Request Extension (`copilot.Session`) & Compaction
 
@@ -87,6 +93,10 @@ model = model.WithExtension(loomcopilot.Session{
     NativeTools:               []string{"view", "grep"},
     ForceFresh:                false,
     SkipLargeOutputProcessing: true, // keep large Loom tool results inline instead of spilling to disk
+    MaxToolTurns:              new(uint32(4)),
+    EnableHostHooks:           new(false),
+    ServiceTier:               &copilot.ServiceTierOptions{Tier: "flex"},
+    LifecycleMode:             copilot.SessionLifecycleModePerTurn,
 })
 
 // Trigger Copilot's native `session.history.compact` RPC for a single turn:

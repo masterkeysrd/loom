@@ -112,6 +112,13 @@ func (m *sessionManager) ensureClient(ctx context.Context) (*copilot.Client, err
 		mode = copilot.ModeCodingAgent
 	}
 
+	if (m.cfg.GitHubClientID != "" || m.cfg.GitHubClientSecret != "") && strings.TrimSpace(m.cfg.GitHubClientID) == "" {
+		return nil, fmt.Errorf("copilot: GitHub OAuth requires a non-blank client ID")
+	}
+	if m.cfg.GitHubClientSecret != "" && strings.TrimSpace(m.cfg.GitHubClientSecret) == "" {
+		return nil, fmt.Errorf("copilot: GitHub OAuth client secret cannot be blank")
+	}
+
 	clientOpts := &copilot.ClientOptions{
 		Runtime:    conn,
 		Mode:       mode,
@@ -121,6 +128,8 @@ func (m *sessionManager) ensureClient(ctx context.Context) (*copilot.Client, err
 		},
 		GitHub: copilot.ClientGitHubOptions{
 			Token:           m.cfg.GitHubToken,
+			ClientID:        m.cfg.GitHubClientID,
+			ClientSecret:    m.cfg.GitHubClientSecret,
 			UseLoggedInUser: m.cfg.UseLoggedInUser,
 		},
 		Models: copilot.ClientModelOptions{
@@ -306,6 +315,25 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 	if ext.EnableCitations != nil {
 		ext.EnableCitations = new(*ext.EnableCitations)
 	}
+	if ext.MaxToolTurns == nil && m.cfg.MaxToolTurns != nil {
+		ext.MaxToolTurns = new(*m.cfg.MaxToolTurns)
+	}
+	if ext.EnableHostHooks == nil && m.cfg.EnableHostHooks != nil {
+		ext.EnableHostHooks = new(*m.cfg.EnableHostHooks)
+	}
+	if ext.ServiceTier == nil && m.cfg.ServiceTier != nil {
+		ext.ServiceTier = cloneServiceTier(m.cfg.ServiceTier)
+	}
+	if ext.ProgrammaticToolCalling == nil && m.cfg.ProgrammaticToolCalling != nil {
+		cp := *m.cfg.ProgrammaticToolCalling
+		if cp.Enabled != nil {
+			cp.Enabled = new(*cp.Enabled)
+		}
+		ext.ProgrammaticToolCalling = &cp
+	}
+	if ext.LifecycleMode == "" {
+		ext.LifecycleMode = m.cfg.SessionLifecycleMode
+	}
 	syncOnWrite := m.cfg.SyncOnWrite
 	if ext.SyncOnWrite != nil {
 		syncOnWrite = *ext.SyncOnWrite
@@ -463,13 +491,21 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 			ReasoningEffort:  mapThinkingToReasoningEffort(req.Thinking),
 			ReasoningSummary: ext.ReasoningSummary,
 			EnableCitations:  ext.EnableCitations,
+			ServiceTier:      ext.ServiceTier,
 			Providers:        m.cfg.BYOKProviders,
 			Models:           m.cfg.BYOKModels,
 		},
 		Tools: copilot.SessionToolOptions{
-			Definitions:    tools,
-			AvailableTools: availableTools,
-			ExcludedTools:  excludedTools,
+			Definitions:             tools,
+			AvailableTools:          availableTools,
+			ExcludedTools:           excludedTools,
+			ProgrammaticToolCalling: ext.ProgrammaticToolCalling,
+		},
+		Hooks: copilot.SessionHookOptions{
+			EnableHostHooks: ext.EnableHostHooks,
+		},
+		Execution: copilot.SessionExecutionOptions{
+			MaxToolTurns: ext.MaxToolTurns,
 		},
 		Agents: copilot.SessionAgentOptions{
 			IncludedBuiltinAgents: []string{},
@@ -523,7 +559,12 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 		}
 	}
 
-	sdkSess, err := client.CreateSession(ctx, sessionCfg)
+	var sdkSess *copilot.Session
+	if ext.LifecycleMode != "" {
+		sdkSess, err = client.CreateSessionWithLifecycleMode(ctx, sessionCfg, ext.LifecycleMode)
+	} else {
+		sdkSess, err = client.CreateSession(ctx, sessionCfg)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("copilot: create session: %w", err)
 	}

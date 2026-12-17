@@ -6,13 +6,30 @@ This document provides instructions and guidelines for AI coding agents working 
 
 ## General Development Standards
 
-* **Testing**: Always run relevant package tests before committing changes (e.g., `go test ./...` or `go test ./providers/openai/...`).
-* **Conventional Commits**: Format commit messages according to Conventional Commits:
-  - `chore(providers): ...`
-  - `feat(graph): ...`
-  - `refactor(...): ...`
+* **Testing & Linting**: Always verify changes before committing:
+  - `go test ./...` (or targeted package tests during iteration, then full suite).
+  - `go vet ./...`
+  - `golangci-lint run ./...` — must report **0 issues**.
+  - Do not introduce references to deprecated SDK symbols or endpoints (check `SA1019` and upstream SDK deprecation notices before wiring provider APIs).
+* **Conventional Commits**: Format commit messages according to Conventional Commits and group commits cleanly by scope:
+  - `feat(image): ...`, `feat(audio): ...`, `feat(graph): ...`, `fix(openai): ...`, `chore(providers): ...`, `docs: ...`
   - Always include a detailed multi-line description listing specific additions, removals, or capability changes.
-* **Documentation**: When adding new features or extensions, update the corresponding markdown guide under `docs/guides/` and keep API docs in sync.
+* **Documentation & Docs Site**: When adding new packages, features, or extensions:
+  - Update the corresponding markdown guide under `docs/guides/` and package `README.md`.
+  - When adding a new top-level guide, register it in `site/astro.config.mjs`, update `docs/providers.md`, `docs/comparison.md`, and `README.md`, and verify the docs build (`npm run build` in `site/`).
+
+## Architecture & API Design Standards
+
+* **Capability Packages**: Model capabilities live in focused top-level packages (`llm/`, `embedding/`, `decision/`, `image/`, `audio/`).
+  - Use **domain-specific method names** on `Provider` interfaces (`Stream`, `Embed`, `Evaluate`, `GenerateImages`, `SynthesizeSpeech`, `TranscribeAudio`) so a single concrete `*Provider` struct can implement multiple capability interfaces without Go method-name collisions.
+  - Keep `Request` structs lean at the root (`Model`, `Input`, `Output`/`Config`, `Extensions`). Avoid flat root-field sprawl, untyped `Options map[string]any` abuse, and `CallOption` proliferation; place provider-specific knobs in typed `Extension` structs.
+  - Prefer `Model.Invoke(ctx, *Request)` (and `Model.Stream(ctx, *Request)` for stream-first capabilities such as `llm` and `audio`) with concise request helpers (`image.Prompt(...)`, `audio.Text(...)`, `audio.Clip(...)`) over chained input builders.
+  - Where appropriate, provide `FromLLM` adapters (bridging multimodal `*llm.Model` instances) and `AsTool` helpers (returning typed `message.Block`s via `tool.ContentProvider`).
+* **Profile Discovery & Modality Validation**:
+  - Use `profile.Profile` (`Capabilities`, `Modalities.Inputs`, `Modalities.Outputs`, `HasOutputModalities`, `SupportsOutputModality`) for capability discovery across packages rather than adding duplicate capability interfaces on `llm.Provider`.
+  - **Validate inputs strictly (zero silent drops), never block outputs client-side**: fail fast with `profile.ErrUnsupportedModality` on unsupported input modalities, delivery modes (URL vs. inline bytes), or message roles, and let upstream provider APIs govern output modalities and preview capabilities.
+* **Streaming & Citations**:
+  - Whenever `message.AssistantAggregator` coalesces a block type in place (such as `ToolCallChunk`, `ServerToolResult` by `ToolCallID`, or streamed `AudioBlock` chunks), keep `providers/internal/citations/layout.go` in exact lockstep so `TextAnnotationChunk.BlockIndex` stays aligned.
 
 ## Provider-Specific Guidelines
 
@@ -32,10 +49,20 @@ Check whether the model:
    - Is a deep research model (contains `deep-research`, e.g., `o3-deep-research`, `o4-mini-deep-research`).
    - Is a computer use model (starts with `computer-use`, e.g., `computer-use-preview`).
    - Is a specialized domain model (e.g., `gpt-5.6-cyber`, `gpt-rosalind-research`).
-   - Relies on server-side conversation state, built-in tools (`web_search`, `file_search`), or encrypted reasoning tokens (`encrypted_content`).
+   - Relies on server-side conversation state, built-in tools (`web_search`, `file_search`, `code_interpreter`, `tool_search`, `image_generation`), or encrypted reasoning tokens (`encrypted_content`).
+   - Note: Requests with `AudioOutput` (`WithAudioOutput`) route to `/v1/chat/completions` unless Responses API is explicitly forced (`ResponsesOptions{Enabled: true}`).
 2. **Action Required**:
-   - If the model matches any of the above, ensure [`modelPrefersResponsesAPI`](file:///Users/masterkeysrd/Projects/loom/providers/openai/provider.go) in `providers/openai/provider.go` routes it to `/v1/responses`.
+   - If the model matches any of the above, ensure [`modelPrefersResponsesAPI`](file:///Users/masterkeysrd/Projects/loom/providers/openai/provider.go) / `shouldUseResponsesAPI` in `providers/openai/provider.go` routes it correctly.
    - Add/update unit test cases in [`providers/openai/responses_test.go`](file:///Users/masterkeysrd/Projects/loom/providers/openai/responses_test.go) (`TestShouldUseResponsesAPI`).
    - Verify that `go test -v ./providers/openai/ -run TestShouldUseResponsesAPI` passes.
+3. **Avoid Deprecated OpenAI APIs**:
+   - Do not wire deprecated endpoints/fields such as `Audio.Translations.New`, `whisper-1` special-cases, or `Image*Params.User` (use `SafetyIdentifier`, `gpt-transcribe`, and `audio.TranscriptionFromLLM` where applicable).
+   - Surface `*openai.Error` details (`code`/`type`, `param`, `message`) through `classifyError` while keeping `*openai.Error` reachable via `errors.As`.
+
+### Google GenAI & Antigravity Provider Rules
+
+* Keep `providers/genai` and `providers/antigravity` aligned for Gemini multimodal extensions (`ImageGeneration`, `AudioGeneration`), `InlineData`/`FileData` decoding (preserving `ThoughtSignatureKey` and `ThoughtKey`), and Gemini assistant media replay.
+* In `providers/antigravity`, continue rejecting Claude assistant image/audio blocks with `profile.ErrUnsupportedModality`.
+* Update live model profile inference (`providers/genai/models.go`, `providers/antigravity/provider.go`) whenever adding new output-modality model families (e.g., `-image`, `-tts`, `lyria-*`).
 
 ---

@@ -69,7 +69,7 @@ func (r *fakeRows) Next(dest []driver.Value) error {
 func TestMigrate_BaseAndOptionalVector(t *testing.T) {
 	fake := &fakeMigrationDB{versions: make(map[string]int)}
 	db := sql.OpenDB(fake)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	// Base migrations only (no pgvector).
 	if err := Migrate(db, false, 0); err != nil {
@@ -125,7 +125,7 @@ func TestPGStore_Integration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	gs, err := New(db)
 	if err != nil {
@@ -149,7 +149,9 @@ func TestPGStore_Integration(t *testing.T) {
 	if err := gs.Upsert(ctx, []graphstore.GraphDocument{doc}, graphstore.WithUpsertNamespace(ns)); err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
-	defer gs.Delete(ctx, []string{"checkout_api", "auth_service", "redis_cluster"}, graphstore.WithDeleteNamespace(ns))
+	defer func() {
+		_ = gs.Delete(ctx, []string{"checkout_api", "auth_service", "redis_cluster"}, graphstore.WithDeleteNamespace(ns))
+	}()
 
 	nodes, err := gs.SearchNodes(ctx, "Auth", 5, graphstore.WithNamespace(ns))
 	if err != nil || len(nodes) == 0 || nodes[0].ID != "auth_service" {

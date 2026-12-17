@@ -219,7 +219,7 @@ func (s *Store) Search(ctx context.Context, namespace string, items any, opts ..
 	if err != nil {
 		return fmt.Errorf("search %s: %w", namespace, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	type keyed struct {
 		key   string

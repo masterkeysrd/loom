@@ -180,7 +180,7 @@ func (s *Store) Upsert(ctx context.Context, docs []graphstore.GraphDocument, opt
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	upsertNodeStmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO graphstore_nodes (namespace, id, label, type, properties, embedding)
@@ -194,19 +194,19 @@ func (s *Store) Upsert(ctx context.Context, docs []graphstore.GraphDocument, opt
 	if err != nil {
 		return err
 	}
-	defer upsertNodeStmt.Close()
+	defer func() { _ = upsertNodeStmt.Close() }()
 
 	deleteFTSStmt, err := tx.PrepareContext(ctx, `DELETE FROM graphstore_nodes_fts WHERE namespace = ? AND node_id = ?`)
 	if err != nil {
 		return err
 	}
-	defer deleteFTSStmt.Close()
+	defer func() { _ = deleteFTSStmt.Close() }()
 
 	insertFTSStmt, err := tx.PrepareContext(ctx, `INSERT INTO graphstore_nodes_fts (namespace, node_id, content) VALUES (?, ?, ?)`)
 	if err != nil {
 		return err
 	}
-	defer insertFTSStmt.Close()
+	defer func() { _ = insertFTSStmt.Close() }()
 
 	for _, id := range nodeIDs {
 		n := mergedNodes[id]
@@ -242,7 +242,7 @@ func (s *Store) Upsert(ctx context.Context, docs []graphstore.GraphDocument, opt
 	if err != nil {
 		return err
 	}
-	defer upsertEdgeStmt.Close()
+	defer func() { _ = upsertEdgeStmt.Close() }()
 
 	for _, e := range stagedEdges {
 		var propBlob []byte
@@ -291,7 +291,7 @@ func (s *Store) searchSemantic(ctx context.Context, cfg graphstore.SearchConfig,
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var out []graphstore.Node
 	for rows.Next() {
@@ -340,12 +340,12 @@ func (s *Store) searchLexical(ctx context.Context, cfg graphstore.SearchConfig, 
 			var propBlob []byte
 			var score float64
 			if err := rows.Scan(&n.ID, &n.Label, &n.Type, &propBlob, &score); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, err
 			}
 			if len(propBlob) > 0 {
 				if err := json.Unmarshal(propBlob, &n.Properties); err != nil {
-					rows.Close()
+					_ = rows.Close()
 					return nil, fmt.Errorf("unmarshal node properties: %w", err)
 				}
 			}
@@ -362,10 +362,10 @@ func (s *Store) searchLexical(ctx context.Context, cfg graphstore.SearchConfig, 
 			}
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
-		rows.Close()
+		_ = rows.Close()
 	}
 
 	// Fallback substring match for short queries (< 3 chars) or partial matches.
@@ -385,7 +385,7 @@ func (s *Store) searchLexical(ctx context.Context, cfg graphstore.SearchConfig, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
 		var n graphstore.Node
@@ -472,7 +472,7 @@ func (s *Store) Traverse(ctx context.Context, seedNodeIDs []string, maxDepth int
 	if err != nil {
 		return graphstore.Subgraph{}, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	nodeIDSet := make(map[string]struct{}, len(validSeeds))
 	for _, id := range validSeeds {
@@ -551,14 +551,14 @@ func (s *Store) Delete(ctx context.Context, ids []string, opts ...graphstore.Del
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	if cfg.ByDocID {
 		stmt, err := tx.PrepareContext(ctx, `DELETE FROM graphstore_edges WHERE namespace = ? AND doc_id = ?`)
 		if err != nil {
 			return err
 		}
-		defer stmt.Close()
+		defer func() { _ = stmt.Close() }()
 		for _, id := range ids {
 			if _, err := stmt.ExecContext(ctx, cfg.Namespace, id); err != nil {
 				return err
@@ -571,19 +571,19 @@ func (s *Store) Delete(ctx context.Context, ids []string, opts ...graphstore.Del
 	if err != nil {
 		return err
 	}
-	defer delNodeStmt.Close()
+	defer func() { _ = delNodeStmt.Close() }()
 
 	delFTSStmt, err := tx.PrepareContext(ctx, `DELETE FROM graphstore_nodes_fts WHERE namespace = ? AND node_id = ?`)
 	if err != nil {
 		return err
 	}
-	defer delFTSStmt.Close()
+	defer func() { _ = delFTSStmt.Close() }()
 
 	delEdgeStmt, err := tx.PrepareContext(ctx, `DELETE FROM graphstore_edges WHERE namespace = ? AND (source = ? OR target = ?)`)
 	if err != nil {
 		return err
 	}
-	defer delEdgeStmt.Close()
+	defer func() { _ = delEdgeStmt.Close() }()
 
 	for _, rawID := range ids {
 		id := graphstore.NormalizeID(rawID)
@@ -624,7 +624,7 @@ func (s *Store) fetchNodesByID(ctx context.Context, namespace string, ids []stri
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	out := make(map[string]graphstore.Node, len(ids))
 	for rows.Next() {

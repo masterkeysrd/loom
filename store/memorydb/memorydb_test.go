@@ -89,9 +89,15 @@ func TestSearchAll(t *testing.T) {
 	s := memorydb.New()
 	ctx := context.Background()
 
-	s.Put(ctx, "ns", "a", testItem{Name: "alpha"})
-	s.Put(ctx, "ns", "b", testItem{Name: "beta"})
-	s.Put(ctx, "ns", "c", testItem{Name: "gamma"})
+	for _, kv := range []struct{ k, name string }{
+		{"a", "alpha"},
+		{"b", "beta"},
+		{"c", "gamma"},
+	} {
+		if err := s.Put(ctx, "ns", kv.k, testItem{Name: kv.name}); err != nil {
+			t.Fatalf("Put %s: %v", kv.k, err)
+		}
+	}
 
 	var items []testItem
 	if err := s.Search(ctx, "ns", &items); err != nil {
@@ -107,9 +113,15 @@ func TestSearchWithPrefix(t *testing.T) {
 	s := memorydb.New()
 	ctx := context.Background()
 
-	s.Put(ctx, "ns", "ab:1", testItem{Name: "one"})
-	s.Put(ctx, "ns", "ab:2", testItem{Name: "two"})
-	s.Put(ctx, "ns", "cd:1", testItem{Name: "three"})
+	for _, kv := range []struct{ k, name string }{
+		{"ab:1", "one"},
+		{"ab:2", "two"},
+		{"cd:1", "three"},
+	} {
+		if err := s.Put(ctx, "ns", kv.k, testItem{Name: kv.name}); err != nil {
+			t.Fatalf("Put %s: %v", kv.k, err)
+		}
+	}
 
 	var items []testItem
 	if err := s.Search(ctx, "ns", &items, store.WithKeyPrefix("ab:")); err != nil {
@@ -127,7 +139,9 @@ func TestSearchWithLimitOffset(t *testing.T) {
 
 	for i := range 5 {
 		key := fmt.Sprintf("key%d", i)
-		s.Put(ctx, "ns", key, testItem{Name: key})
+		if err := s.Put(ctx, "ns", key, testItem{Name: key}); err != nil {
+			t.Fatalf("Put %s: %v", key, err)
+		}
 	}
 
 	var items []testItem
@@ -158,7 +172,9 @@ func TestDeleteExisting(t *testing.T) {
 	s := memorydb.New()
 	ctx := context.Background()
 
-	s.Put(ctx, "ns", "key1", testItem{Name: "foo"})
+	if err := s.Put(ctx, "ns", "key1", testItem{Name: "foo"}); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
 
 	if err := s.Delete(ctx, "ns", "key1"); err != nil {
 		t.Fatalf("Delete: %v", err)
@@ -185,8 +201,12 @@ func TestNamespaceIsolation(t *testing.T) {
 	s := memorydb.New()
 	ctx := context.Background()
 
-	s.Put(ctx, "ns1", "key1", testItem{Name: "from ns1"})
-	s.Put(ctx, "ns2", "key1", testItem{Name: "from ns2"})
+	if err := s.Put(ctx, "ns1", "key1", testItem{Name: "from ns1"}); err != nil {
+		t.Fatalf("Put ns1: %v", err)
+	}
+	if err := s.Put(ctx, "ns2", "key1", testItem{Name: "from ns2"}); err != nil {
+		t.Fatalf("Put ns2: %v", err)
+	}
 
 	var items1, items2 []testItem
 

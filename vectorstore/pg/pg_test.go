@@ -71,7 +71,7 @@ func (r *fakeRows) Next(dest []driver.Value) error {
 func TestComponentVersionedMigrations(t *testing.T) {
 	fake := &fakeMigrationDB{versions: make(map[string]int)}
 	db := sql.OpenDB(fake)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	// 1. Run migrations with dims = 1536
 	if err := pg.Migrate(db, 1536); err != nil {
@@ -157,7 +157,7 @@ func TestPGStore_Integration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to connect to postgres: %v", err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	model, err := embedding.NewModel(deterministicProvider{}, "test-embed", nil)
 	if err != nil {
@@ -214,7 +214,7 @@ func TestPGStore_EdgeCases(t *testing.T) {
 
 	fake := &fakeMigrationDB{versions: make(map[string]int)}
 	db := sql.OpenDB(fake)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	model, _ := embedding.NewModel(deterministicProvider{}, "test-embed", nil)
 	store, err := pg.New(db, model, pg.WithDims(3))

@@ -40,7 +40,7 @@ func TestSQLiteGraphStore_UpsertFTS5TraverseCTEAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	gs, err := gssqlite.New(db)
 	if err != nil {
@@ -142,7 +142,7 @@ func TestSQLiteGraphStore_SemanticSearch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	embedModel, err := embedding.NewModel(sqliteEmbedProvider{}, "test-embed", nil)
 	if err != nil {

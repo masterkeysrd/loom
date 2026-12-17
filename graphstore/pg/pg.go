@@ -166,7 +166,7 @@ func (s *Store) Upsert(ctx context.Context, docs []graphstore.GraphDocument, opt
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	if s.embed != nil {
 		stmt, err := tx.PrepareContext(ctx, `
@@ -181,7 +181,7 @@ func (s *Store) Upsert(ctx context.Context, docs []graphstore.GraphDocument, opt
 		if err != nil {
 			return err
 		}
-		defer stmt.Close()
+		defer func() { _ = stmt.Close() }()
 
 		for _, id := range nodeIDs {
 			n := mergedNodes[id]
@@ -205,7 +205,7 @@ func (s *Store) Upsert(ctx context.Context, docs []graphstore.GraphDocument, opt
 		if err != nil {
 			return err
 		}
-		defer stmt.Close()
+		defer func() { _ = stmt.Close() }()
 
 		for _, id := range nodeIDs {
 			n := mergedNodes[id]
@@ -229,7 +229,7 @@ func (s *Store) Upsert(ctx context.Context, docs []graphstore.GraphDocument, opt
 	if err != nil {
 		return err
 	}
-	defer edgeStmt.Close()
+	defer func() { _ = edgeStmt.Close() }()
 
 	for _, e := range stagedEdges {
 		propBlob, err := marshalJSONObject(e.Properties)
@@ -281,7 +281,6 @@ func (s *Store) searchSemantic(ctx context.Context, cfg graphstore.SearchConfig,
 	if cfg.HasMinScore {
 		querySQL += fmt.Sprintf(` AND 1 - (embedding <=> $2::vector) >= $%d`, argIdx)
 		args = append(args, cfg.MinScore)
-		argIdx++
 	}
 	querySQL += ` ORDER BY embedding <=> $2::vector ASC, id ASC`
 
@@ -310,7 +309,6 @@ func (s *Store) searchTrigram(ctx context.Context, cfg graphstore.SearchConfig, 
 	if cfg.HasMinScore {
 		querySQL += fmt.Sprintf(` AND GREATEST(similarity(label, $2), similarity(id, $2)) >= $%d`, argIdx)
 		args = append(args, cfg.MinScore)
-		argIdx++
 	}
 	querySQL += ` ORDER BY score DESC, id ASC`
 
@@ -322,7 +320,7 @@ func (s *Store) scanSearchRows(ctx context.Context, querySQL string, args []any,
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var out []graphstore.Node
 	for rows.Next() {
@@ -407,7 +405,7 @@ func (s *Store) Traverse(ctx context.Context, seedNodeIDs []string, maxDepth int
 	if err != nil {
 		return graphstore.Subgraph{}, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	nodeIDSet := make(map[string]struct{}, len(validSeeds))
 	for _, id := range validSeeds {
@@ -503,7 +501,7 @@ func (s *Store) Delete(ctx context.Context, ids []string, opts ...graphstore.Del
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM graphstore_edges WHERE namespace = $1 AND (source = ANY($2) OR target = ANY($2))`,
@@ -534,7 +532,7 @@ func (s *Store) fetchNodesByID(ctx context.Context, namespace string, ids []stri
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	out := make(map[string]graphstore.Node, len(ids))
 	for rows.Next() {

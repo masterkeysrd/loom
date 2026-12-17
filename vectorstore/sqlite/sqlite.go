@@ -93,7 +93,7 @@ func (s *Store) Add(ctx context.Context, docs []document.Document, opts ...vecto
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO vectorstore_documents (namespace, id, content, metadata, embedding)
@@ -106,7 +106,7 @@ func (s *Store) Add(ctx context.Context, docs []document.Document, opts ...vecto
 	if err != nil {
 		return nil, err
 	}
-	defer stmt.Close()
+	defer func() { _ = stmt.Close() }()
 
 	ids := make([]string, len(docs))
 	for i, doc := range docs {
@@ -182,7 +182,7 @@ func (s *Store) Search(ctx context.Context, query string, k int, opts ...vectors
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var (
 		candidateDocs []document.Document
@@ -272,7 +272,7 @@ func (s *Store) Get(ctx context.Context, ids []string, opts ...vectorstore.Searc
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	byID := make(map[string]document.Document, len(uniqueIDs))
 	for rows.Next() {
@@ -324,13 +324,13 @@ func (s *Store) Delete(ctx context.Context, ids []string, opts ...vectorstore.De
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	stmt, err := tx.PrepareContext(ctx, `DELETE FROM vectorstore_documents WHERE namespace = ? AND id = ?`)
 	if err != nil {
 		return err
 	}
-	defer stmt.Close()
+	defer func() { _ = stmt.Close() }()
 
 	for _, id := range ids {
 		if _, err := stmt.ExecContext(ctx, cfg.Namespace, id); err != nil {

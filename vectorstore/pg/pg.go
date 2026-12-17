@@ -92,7 +92,7 @@ func (s *Store) Add(ctx context.Context, docs []document.Document, opts ...vecto
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO vectorstore_documents (namespace, id, content, metadata, embedding)
@@ -105,7 +105,7 @@ func (s *Store) Add(ctx context.Context, docs []document.Document, opts ...vecto
 	if err != nil {
 		return nil, err
 	}
-	defer stmt.Close()
+	defer func() { _ = stmt.Close() }()
 
 	ids := make([]string, len(docs))
 	for i, doc := range docs {
@@ -198,7 +198,7 @@ func (s *Store) Search(ctx context.Context, query string, k int, opts ...vectors
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var (
 		candidateDocs []document.Document
@@ -284,7 +284,7 @@ func (s *Store) Get(ctx context.Context, ids []string, opts ...vectorstore.Searc
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	byID := make(map[string]document.Document, len(uniqueIDs))
 	for rows.Next() {
@@ -331,7 +331,7 @@ func buildPGFilterClause(filter map[string]any, args *[]any, argIdx *int) (strin
 
 		if sliceVals, ok := sliceFilterValues(want); ok {
 			if len(sliceVals) == 0 {
-				sb.WriteString(fmt.Sprintf(` AND metadata->$%d = '[]'::jsonb`, keyIdx))
+				fmt.Fprintf(&sb, ` AND metadata->$%d = '[]'::jsonb`, keyIdx)
 				continue
 			}
 			valJSON, err := json.Marshal(sliceVals)
@@ -341,10 +341,10 @@ func buildPGFilterClause(filter map[string]any, args *[]any, argIdx *int) (strin
 			valIdx := *argIdx
 			*args = append(*args, valJSON)
 			*argIdx++
-			sb.WriteString(fmt.Sprintf(
+			fmt.Fprintf(&sb,
 				` AND ((jsonb_typeof(metadata->$%d) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements(metadata->$%d) AS elem WHERE EXISTS (SELECT 1 FROM jsonb_array_elements($%d::jsonb) AS w WHERE elem = w))) OR (jsonb_typeof(metadata->$%d) != 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements($%d::jsonb) AS w WHERE metadata->$%d = w)))`,
 				keyIdx, keyIdx, valIdx, keyIdx, valIdx, keyIdx,
-			))
+			)
 			continue
 		}
 
@@ -355,10 +355,10 @@ func buildPGFilterClause(filter map[string]any, args *[]any, argIdx *int) (strin
 		valIdx := *argIdx
 		*args = append(*args, valJSON)
 		*argIdx++
-		sb.WriteString(fmt.Sprintf(
+		fmt.Fprintf(&sb,
 			` AND ((jsonb_typeof(metadata->$%d) = 'array' AND metadata->$%d @> jsonb_build_array($%d::jsonb)) OR (metadata->$%d = $%d::jsonb))`,
 			keyIdx, keyIdx, valIdx, keyIdx, valIdx,
-		))
+		)
 	}
 	return sb.String(), nil
 }

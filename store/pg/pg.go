@@ -189,14 +189,13 @@ func (s *Store) Search(ctx context.Context, namespace string, items any, opts ..
 	if cfg.HasOff {
 		query += fmt.Sprintf(` OFFSET $%d`, argIdx)
 		args = append(args, cfg.Offset)
-		argIdx++
 	}
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("search %s: %w", namespace, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var result []json.RawMessage
 	for rows.Next() {

@@ -68,7 +68,7 @@ func (r *fakeRows) Next(dest []driver.Value) error {
 func TestComponentVersionedMigrations(t *testing.T) {
 	fake := &fakeMigrationDB{versions: make(map[string]int)}
 	db := sql.OpenDB(fake)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	// 1. Run core migrations
 	if err := pg.Migrate(db); err != nil {
@@ -152,7 +152,7 @@ func openPostgresTestDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
 

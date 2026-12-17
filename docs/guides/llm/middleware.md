@@ -67,4 +67,4 @@ if llm.IsContextOverflow(err) {
 }
 ```
 
-Pass a custom `llm.TokenCounter` for exact counts. The check is skipped when no context window is configured and does not count tool definitions. See the [llm package README](../../../llm/README.md#context-overflow-llmerrcontextoverflow) for which providers raise overflow natively.
+Pass a custom `llm.TokenCounter` for exact counts. The check is skipped when no context window is configured and does not count tool definitions. See the [llm package README](https://github.com/masterkeysrd/loom/blob/main/llm/README.md#context-overflow-llmerrcontextoverflow) for which providers raise overflow natively.

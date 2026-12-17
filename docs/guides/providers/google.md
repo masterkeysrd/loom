@@ -361,3 +361,66 @@ if err != nil {
 fmt.Printf("is_cancellation probability: %.2f\n", ans.Probability)
 ```
 
+## 7. Live Bidirectional Sessions (`live`)
+
+`loomgenai.Provider` implements the [`live.Provider`](../live.md) interface over Gemini's WebSocket Live API (`client.Live.Connect`) for full-duplex audio, image/video, text, and tool-calling sessions with models such as `gemini-3.1-flash-live-preview`. Use `loomgenai.LiveOptions` to configure Gemini-specific options like session resumption (`ResumptionHandle`), affective dialog (`EnableAffectiveDialog`), proactive audio (`ProactiveAudio`), context window compression (`ContextWindowCompression`), thinking, media resolution, language code, and sampling parameters:
+
+```go
+import (
+    "context"
+    "log"
+    "time"
+
+    "github.com/masterkeysrd/loom/live"
+    "github.com/masterkeysrd/loom/message"
+    "github.com/masterkeysrd/loom/profile"
+    loomgenai "github.com/masterkeysrd/loom/providers/genai"
+)
+
+ctx := context.Background()
+provider, err := loomgenai.NewDefaultProvider(ctx)
+if err != nil {
+    log.Fatal(err)
+}
+
+liveModel, err := live.NewModel(provider, "gemini-3.1-flash-live-preview", &live.ModelConfig{
+    Instructions: "You are a concise, natural voice assistant.",
+    Config: live.SessionConfig{
+        Modalities:    []profile.Modality{profile.ModalityAudio},
+        Voice:         "Kore",
+        InputFormat:   live.AudioFormat{Encoding: "pcm16", SampleRate: 16000},
+        OutputFormat:  live.AudioFormat{Encoding: "pcm16", SampleRate: 24000},
+        TranscribeIn:  true,
+        TranscribeOut: true,
+        TurnDetection: &live.TurnDetection{
+            Mode:            "auto",
+            SilenceDuration: 500 * time.Millisecond,
+        },
+    },
+    Extensions: map[string]live.Extension{
+        loomgenai.LiveExtensionID: loomgenai.LiveOptions{
+            EnableAffectiveDialog:    new(true),
+            ContextWindowCompression: true,
+            LanguageCode:             "en-US",
+        },
+    },
+})
+if err != nil {
+    log.Fatal(err)
+}
+
+session, err := liveModel.Connect(ctx, nil)
+if err != nil {
+    log.Fatal(err)
+}
+defer session.Close()
+
+_ = session.Send(ctx, message.NewUser(&message.AudioBlock{
+    Data:     pcm16Frame,
+    MIMEType: "audio/pcm;rate=16000",
+}))
+```
+
+See the [Live guide](../live.md) for session event handling (`*live.ChunkEvent`, `*live.TranscriptEvent`, `*live.InterruptedEvent`, `*live.TurnCompleteEvent`, `*live.ResumptionEvent`, `*live.GoAwayEvent`), automatic tool execution (`WithAutoTools`), and conversation history recording (`WithHistory`).
+
+

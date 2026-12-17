@@ -19,7 +19,7 @@ export default defineConfig({
         'guides/llm/middleware', 'guides/llm/sessions', 'guides/llm/discovery',
         'guides/llm/usage', 'guides/decision',
       ] },
-      { label: 'Multimodal and media', items: ['guides/image', 'guides/audio'] },
+      { label: 'Multimodal and media', items: ['guides/image', 'guides/audio', 'guides/live'] },
       { label: 'Graphs and workflows', items: [
         'guides/graphs', 'guides/persistence', 'guides/hitl',
       ] },

@@ -14,6 +14,7 @@ Start with the service or account you already use. Each guide covers authenticat
 | Connect to Google Antigravity | [Antigravity](./guides/providers/antigravity.md) |
 | Generate or edit images | [Image guide](./guides/image.md) ([OpenAI](./guides/providers/openai.md), [Google Gemini](./guides/providers/google.md), [Antigravity](./guides/providers/antigravity.md)) |
 | Synthesize speech, generate music, or transcribe audio | [Audio guide](./guides/audio.md) ([OpenAI](./guides/providers/openai.md), [Google Gemini](./guides/providers/google.md), [Antigravity](./guides/providers/antigravity.md)) |
+| Run real-time bidirectional voice or multimodal sessions | [Live guide](./guides/live.md) ([OpenAI](./guides/providers/openai.md), [Google Gemini](./guides/providers/google.md)) |
 | Classify or route input with a decision model | [TypeSafe AI](./guides/providers/typesafe.md) |
 
 Once you can send a request, use the [model API guide](./guides/llm-package.md) to configure the model in your Go application.

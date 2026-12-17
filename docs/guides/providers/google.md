@@ -109,6 +109,58 @@ resp, _ := model.Invoke(ctx, prompt, llm.WithExtensionOption(loomgenai.ServiceTi
 
 When reported by the API, response chunks populate `finish_message` (from `Candidate.FinishMessage`) and `service_tier` (from `UsageMetadata.ServiceTier`) in `Metadata`.
 
+### Conversational Image Generation
+
+Gemini native image generation models (such as `gemini-2.5-flash-image` and `gemini-3.1-flash-image`) can generate and edit images conversationally when configured with `loomgenai.ImageGeneration`:
+
+```go
+imgModel, err := llm.NewModel(provider, "gemini-2.5-flash-image", nil)
+if err != nil {
+    log.Fatal(err)
+}
+
+prompt := message.NewUser(&message.TextBlock{
+    Text: "Create a minimalist illustration of a red lighthouse at sunset.",
+})
+
+resp, err := imgModel.Invoke(ctx, message.MessageList{prompt}, llm.WithExtensionOption(loomgenai.ImageGeneration{
+    Modalities:  []profile.Modality{profile.ModalityText, profile.ModalityImage},
+    AspectRatio: "16:9",
+    ImageSize:   "2K",
+}))
+if err != nil {
+    log.Fatal(err)
+}
+
+for _, img := range resp.Images() {
+    // img.Data contains the raw image bytes and img.MIMEType holds e.g. "image/png"
+    fmt.Printf("Generated image: %s (%d bytes)\n", img.MIMEType, len(img.Data))
+}
+```
+
+When `Modalities` is left empty, `loomgenai.ImageGeneration` defaults to `[profile.ModalityText, profile.ModalityImage]`. To request image-only output, pass `Modalities: []profile.Modality{profile.ModalityImage}`. Interim thought images emitted by Gemini 3 image models are preserved as `message.ImageBlock` values with `Extras["thought"] == true`, and thought signatures are retained in `Extras["thought_signature"]`.
+
+#### Multi-Turn Image Editing
+
+Pass the assistant response back in subsequent turns so the model can iteratively refine its generated image while preserving thought signatures:
+
+```go
+followUp := message.NewUser(&message.TextBlock{
+    Text: "Keep the lighthouse, but change the sky to a starry night.",
+})
+
+editedResp, err := imgModel.Invoke(
+    ctx,
+    message.MessageList{prompt, resp, followUp},
+    llm.WithExtensionOption(loomgenai.ImageGeneration{
+        AspectRatio: "16:9",
+    }),
+)
+if err != nil {
+    log.Fatal(err)
+}
+```
+
 ## 4. Model Profiles & Live Discovery
 
 Google GenAI models are statically defined with multimodal support, context window sizes, and tiered pricing, and the provider also implements [`llm.ModelLister`](../llm/discovery.md#list-available-models) against the Gemini `models.list` and `models.get` endpoints:

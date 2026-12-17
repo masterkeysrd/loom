@@ -986,21 +986,39 @@ func TestToGenerateContentArgs_WireModalityValidation(t *testing.T) {
 			}
 		})
 
-		t.Run("assistant_rejects_"+tc.name, func(t *testing.T) {
-			req := &llm.Request{
-				Model: "gemini-2.5-flash",
-				Messages: message.MessageList{
-					&message.Assistant{Content: message.Content{
-						&message.TextBlock{Text: "reply"},
-						tc.block,
-					}},
-				},
-			}
-			_, _, err := toGenerateContentArgs(req)
-			if !errors.Is(err, profile.ErrUnsupportedModality) {
-				t.Fatalf("expected ErrUnsupportedModality for %s in assistant message, got %v", tc.name, err)
-			}
-		})
+		if tc.modality == profile.ModalityImage {
+			t.Run("assistant_rejects_empty_image", func(t *testing.T) {
+				req := &llm.Request{
+					Model: "gemini-2.5-flash",
+					Messages: message.MessageList{
+						&message.Assistant{Content: message.Content{
+							&message.TextBlock{Text: "reply"},
+							tc.empty,
+						}},
+					},
+				}
+				_, _, err := toGenerateContentArgs(req)
+				if !errors.Is(err, profile.ErrUnsupportedModality) {
+					t.Fatalf("expected ErrUnsupportedModality for empty image in assistant message, got %v", err)
+				}
+			})
+		} else {
+			t.Run("assistant_rejects_"+tc.name, func(t *testing.T) {
+				req := &llm.Request{
+					Model: "gemini-2.5-flash",
+					Messages: message.MessageList{
+						&message.Assistant{Content: message.Content{
+							&message.TextBlock{Text: "reply"},
+							tc.block,
+						}},
+					},
+				}
+				_, _, err := toGenerateContentArgs(req)
+				if !errors.Is(err, profile.ErrUnsupportedModality) {
+					t.Fatalf("expected ErrUnsupportedModality for %s in assistant message, got %v", tc.name, err)
+				}
+			})
+		}
 
 		t.Run("user_rejects_empty_"+tc.name, func(t *testing.T) {
 			req := &llm.Request{
@@ -1329,4 +1347,394 @@ func TestToModelParts_StandaloneThoughtSignaturePreserved(t *testing.T) {
 	if !reflect.DeepEqual(parts[0].ThoughtSignature, sigBytes) {
 		t.Errorf("ThoughtSignature = %q, want %q", parts[0].ThoughtSignature, sigBytes)
 	}
+}
+
+func TestToGenerateContentArgs_ImageGeneration(t *testing.T) {
+	t.Run("empty extension defaults to TEXT and IMAGE with nil ImageConfig", func(t *testing.T) {
+		req := &llm.Request{
+			Model:    "gemini-2.5-flash-image",
+			Messages: message.MessageList{message.NewUser(&message.TextBlock{Text: "Draw a cat"})},
+			Extensions: map[string]llm.Extension{
+				ImageGenerationExtensionID: ImageGeneration{},
+			},
+		}
+
+		_, cfg, err := toGenerateContentArgs(req)
+		if err != nil {
+			t.Fatalf("toGenerateContentArgs failed: %v", err)
+		}
+		wantModalities := []string{"TEXT", "IMAGE"}
+		if !reflect.DeepEqual(cfg.ResponseModalities, wantModalities) {
+			t.Errorf("ResponseModalities = %v, want %v", cfg.ResponseModalities, wantModalities)
+		}
+		if cfg.ImageConfig != nil {
+			t.Errorf("ImageConfig = %+v, want nil", cfg.ImageConfig)
+		}
+	})
+
+	t.Run("pointer extension with explicit IMAGE modality and ImageConfig", func(t *testing.T) {
+		quality := int32(85)
+		req := &llm.Request{
+			Model:    "gemini-3.1-flash-image",
+			Messages: message.MessageList{message.NewUser(&message.TextBlock{Text: "Draw a cat"})},
+			Extensions: map[string]llm.Extension{
+				ImageGenerationExtensionID: &ImageGeneration{
+					Modalities:               []profile.Modality{profile.ModalityImage},
+					AspectRatio:              "16:9",
+					ImageSize:                "2K",
+					PersonGeneration:         "ALLOW_ADULT",
+					OutputMIMEType:           "image/jpeg",
+					OutputCompressionQuality: &quality,
+				},
+			},
+		}
+
+		_, cfg, err := toGenerateContentArgs(req)
+		if err != nil {
+			t.Fatalf("toGenerateContentArgs failed: %v", err)
+		}
+		wantModalities := []string{"IMAGE"}
+		if !reflect.DeepEqual(cfg.ResponseModalities, wantModalities) {
+			t.Errorf("ResponseModalities = %v, want %v", cfg.ResponseModalities, wantModalities)
+		}
+		if cfg.ImageConfig == nil {
+			t.Fatal("expected non-nil ImageConfig")
+		}
+		if cfg.ImageConfig.AspectRatio != "16:9" ||
+			cfg.ImageConfig.ImageSize != "2K" ||
+			cfg.ImageConfig.PersonGeneration != "ALLOW_ADULT" ||
+			cfg.ImageConfig.OutputMIMEType != "image/jpeg" {
+			t.Errorf("unexpected ImageConfig: %+v", cfg.ImageConfig)
+		}
+		if cfg.ImageConfig.OutputCompressionQuality == nil || *cfg.ImageConfig.OutputCompressionQuality != 85 {
+			t.Errorf("OutputCompressionQuality = %v, want 85", cfg.ImageConfig.OutputCompressionQuality)
+		}
+		if cfg.ImageConfig.OutputCompressionQuality == &quality {
+			t.Error("expected OutputCompressionQuality pointer to be copied, not aliased")
+		}
+	})
+
+	t.Run("nil pointer extension is ignored", func(t *testing.T) {
+		var nilExt *ImageGeneration
+		req := &llm.Request{
+			Model:    "gemini-2.5-flash-image",
+			Messages: message.MessageList{message.NewUser(&message.TextBlock{Text: "hi"})},
+			Extensions: map[string]llm.Extension{
+				ImageGenerationExtensionID: nilExt,
+			},
+		}
+
+		_, cfg, err := toGenerateContentArgs(req)
+		if err != nil {
+			t.Fatalf("toGenerateContentArgs failed: %v", err)
+		}
+		if len(cfg.ResponseModalities) != 0 || cfg.ImageConfig != nil {
+			t.Errorf("expected nil pointer extension to be ignored, got modalities=%v imageConfig=%+v", cfg.ResponseModalities, cfg.ImageConfig)
+		}
+	})
+
+	t.Run("text audio and custom modality uppercase fallback", func(t *testing.T) {
+		req := &llm.Request{
+			Model:    "gemini-2.5-flash",
+			Messages: message.MessageList{message.NewUser(&message.TextBlock{Text: "hi"})},
+			Extensions: map[string]llm.Extension{
+				ImageGenerationExtensionID: ImageGeneration{
+					Modalities: []profile.Modality{
+						profile.ModalityText,
+						profile.ModalityAudio,
+						profile.Modality(" video "),
+					},
+				},
+			},
+		}
+
+		_, cfg, err := toGenerateContentArgs(req)
+		if err != nil {
+			t.Fatalf("toGenerateContentArgs failed: %v", err)
+		}
+		want := []string{"TEXT", "AUDIO", "VIDEO"}
+		if !reflect.DeepEqual(cfg.ResponseModalities, want) {
+			t.Errorf("ResponseModalities = %v, want %v", cfg.ResponseModalities, want)
+		}
+	})
+}
+
+func TestResponseBlock_InlineDataAndFileData(t *testing.T) {
+	sig := []byte("img-sig")
+	encodedSig := encodeThoughtSignature(sig)
+	pngBytes := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+
+	t.Run("inline image clones data and preserves thought signature", func(t *testing.T) {
+		src := []byte{1, 2, 3, 4}
+		blk := responseBlock(&genai.Part{
+			InlineData: &genai.Blob{
+				Data:     src,
+				MIMEType: "image/jpeg",
+			},
+			ThoughtSignature: sig,
+		})
+		src[0] = 99
+
+		img, ok := blk.(*message.ImageBlock)
+		if !ok {
+			t.Fatalf("expected *message.ImageBlock, got %T", blk)
+		}
+		if img.MIMEType != "image/jpeg" {
+			t.Errorf("MIMEType = %q, want %q", img.MIMEType, "image/jpeg")
+		}
+		if !reflect.DeepEqual(img.Data, []byte{1, 2, 3, 4}) {
+			t.Errorf("Data = %v, want cloned [1 2 3 4]", img.Data)
+		}
+		if img.Extras[ThoughtSignatureKey] != encodedSig {
+			t.Errorf("ThoughtSignature = %v, want %q", img.Extras[ThoughtSignatureKey], encodedSig)
+		}
+		if _, hasThought := img.Extras[ThoughtKey]; hasThought {
+			t.Errorf("unexpected %q extra on non-thought image", ThoughtKey)
+		}
+	})
+
+	t.Run("inline image detects missing MIME type", func(t *testing.T) {
+		blk := responseBlock(&genai.Part{
+			InlineData: &genai.Blob{
+				Data: pngBytes,
+			},
+		})
+		img, ok := blk.(*message.ImageBlock)
+		if !ok {
+			t.Fatalf("expected *message.ImageBlock, got %T", blk)
+		}
+		if img.MIMEType != "image/png" {
+			t.Errorf("detected MIMEType = %q, want %q", img.MIMEType, "image/png")
+		}
+	})
+
+	t.Run("inline interim thought image preserves ThoughtKey", func(t *testing.T) {
+		blk := responseBlock(&genai.Part{
+			InlineData: &genai.Blob{
+				Data:     pngBytes,
+				MIMEType: "image/png",
+			},
+			Thought: true,
+		})
+		img, ok := blk.(*message.ImageBlock)
+		if !ok {
+			t.Fatalf("expected *message.ImageBlock, got %T", blk)
+		}
+		if got, _ := img.Extras[ThoughtKey].(bool); !got {
+			t.Errorf("expected Extras[%q] == true, got %#v", ThoughtKey, img.Extras)
+		}
+	})
+
+	t.Run("inline audio video and document fallback", func(t *testing.T) {
+		audioBlk := responseBlock(&genai.Part{
+			InlineData: &genai.Blob{Data: []byte("aud"), MIMEType: "audio/mpeg"},
+		})
+		if a, ok := audioBlk.(*message.AudioBlock); !ok || a.MIMEType != "audio/mpeg" {
+			t.Fatalf("expected *message.AudioBlock, got %#v", audioBlk)
+		}
+
+		videoBlk := responseBlock(&genai.Part{
+			InlineData: &genai.Blob{Data: []byte("vid"), MIMEType: "video/mp4"},
+		})
+		if v, ok := videoBlk.(*message.VideoBlock); !ok || v.MIMEType != "video/mp4" {
+			t.Fatalf("expected *message.VideoBlock, got %#v", videoBlk)
+		}
+
+		docBlk := responseBlock(&genai.Part{
+			InlineData: &genai.Blob{Data: []byte("%PDF-1.4"), MIMEType: "application/pdf"},
+		})
+		if d, ok := docBlk.(*message.DocumentBlock); !ok || d.MIMEType != "application/pdf" {
+			t.Fatalf("expected *message.DocumentBlock, got %#v", docBlk)
+		}
+	})
+
+	t.Run("file data maps by MIME and preserves thought metadata", func(t *testing.T) {
+		imgBlk := responseBlock(&genai.Part{
+			FileData: &genai.FileData{
+				FileURI:  "https://example.com/gen.webp",
+				MIMEType: "image/webp",
+			},
+			Thought:          true,
+			ThoughtSignature: sig,
+		})
+		img, ok := imgBlk.(*message.ImageBlock)
+		if !ok {
+			t.Fatalf("expected *message.ImageBlock, got %T", imgBlk)
+		}
+		if img.URL != "https://example.com/gen.webp" || img.MIMEType != "image/webp" {
+			t.Errorf("unexpected FileData ImageBlock: %+v", img)
+		}
+		if img.Extras[ThoughtKey] != true || img.Extras[ThoughtSignatureKey] != encodedSig {
+			t.Errorf("unexpected Extras: %#v", img.Extras)
+		}
+
+		audioBlk := responseBlock(&genai.Part{
+			FileData: &genai.FileData{FileURI: "gs://b/a.ogg", MIMEType: "audio/ogg"},
+		})
+		if _, ok := audioBlk.(*message.AudioBlock); !ok {
+			t.Fatalf("expected *message.AudioBlock, got %T", audioBlk)
+		}
+
+		videoBlk := responseBlock(&genai.Part{
+			FileData: &genai.FileData{FileURI: "gs://b/v.webm", MIMEType: "video/webm"},
+		})
+		if _, ok := videoBlk.(*message.VideoBlock); !ok {
+			t.Fatalf("expected *message.VideoBlock, got %T", videoBlk)
+		}
+
+		docBlk := responseBlock(&genai.Part{
+			FileData: &genai.FileData{FileURI: "gs://b/doc", MIMEType: ""},
+		})
+		if _, ok := docBlk.(*message.DocumentBlock); !ok {
+			t.Fatalf("expected *message.DocumentBlock, got %T", docBlk)
+		}
+	})
+
+	t.Run("toAssistantChunk streams text and image blocks into Assistant.Images", func(t *testing.T) {
+		resp := &genai.GenerateContentResponse{
+			Candidates: []*genai.Candidate{{
+				Content: &genai.Content{
+					Parts: []*genai.Part{
+						{Text: "Here is your image:"},
+						{
+							InlineData:       &genai.Blob{Data: pngBytes, MIMEType: "image/png"},
+							ThoughtSignature: sig,
+						},
+					},
+				},
+				FinishReason: genai.FinishReasonStop,
+			}},
+		}
+
+		chunk, err := toAssistantChunk(resp)
+		if err != nil {
+			t.Fatalf("toAssistantChunk failed: %v", err)
+		}
+		agg := message.NewAssistantAggregator()
+		agg.Add(&chunk)
+		asst, err := agg.Build()
+		if err != nil {
+			t.Fatalf("Build failed: %v", err)
+		}
+		imgs := asst.Images()
+		if len(imgs) != 1 {
+			t.Fatalf("expected 1 image from Assistant.Images(), got %d", len(imgs))
+		}
+		if !reflect.DeepEqual(imgs[0].Data, pngBytes) || imgs[0].MIMEType != "image/png" {
+			t.Errorf("unexpected image block: %+v", imgs[0])
+		}
+		if imgs[0].Extras[ThoughtSignatureKey] != encodedSig {
+			t.Errorf("expected ThoughtSignature preserved, got %#v", imgs[0].Extras)
+		}
+	})
+}
+
+func TestToModelParts_ImageReplay(t *testing.T) {
+	sigBytes := []byte("replay-sig")
+	encodedSig := encodeThoughtSignature(sigBytes)
+
+	t.Run("replays inline, url, and thought images", func(t *testing.T) {
+		content := message.Content{
+			&message.ImageBlock{
+				Data:     []byte("interim-img"),
+				MIMEType: "image/png",
+				Extras: map[string]any{
+					ThoughtKey:          true,
+					ThoughtSignatureKey: encodedSig,
+				},
+			},
+			&message.ImageBlock{
+				Data:     []byte("final-img"),
+				MIMEType: "image/png",
+				Extras: map[string]any{
+					ThoughtSignatureKey: encodedSig,
+				},
+			},
+			&message.ImageBlock{
+				URL:      "gs://bucket/edited.png",
+				MIMEType: "image/png",
+			},
+		}
+
+		parts, err := toModelPartsForModel("gemini-3.1-flash-image", content)
+		if err != nil {
+			t.Fatalf("toModelPartsForModel failed: %v", err)
+		}
+		if len(parts) != 3 {
+			t.Fatalf("expected 3 parts, got %d", len(parts))
+		}
+
+		if !parts[0].Thought || parts[0].InlineData == nil || string(parts[0].InlineData.Data) != "interim-img" {
+			t.Errorf("parts[0] mismatch: %+v", parts[0])
+		}
+		if !reflect.DeepEqual(parts[0].ThoughtSignature, sigBytes) {
+			t.Errorf("parts[0] ThoughtSignature = %v, want %v", parts[0].ThoughtSignature, sigBytes)
+		}
+
+		if parts[1].Thought || parts[1].InlineData == nil || string(parts[1].InlineData.Data) != "final-img" {
+			t.Errorf("parts[1] mismatch: %+v", parts[1])
+		}
+		if !reflect.DeepEqual(parts[1].ThoughtSignature, sigBytes) {
+			t.Errorf("parts[1] ThoughtSignature = %v, want %v", parts[1].ThoughtSignature, sigBytes)
+		}
+
+		if parts[2].Thought || parts[2].FileData == nil || parts[2].FileData.FileURI != "gs://bucket/edited.png" {
+			t.Errorf("parts[2] mismatch: %+v", parts[2])
+		}
+	})
+
+	t.Run("attaches pendingSig to non-thought image without signature", func(t *testing.T) {
+		content := message.Content{
+			&message.ThinkingBlock{
+				Thinking: "",
+				Extras:   map[string]any{ThoughtSignatureKey: encodedSig},
+			},
+			&message.ImageBlock{
+				Data:     []byte("interim"),
+				MIMEType: "image/png",
+				Extras:   map[string]any{ThoughtKey: true},
+			},
+			&message.ImageBlock{
+				Data:     []byte("final"),
+				MIMEType: "image/png",
+			},
+		}
+
+		parts, err := toModelPartsForModel("gemini-3.1-flash-image", content)
+		if err != nil {
+			t.Fatalf("toModelPartsForModel failed: %v", err)
+		}
+		if len(parts) != 2 {
+			t.Fatalf("expected 2 parts, got %d", len(parts))
+		}
+		if len(parts[0].ThoughtSignature) != 0 {
+			t.Errorf("thought image should not consume pendingSig, got %v", parts[0].ThoughtSignature)
+		}
+		if !reflect.DeepEqual(parts[1].ThoughtSignature, sigBytes) {
+			t.Errorf("non-thought image should receive pendingSig %v, got %v", sigBytes, parts[1].ThoughtSignature)
+		}
+	})
+
+	t.Run("rejects nil and empty assistant image blocks with ErrUnsupportedModality", func(t *testing.T) {
+		var nilImg *message.ImageBlock
+		if _, err := toModelPartsForModel("gemini-2.5-flash-image", message.Content{nilImg}); !errors.Is(err, profile.ErrUnsupportedModality) {
+			t.Fatalf("expected ErrUnsupportedModality for nil ImageBlock, got %v", err)
+		}
+		if _, err := toModelPartsForModel("gemini-2.5-flash-image", message.Content{&message.ImageBlock{MIMEType: "image/png"}}); !errors.Is(err, profile.ErrUnsupportedModality) {
+			t.Fatalf("expected ErrUnsupportedModality for empty ImageBlock, got %v", err)
+		}
+	})
+
+	t.Run("rejects invalid thought signature on image block", func(t *testing.T) {
+		_, err := toModelPartsForModel("gemini-3.1-flash-image", message.Content{
+			&message.ImageBlock{
+				Data:     []byte("img"),
+				MIMEType: "image/png",
+				Extras:   map[string]any{ThoughtSignatureKey: "!!!not-base64!!!"},
+			},
+		})
+		if err == nil {
+			t.Fatal("expected error for invalid base64 thought signature")
+		}
+	})
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -17,6 +18,7 @@ import (
 
 const (
 	providerName          = "google-genai"
+	ThoughtKey            = "thought"
 	ThoughtSignatureKey   = "thought_signature"
 	DummyThoughtSignature = "ErQCCrECAdHtim8MtxgeMCRCiNiyoyImxtYAEDzz4NXOr/HSL3rA7rPPvHWZCm+T9VSDYh/mt9lESoH4wQh/ca1zDtWTN6XOL1+S3krYLQeqp47RV/b1eSq5jdZF28S4Lb7w4A3/EFdybc4SFb2/YhMm+CulYLmLA4Tr4VSu0eMWgxM3HVt6u0jECf5BbXzj0qjJ32tEQYJvKvV8H1tCHvB6J+RZhsDr+TcyOCaqxDoR4WKxXYxNRZb3hYTuCnBEDPhn1lROumVaghi9nEIgc17z002zLoyqIptlLfIVw70FXkCLsPUSL1SjPQYtGL8PVncVajeqGogRD/eZSVZ1Zr5tshxh3DQ+JAYNcrHaRHWC4Hg0H6oftYx+JdJD9B/81NYV9jyGxP7zHKFHOELl0IUP5GEXP9I="
 )
@@ -80,6 +82,51 @@ func toGenerateContentArgs(req *llm.Request) ([]*genai.Content, *genai.GenerateC
 		}
 		if tier != "" {
 			config.ServiceTier = tier
+		}
+	}
+
+	if ext, ok := req.Extensions[ImageGenerationExtensionID]; ok {
+		var ig *ImageGeneration
+		switch v := ext.(type) {
+		case ImageGeneration:
+			ig = &v
+		case *ImageGeneration:
+			ig = v
+		}
+		if ig != nil {
+			modalities := make([]string, 0, len(ig.Modalities))
+			for _, m := range ig.Modalities {
+				switch m {
+				case profile.ModalityText:
+					modalities = append(modalities, "TEXT")
+				case profile.ModalityImage:
+					modalities = append(modalities, "IMAGE")
+				case profile.ModalityAudio:
+					modalities = append(modalities, "AUDIO")
+				default:
+					if s := strings.ToUpper(strings.TrimSpace(string(m))); s != "" {
+						modalities = append(modalities, s)
+					}
+				}
+			}
+			if len(modalities) == 0 {
+				modalities = []string{"TEXT", "IMAGE"}
+			}
+			config.ResponseModalities = modalities
+
+			if ig.AspectRatio != "" || ig.ImageSize != "" || ig.PersonGeneration != "" ||
+				ig.OutputMIMEType != "" || ig.OutputCompressionQuality != nil {
+				imgCfg := &genai.ImageConfig{
+					AspectRatio:      ig.AspectRatio,
+					ImageSize:        ig.ImageSize,
+					PersonGeneration: ig.PersonGeneration,
+					OutputMIMEType:   ig.OutputMIMEType,
+				}
+				if ig.OutputCompressionQuality != nil {
+					imgCfg.OutputCompressionQuality = new(*ig.OutputCompressionQuality)
+				}
+				config.ImageConfig = imgCfg
+			}
 		}
 	}
 
@@ -448,7 +495,24 @@ func toModelPartsForModel(model string, content message.Content) ([]*genai.Part,
 
 			parts = append(parts, part)
 		case *message.ImageBlock:
-			return nil, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityImage, "assistant messages do not support image blocks")
+			if v == nil {
+				return nil, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityImage, "image block cannot be nil")
+			}
+			part, err := mediaBlockToPart(profile.ModalityImage, v.Data, v.URL, v.MIMEType)
+			if err != nil {
+				return nil, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityImage, err.Error())
+			}
+			if s, ok := v.Extras[ThoughtSignatureKey].(string); ok && s != "" {
+				decodedSig, err := decodeThoughtSignature(s)
+				if err != nil {
+					return nil, fmt.Errorf("decode thought signature for image block: %w", err)
+				}
+				part.ThoughtSignature = decodedSig
+			}
+			if thought, ok := v.Extras[ThoughtKey].(bool); ok && thought {
+				part.Thought = true
+			}
+			parts = append(parts, part)
 		case *message.AudioBlock:
 			return nil, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityAudio, "assistant messages do not support audio blocks")
 		case *message.VideoBlock:
@@ -634,12 +698,47 @@ func responseBlock(part *genai.Part) message.Block {
 	case part.FunctionCall != nil:
 		call := part.FunctionCall
 		return &message.ToolCall{ID: call.ID, Name: call.Name, Args: call.Args, Extras: extras}
+	case part.InlineData != nil:
+		data := slices.Clone(part.InlineData.Data)
+		mimeType := part.InlineData.MIMEType
+		if mimeType == "" && len(data) > 0 {
+			mimeType = http.DetectContentType(data)
+		}
+		if part.Thought {
+			if extras == nil {
+				extras = make(map[string]any, 1)
+			}
+			extras[ThoughtKey] = true
+		}
+		return mediaResponseBlock(data, "", mimeType, extras)
+	case part.FileData != nil:
+		if part.Thought {
+			if extras == nil {
+				extras = make(map[string]any, 1)
+			}
+			extras[ThoughtKey] = true
+		}
+		return mediaResponseBlock(nil, part.FileData.FileURI, part.FileData.MIMEType, extras)
 	case part.Text == "" && extras == nil:
 		return nil
 	case part.Thought:
 		return &message.ThinkingBlock{Thinking: part.Text, Extras: extras}
 	default:
 		return &message.TextBlock{Text: part.Text, Extras: extras}
+	}
+}
+
+func mediaResponseBlock(data []byte, url, mimeType string, extras map[string]any) message.Block {
+	lower := strings.ToLower(strings.TrimSpace(mimeType))
+	switch {
+	case strings.HasPrefix(lower, "image/"):
+		return &message.ImageBlock{Data: data, URL: url, MIMEType: mimeType, Extras: extras}
+	case strings.HasPrefix(lower, "audio/"):
+		return &message.AudioBlock{Data: data, URL: url, MIMEType: mimeType, Extras: extras}
+	case strings.HasPrefix(lower, "video/"):
+		return &message.VideoBlock{Data: data, URL: url, MIMEType: mimeType, Extras: extras}
+	default:
+		return &message.DocumentBlock{Data: data, URL: url, MIMEType: mimeType, Extras: extras}
 	}
 }
 

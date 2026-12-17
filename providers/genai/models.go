@@ -124,6 +124,9 @@ func toModelProfile(m *genai.Model) profile.Profile {
 			)
 		}
 		outputs = []profile.Modality{profile.ModalityText}
+		if strings.Contains(lower, "-image") {
+			outputs = append(outputs, profile.ModalityImage)
+		}
 	}
 
 	return profile.Profile{

@@ -2,13 +2,19 @@ package loomgenai
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/masterkeysrd/loom/llm"
+	"github.com/masterkeysrd/loom/message"
+	"github.com/masterkeysrd/loom/profile"
 	"google.golang.org/genai"
 )
 
@@ -167,5 +173,138 @@ func TestNewProviderDoesNotMutateConfigAndHandlesNil(t *testing.T) {
 	}
 	if got := pNil.client.ClientConfig().HTTPOptions.APIVersion; got != "v1beta" {
 		t.Fatalf("nil-config client APIVersion = %q, want v1beta", got)
+	}
+}
+
+func TestImageGeneration_ExtensionAndStreamRoundTrip(t *testing.T) {
+	if got := (ImageGeneration{}).ExtensionID(); got != ImageGenerationExtensionID {
+		t.Fatalf("ExtensionID() = %q, want %q", got, ImageGenerationExtensionID)
+	}
+
+	var capturedBody map[string]any
+	generatedBytes := []byte("\x89PNG\r\n\x1a\nfake-png-output")
+	sig := []byte("gen-sig")
+
+	p := newTestGenAIProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatalf("read request body: %v", err)
+		}
+		if err := json.Unmarshal(raw, &capturedBody); err != nil {
+			t.Fatalf("unmarshal request body: %v", err)
+		}
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		payload, _ := json.Marshal(map[string]any{
+			"candidates": []map[string]any{
+				{
+					"content": map[string]any{
+						"role": "model",
+						"parts": []map[string]any{
+							{"text": "Updated image:"},
+							{
+								"inlineData": map[string]any{
+									"mimeType": "image/png",
+									"data":     base64.StdEncoding.EncodeToString(generatedBytes),
+								},
+								"thoughtSignature": base64.StdEncoding.EncodeToString(sig),
+							},
+						},
+					},
+					"finishReason": "STOP",
+				},
+			},
+		})
+		_, _ = w.Write([]byte("data: " + string(payload) + "\n\n"))
+	})
+
+	priorImg := []byte("prior-image-bytes")
+	priorSig := encodeThoughtSignature([]byte("prior-sig"))
+
+	req := &llm.Request{
+		Model: "gemini-2.5-flash-image",
+		Messages: message.MessageList{
+			message.NewUser(&message.TextBlock{Text: "Draw a lighthouse"}),
+			&message.Assistant{
+				Content: message.Content{
+					&message.ImageBlock{
+						Data:     priorImg,
+						MIMEType: "image/png",
+						Extras:   map[string]any{ThoughtSignatureKey: priorSig},
+					},
+				},
+			},
+			message.NewUser(&message.TextBlock{Text: "Add a storm behind it"}),
+		},
+		Extensions: map[string]llm.Extension{
+			ImageGenerationExtensionID: ImageGeneration{
+				Modalities:  []profile.Modality{profile.ModalityText, profile.ModalityImage},
+				AspectRatio: "16:9",
+				ImageSize:   "2K",
+			},
+		},
+	}
+
+	streamResp, err := p.Stream(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Stream failed: %v", err)
+	}
+
+	agg := message.NewAssistantAggregator()
+	for chunk, err := range streamResp {
+		if err != nil {
+			t.Fatalf("stream chunk error: %v", err)
+		}
+		agg.Add(&chunk)
+	}
+	asst, err := agg.Build()
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+
+	imgs := asst.Images()
+	if len(imgs) != 1 {
+		t.Fatalf("expected 1 generated image, got %d", len(imgs))
+	}
+	if !reflect.DeepEqual(imgs[0].Data, generatedBytes) || imgs[0].MIMEType != "image/png" {
+		t.Errorf("unexpected generated image: %+v", imgs[0])
+	}
+	if imgs[0].Extras[ThoughtSignatureKey] != encodeThoughtSignature(sig) {
+		t.Errorf("unexpected ThoughtSignature: %#v", imgs[0].Extras)
+	}
+
+	genCfg, ok := capturedBody["generationConfig"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected generationConfig in request body, got %#v", capturedBody)
+	}
+	if want := []any{"TEXT", "IMAGE"}; !reflect.DeepEqual(genCfg["responseModalities"], want) {
+		t.Errorf("responseModalities = %#v, want %#v", genCfg["responseModalities"], want)
+	}
+	imgCfg, ok := genCfg["imageConfig"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected imageConfig in generationConfig, got %#v", genCfg)
+	}
+	if imgCfg["aspectRatio"] != "16:9" || imgCfg["imageSize"] != "2K" {
+		t.Errorf("unexpected imageConfig: %#v", imgCfg)
+	}
+
+	contents, ok := capturedBody["contents"].([]any)
+	if !ok || len(contents) != 3 {
+		t.Fatalf("expected 3 contents in request body, got %#v", capturedBody["contents"])
+	}
+	modelTurn, _ := contents[1].(map[string]any)
+	if modelTurn["role"] != "model" {
+		t.Errorf("expected role=model for assistant replay turn, got %#v", modelTurn["role"])
+	}
+	parts, _ := modelTurn["parts"].([]any)
+	if len(parts) != 1 {
+		t.Fatalf("expected 1 part in assistant replay turn, got %#v", modelTurn["parts"])
+	}
+	part0, _ := parts[0].(map[string]any)
+	if part0["thoughtSignature"] != priorSig {
+		t.Errorf("expected thoughtSignature=%q in assistant replay part, got %#v", priorSig, part0["thoughtSignature"])
+	}
+	if _, hasInline := part0["inlineData"]; !hasInline {
+		t.Errorf("expected inlineData in assistant replay part, got %#v", part0)
 	}
 }

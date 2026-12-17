@@ -71,6 +71,30 @@ func (s ServiceTier) ExtensionID() string {
 	return "google-genai.service_tier"
 }
 
+const ImageGenerationExtensionID = "google-genai.image_generation"
+
+// ImageGeneration is an extension that configures native multimodal image
+// output on Gemini models (such as gemini-2.5-flash-image and
+// gemini-3.1-flash-image).
+type ImageGeneration struct {
+	// Modalities specifies the requested response modalities (for example,
+	// [profile.ModalityText, profile.ModalityImage] or [profile.ModalityImage]).
+	// When empty, defaults to [profile.ModalityText, profile.ModalityImage].
+	Modalities []profile.Modality
+	// AspectRatio sets the output aspect ratio (for example, "1:1", "16:9", "9:16", "4:3", "3:4").
+	AspectRatio string
+	// ImageSize sets the output resolution (for example, "1K", "2K", "4K").
+	ImageSize string
+	// PersonGeneration controls person generation ("ALLOW_ALL", "ALLOW_ADULT", "ALLOW_NONE").
+	PersonGeneration string
+	// OutputMIMEType sets the generated image MIME type (Vertex AI, e.g. "image/png", "image/jpeg").
+	OutputMIMEType string
+	// OutputCompressionQuality sets JPEG compression quality 0-100 (Vertex AI).
+	OutputCompressionQuality *int32
+}
+
+func (ImageGeneration) ExtensionID() string { return ImageGenerationExtensionID }
+
 // Provider is the Google GenAI backend client that implements [llm.Provider].
 //
 //go:generate loomgen llm-profiles -provider=google -out=profiles.gen.go -pkg=loomgenai

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
+	"github.com/masterkeysrd/loom/profile"
 	"google.golang.org/genai"
 )
 
@@ -188,5 +190,51 @@ func TestGetModel(t *testing.T) {
 
 	if _, err := p.GetModel(context.Background(), "non-existent"); err == nil {
 		t.Fatal("expected error for non-existent model")
+	}
+}
+
+func TestToModelProfile_ImageOutputs(t *testing.T) {
+	p := newTestGenAIProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1beta/models" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"models": []map[string]any{
+				{
+					"name":                       "models/gemini-9-flash-image",
+					"displayName":                "Gemini 9 Flash Image",
+					"inputTokenLimit":            65536,
+					"outputTokenLimit":           32768,
+					"supportedGenerationMethods": []string{"generateContent"},
+				},
+				{
+					"name":                       "models/gemini-9-flash",
+					"displayName":                "Gemini 9 Flash",
+					"inputTokenLimit":            1048576,
+					"outputTokenLimit":           65536,
+					"supportedGenerationMethods": []string{"generateContent"},
+				},
+			},
+		})
+	})
+
+	models, err := p.ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels failed: %v", err)
+	}
+	if len(models) != 2 {
+		t.Fatalf("expected 2 models, got %d", len(models))
+	}
+
+	wantImgOutputs := []profile.Modality{profile.ModalityText, profile.ModalityImage}
+	if !reflect.DeepEqual(models[0].Modalities.Outputs, wantImgOutputs) {
+		t.Errorf("gemini-9-flash-image Outputs = %v, want %v", models[0].Modalities.Outputs, wantImgOutputs)
+	}
+
+	wantTextOutputs := []profile.Modality{profile.ModalityText}
+	if !reflect.DeepEqual(models[1].Modalities.Outputs, wantTextOutputs) {
+		t.Errorf("gemini-9-flash Outputs = %v, want %v", models[1].Modalities.Outputs, wantTextOutputs)
 	}
 }

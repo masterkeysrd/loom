@@ -402,3 +402,37 @@ Use `loomopenai.ImageOptions` with `WithExtension` or `image.Request.Extensions`
 * `ResponseFormat` (`"b64_json"` or `"url"`) and `Style` (`"vivid"` or `"natural"`) for legacy `dall-e-*` models.
 
 Calls automatically record OpenTelemetry client spans decorated with `openai.api.type = "images.generate"` or `"images.edit"`.
+
+## 10. Conversational Audio Output 🔊
+
+For Chat Completions audio-capable models such as `gpt-audio` and `gpt-4o-audio-preview`, configure spoken audio output with `loomopenai.WithAudioOutput(voice, format...)`. Requests carrying `AudioOutput` automatically route to `/v1/chat/completions` (even if the provider defaults to `APIModeResponses`) with `modalities: ["text", "audio"]`.
+
+```go
+model, err := llm.NewModel(provider, "gpt-audio", nil)
+if err != nil {
+    log.Fatal(err)
+}
+
+// Streaming audio on OpenAI Chat Completions requires "pcm16" (the default when format is omitted).
+model = model.WithExtension(loomopenai.WithAudioOutput("coral"))
+
+history := []message.Message{
+    message.NewUserText("Give me a brief spoken summary of Go interfaces."),
+}
+
+resp, err := model.Generate(ctx, history)
+if err != nil {
+    log.Fatal(err)
+}
+
+for _, aud := range resp.Audio() {
+    fmt.Println("Transcript:", aud.Transcript)
+    // aud.Data contains raw PCM16 bytes (aud.MIMEType == "audio/pcm;rate=24000")
+    // aud.ID holds the server-side audio ID (e.g. "audio_...") for multi-turn replay
+    _ = os.WriteFile("reply.pcm", aud.Data, 0o644)
+}
+```
+
+### Multi-Turn Replay (`audio.id`)
+
+When continuing a spoken conversation, append the assistant response (`resp`) back into `history`. Loom sends the assistant turn's `AudioBlock.ID` as `audio: {"id": "<audio_id>"}` on `/v1/chat/completions` so OpenAI can reference the prior spoken turn without re-uploading raw audio bytes (note that OpenAI expires server-side audio IDs at the Unix timestamp stored in `AudioBlock.Extras[loomopenai.AudioExpiresAtKey]`).

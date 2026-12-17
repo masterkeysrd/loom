@@ -2,8 +2,14 @@ package loomopenai
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -12,6 +18,7 @@ import (
 	"github.com/masterkeysrd/loom/profile"
 	"github.com/masterkeysrd/loom/tool"
 	"github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
 )
 
 func TestToAssistantMessageParamToolCallsUseNullContent(t *testing.T) {
@@ -444,6 +451,228 @@ func TestValidateChatProfileAndCapabilities(t *testing.T) {
 		})
 		if !errors.Is(err, profile.ErrUnsupportedModality) {
 			t.Fatalf("expected ErrUnsupportedModality from wire validation, got %v", err)
+		}
+	})
+}
+
+func TestToChatCompletionNewParamsAudioOutput(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) {
+		req := &llm.Request{
+			Model: "gpt-audio",
+			Messages: []message.Message{
+				message.NewUserText("Say hello."),
+			},
+			Extensions: map[string]llm.Extension{
+				AudioOutputExtensionID: AudioOutput{},
+			},
+		}
+
+		params, err := toChatCompletionNewParams(req)
+		if err != nil {
+			t.Fatalf("toChatCompletionNewParams failed: %v", err)
+		}
+		if !reflect.DeepEqual(params.Modalities, []string{"text", "audio"}) {
+			t.Fatalf("Modalities = %v, want [text audio]", params.Modalities)
+		}
+
+		data, err := json.Marshal(params)
+		if err != nil {
+			t.Fatalf("marshal params: %v", err)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(data, &raw); err != nil {
+			t.Fatalf("unmarshal params: %v", err)
+		}
+		audioCfg, ok := raw["audio"].(map[string]any)
+		if !ok {
+			t.Fatalf("expected audio object in JSON, got %#v", raw["audio"])
+		}
+		if audioCfg["voice"] != "alloy" {
+			t.Errorf("voice = %#v, want alloy", audioCfg["voice"])
+		}
+		if audioCfg["format"] != "pcm16" {
+			t.Errorf("format = %#v, want pcm16", audioCfg["format"])
+		}
+	})
+
+	t.Run("explicit_value_and_pointer", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			ext  llm.Extension
+		}{
+			{"value", WithAudioOutput("marin", "wav")},
+			{"pointer", &AudioOutput{Voice: "marin", Format: "wav"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req := &llm.Request{
+					Model: "gpt-4o-audio-preview",
+					Extensions: map[string]llm.Extension{
+						AudioOutputExtensionID: tc.ext,
+					},
+				}
+				params, err := toChatCompletionNewParams(req)
+				if err != nil {
+					t.Fatalf("toChatCompletionNewParams failed: %v", err)
+				}
+				data, err := json.Marshal(params)
+				if err != nil {
+					t.Fatalf("marshal params: %v", err)
+				}
+				var raw map[string]any
+				if err := json.Unmarshal(data, &raw); err != nil {
+					t.Fatalf("unmarshal params: %v", err)
+				}
+				audioCfg := raw["audio"].(map[string]any)
+				if audioCfg["voice"] != "marin" {
+					t.Errorf("voice = %#v, want marin", audioCfg["voice"])
+				}
+				if audioCfg["format"] != "wav" {
+					t.Errorf("format = %#v, want wav", audioCfg["format"])
+				}
+			})
+		}
+	})
+}
+
+func TestChatCompletionsAudioStreamingRoundTrip(t *testing.T) {
+	part1 := base64.StdEncoding.EncodeToString([]byte("PCM1-"))
+	part2 := base64.StdEncoding.EncodeToString([]byte("PCM2"))
+
+	var capturedBody map[string]any
+	sse := fmt.Sprintf(
+		"data: {\"id\":\"chatcmpl_1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"audio\":{\"id\":\"audio_resp_1\",\"transcript\":\"Hello \"}}}]}\n\n"+
+			"data: {\"id\":\"chatcmpl_1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"audio\":{\"data\":%q,\"transcript\":\"world\"}}}]}\n\n"+
+			"data: {\"id\":\"chatcmpl_1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"audio\":{\"data\":%q,\"transcript\":\"!\"}}}]}\n\n"+
+			"data: {\"id\":\"chatcmpl_1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"audio\":{\"expires_at\":1760000000}}}]}\n\n"+
+			"data: [DONE]\n\n",
+		part1, part2,
+	)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatalf("read request body: %v", err)
+		}
+		if err := json.Unmarshal(body, &capturedBody); err != nil {
+			t.Fatalf("unmarshal request body: %v", err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, sse)
+	}))
+	defer server.Close()
+
+	client := openai.NewClient(
+		option.WithBaseURL(server.URL),
+		option.WithUnsafeAllowHTTP(),
+		option.WithAPIKey("test"),
+	)
+	prov := NewProvider(&client, WithAPIMode(APIModeResponses))
+
+	streamResp, err := prov.Stream(t.Context(), &llm.Request{
+		Model: "gpt-audio",
+		Messages: []message.Message{
+			message.NewUserText("Greet me aloud."),
+		},
+		Extensions: map[string]llm.Extension{
+			AudioOutputExtensionID: WithAudioOutput("coral"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("prov.Stream failed: %v", err)
+	}
+
+	agg := message.NewAssistantAggregator()
+	for chunk, err := range streamResp {
+		if err != nil {
+			t.Fatalf("stream chunk error: %v", err)
+		}
+		agg.Add(&chunk)
+	}
+
+	resp, err := agg.Build()
+	if err != nil {
+		t.Fatalf("agg.Build failed: %v", err)
+	}
+
+	// Verify request payload sent modalities and audio config
+	if mods, ok := capturedBody["modalities"].([]any); !ok || len(mods) != 2 || mods[0] != "text" || mods[1] != "audio" {
+		t.Errorf("captured modalities = %#v, want [text audio]", capturedBody["modalities"])
+	}
+	if audioCfg, ok := capturedBody["audio"].(map[string]any); !ok || audioCfg["voice"] != "coral" || audioCfg["format"] != "pcm16" {
+		t.Errorf("captured audio = %#v, want voice=coral format=pcm16", capturedBody["audio"])
+	}
+
+	audios := resp.Audio()
+	if len(audios) != 1 {
+		t.Fatalf("expected 1 coalesced AudioBlock, got %d", len(audios))
+	}
+	aud := audios[0]
+	if aud.ID != "audio_resp_1" {
+		t.Errorf("AudioBlock.ID = %q, want audio_resp_1", aud.ID)
+	}
+	if string(aud.Data) != "PCM1-PCM2" {
+		t.Errorf("AudioBlock.Data = %q, want PCM1-PCM2", string(aud.Data))
+	}
+	if aud.Transcript != "Hello world!" {
+		t.Errorf("AudioBlock.Transcript = %q, want %q", aud.Transcript, "Hello world!")
+	}
+	if aud.MIMEType != "audio/pcm;rate=24000" {
+		t.Errorf("AudioBlock.MIMEType = %q, want %q", aud.MIMEType, "audio/pcm;rate=24000")
+	}
+	if aud.Extras == nil || aud.Extras[AudioExpiresAtKey] != int64(1760000000) {
+		t.Errorf("AudioBlock.Extras[%q] = %#v, want int64(1760000000)", AudioExpiresAtKey, aud.Extras)
+	}
+}
+
+func TestToAssistantMessageParamAudioReplay(t *testing.T) {
+	t.Run("with_provider_audio_id", func(t *testing.T) {
+		msg := &message.Assistant{
+			Content: message.Content{
+				&message.AudioBlock{
+					ID:         "audio_123",
+					Data:       []byte("pcm-bytes"),
+					MIMEType:   "audio/pcm;rate=24000",
+					Transcript: "Hello",
+				},
+			},
+		}
+
+		param, err := toAssistantMessageParam(msg)
+		if err != nil {
+			t.Fatalf("toAssistantMessageParam failed: %v", err)
+		}
+
+		data, err := json.Marshal(param)
+		if err != nil {
+			t.Fatalf("marshal assistant message: %v", err)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(data, &raw); err != nil {
+			t.Fatalf("unmarshal assistant message: %v", err)
+		}
+
+		audioObj, ok := raw["audio"].(map[string]any)
+		if !ok {
+			t.Fatalf("expected audio object in JSON %s", string(data))
+		}
+		if audioObj["id"] != "audio_123" {
+			t.Errorf("audio.id = %#v, want audio_123", audioObj["id"])
+		}
+	})
+
+	t.Run("without_provider_audio_id_rejected", func(t *testing.T) {
+		msg := &message.Assistant{
+			Content: message.Content{
+				&message.AudioBlock{
+					Data:     []byte("pcm-bytes"),
+					MIMEType: "audio/pcm;rate=24000",
+				},
+			},
+		}
+
+		_, err := toAssistantMessageParam(msg)
+		if !errors.Is(err, profile.ErrUnsupportedModality) {
+			t.Fatalf("expected ErrUnsupportedModality, got %v", err)
 		}
 	})
 }

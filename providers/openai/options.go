@@ -20,9 +20,60 @@ const (
 
 	// ResponsesExtensionID is the unique extension ID for ResponsesOptions.
 	ResponsesExtensionID = "openai.responses"
+
+	// AudioOutputExtensionID is the unique extension ID for AudioOutput.
+	AudioOutputExtensionID = "openai.audio_output"
+
+	// AudioExpiresAtKey is the metadata key stored in AudioBlock.Extras for the Unix expiry timestamp.
+	AudioExpiresAtKey = "openai.audio_expires_at"
 )
 
-var _ llm.Extension = (*ResponsesOptions)(nil)
+var (
+	_ llm.Extension = (*ResponsesOptions)(nil)
+	_ llm.Extension = (*AudioOutput)(nil)
+)
+
+// AudioOutput configures audio output on OpenAI Chat Completions audio models
+// (such as gpt-audio and gpt-4o-audio-preview).
+type AudioOutput struct {
+	// Voice selects the spoken voice (e.g. "alloy", "ash", "ballad", "coral",
+	// "echo", "sage", "shimmer", "marin", "cedar"). Defaults to "alloy" when empty.
+	Voice string `json:"voice,omitempty"`
+	// Format selects the output audio format ("pcm16", "wav", "mp3", "flac", "opus", "aac").
+	// OpenAI streaming audio requires "pcm16" (used as default when empty).
+	Format string `json:"format,omitempty"`
+}
+
+// ExtensionID returns the identifier for AudioOutput in llm.Request extensions.
+func (AudioOutput) ExtensionID() string { return AudioOutputExtensionID }
+
+// WithAudioOutput returns an AudioOutput extension configuring voice and optional format.
+func WithAudioOutput(voice string, format ...string) AudioOutput {
+	ao := AudioOutput{Voice: voice}
+	if len(format) > 0 {
+		ao.Format = format[0]
+	}
+	return ao
+}
+
+func extractAudioOutput(req *llm.Request) (AudioOutput, bool) {
+	if req == nil || req.Extensions == nil {
+		return AudioOutput{}, false
+	}
+	ext, ok := req.Extensions[AudioOutputExtensionID]
+	if !ok {
+		return AudioOutput{}, false
+	}
+	switch v := ext.(type) {
+	case AudioOutput:
+		return v, true
+	case *AudioOutput:
+		if v != nil {
+			return *v, true
+		}
+	}
+	return AudioOutput{}, false
+}
 
 // APIMode determines the underlying OpenAI endpoint used for inference.
 type APIMode string

@@ -233,6 +233,10 @@ func (p *Provider) shouldUseResponsesAPI(req *llm.Request) (bool, ResponsesOptio
 		return true, opts
 	}
 
+	if _, hasAudio := extractAudioOutput(req); hasAudio {
+		return false, opts
+	}
+
 	// Feature-based trigger: deferred tools, tool reference blocks, or tool definition blocks require Responses API
 	if p.defaultAPIMode != APIModeChatCompletions && (hasDeferredTools(req) || hasToolReferenceBlock(req) || hasToolDefinitionBlock(req)) {
 		return true, opts
@@ -293,12 +297,17 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 		span.SetAttributes(attribute.String("openai.request.service_tier", string(params.ServiceTier)))
 	}
 
+	audioState := chatAudioStreamState{mimeType: chatAudioFormatToMIMEType("")}
+	if ao, ok := extractAudioOutput(request); ok {
+		audioState.mimeType = chatAudioFormatToMIMEType(ao.Format)
+	}
+
 	return func(yield func(message.AssistantChunk, error) bool) {
 		stream := p.client.Chat.Completions.NewStreaming(ctx, params)
 
 		for stream.Next() {
 			chunk := stream.Current()
-			assistantChunk, err := toAssistantChunk(&chunk)
+			assistantChunk, err := toAssistantChunkWithAudio(&chunk, &audioState)
 			if err != nil {
 				yield(message.AssistantChunk{}, fmt.Errorf("failed to convert assistant chunk: %w", err))
 				return

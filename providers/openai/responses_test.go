@@ -726,6 +726,46 @@ func TestShouldUseResponsesAPI(t *testing.T) {
 	if !use || opts.ImageGeneration == nil || opts.ImageGeneration.Size != "1024x1024" {
 		t.Errorf("expected auto-routing to responses API when *ResponsesOptions has ImageGeneration set")
 	}
+
+	// 15. AudioOutput forces Chat Completions even when defaultAPIMode == APIModeResponses
+	reqAudioOut := &llm.Request{
+		Model: "gpt-audio",
+		Extensions: map[string]llm.Extension{
+			AudioOutputExtensionID: WithAudioOutput("alloy"),
+		},
+	}
+	use, _ = defaultProv.shouldUseResponsesAPI(reqAudioOut)
+	if use {
+		t.Errorf("expected AudioOutput to route to Chat Completions on default provider")
+	}
+	use, _ = responsesProv.shouldUseResponsesAPI(reqAudioOut)
+	if use {
+		t.Errorf("expected AudioOutput to route to Chat Completions even when defaultAPIMode is APIModeResponses")
+	}
+
+	reqAudioOutPtr := &llm.Request{
+		Model: "gpt-4o-audio-preview",
+		Extensions: map[string]llm.Extension{
+			AudioOutputExtensionID: &AudioOutput{Voice: "marin", Format: "wav"},
+		},
+	}
+	use, _ = responsesProv.shouldUseResponsesAPI(reqAudioOutPtr)
+	if use {
+		t.Errorf("expected *AudioOutput to route to Chat Completions even when defaultAPIMode is APIModeResponses")
+	}
+
+	// Explicit ResponsesOptions{Enabled: true} still overrides AudioOutput
+	reqAudioWithResponsesEnabled := &llm.Request{
+		Model: "gpt-audio",
+		Extensions: map[string]llm.Extension{
+			AudioOutputExtensionID: WithAudioOutput("alloy"),
+			ResponsesExtensionID:   ResponsesOptions{Enabled: true},
+		},
+	}
+	use, _ = defaultProv.shouldUseResponsesAPI(reqAudioWithResponsesEnabled)
+	if !use {
+		t.Errorf("expected ResponsesOptions{Enabled: true} to override AudioOutput")
+	}
 }
 
 func TestToResponseNewParamsBasic(t *testing.T) {

@@ -187,6 +187,22 @@ func toChatCompletionNewParams(request *llm.Request) (openai.ChatCompletionNewPa
 		}
 	}
 
+	if ao, ok := extractAudioOutput(request); ok {
+		params.Modalities = []string{"text", "audio"}
+		voice := ao.Voice
+		if voice == "" {
+			voice = "alloy"
+		}
+		format := ao.Format
+		if format == "" {
+			format = "pcm16"
+		}
+		params.Audio = openai.ChatCompletionAudioParam{
+			Voice:  openai.ChatCompletionAudioParamVoiceUnion{OfString: openai.String(voice)},
+			Format: openai.ChatCompletionAudioParamFormat(format),
+		}
+	}
+
 	for _, msg := range request.Messages {
 		switch m := msg.(type) {
 		case *message.System:
@@ -278,6 +294,25 @@ func toChatCompletionNewParams(request *llm.Request) (openai.ChatCompletionNewPa
 	return params, nil
 }
 
+func chatAudioFormatToMIMEType(format string) string {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", "pcm16":
+		return "audio/pcm;rate=24000"
+	case "wav":
+		return "audio/wav"
+	case "mp3":
+		return "audio/mpeg"
+	case "flac":
+		return "audio/flac"
+	case "opus":
+		return "audio/opus"
+	case "aac":
+		return "audio/aac"
+	default:
+		return "audio/" + strings.ToLower(strings.TrimSpace(format))
+	}
+}
+
 func validateNoMediaBlocks(model, roleDesc string, content message.Content) error {
 	for _, block := range content {
 		switch block.(type) {
@@ -299,36 +334,51 @@ func toAssistantMessageParam(m *message.Assistant) (openai.ChatCompletionAssista
 }
 
 func toAssistantMessageParamWithModel(model string, m *message.Assistant) (openai.ChatCompletionAssistantMessageParam, error) {
-	if err := validateNoMediaBlocks(model, "assistant messages", m.Content); err != nil {
-		return openai.ChatCompletionAssistantMessageParam{}, err
+	assistantMsg := openai.ChatCompletionAssistantMessageParam{}
+	var audioID string
+	var toolCalls []openai.ChatCompletionMessageToolCallUnionParam
+
+	for _, block := range m.Content {
+		switch b := block.(type) {
+		case *message.ImageBlock:
+			return openai.ChatCompletionAssistantMessageParam{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityImage, "openai assistant messages do not support image blocks")
+		case *message.AudioBlock:
+			if b == nil || b.ID == "" {
+				return openai.ChatCompletionAssistantMessageParam{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityAudio, "openai assistant messages only support audio blocks with a provider audio ID")
+			}
+			audioID = b.ID
+		case *message.VideoBlock:
+			return openai.ChatCompletionAssistantMessageParam{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityVideo, "openai assistant messages do not support video blocks")
+		case *message.DocumentBlock:
+			return openai.ChatCompletionAssistantMessageParam{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityPDF, "openai assistant messages do not support document blocks")
+		case *message.ToolCall:
+			args := "{}"
+			if len(b.Args) > 0 {
+				if bytes, err := json.Marshal(b.Args); err == nil {
+					args = string(bytes)
+				}
+			}
+			toolCalls = append(toolCalls, openai.ChatCompletionMessageToolCallUnionParam{
+				OfFunction: &openai.ChatCompletionMessageFunctionToolCallParam{
+					ID: b.ID,
+					Function: openai.ChatCompletionMessageFunctionToolCallFunctionParam{
+						Name:      b.Name,
+						Arguments: args,
+					},
+				},
+			})
+		}
 	}
 
 	content := m.Content.Text()
-	assistantMsg := openai.ChatCompletionAssistantMessageParam{}
 	if content != "" {
 		assistantMsg.Content = openai.ChatCompletionAssistantMessageParamContentUnion{
 			OfString: openai.String(content),
 		}
 	}
-
-	var toolCalls []openai.ChatCompletionMessageToolCallUnionParam
-	for _, block := range m.Content {
-		if tc, ok := block.(*message.ToolCall); ok {
-			args := "{}"
-			if len(tc.Args) > 0 {
-				if b, err := json.Marshal(tc.Args); err == nil {
-					args = string(b)
-				}
-			}
-			toolCalls = append(toolCalls, openai.ChatCompletionMessageToolCallUnionParam{
-				OfFunction: &openai.ChatCompletionMessageFunctionToolCallParam{
-					ID: tc.ID,
-					Function: openai.ChatCompletionMessageFunctionToolCallFunctionParam{
-						Name:      tc.Name,
-						Arguments: args,
-					},
-				},
-			})
+	if audioID != "" {
+		assistantMsg.Audio = openai.ChatCompletionAssistantMessageParamAudio{
+			ID: audioID,
 		}
 	}
 	if len(toolCalls) > 0 {
@@ -377,7 +427,19 @@ func ensureValidContent(content string) string {
 	return content
 }
 
+type chatAudioStreamState struct {
+	id       string
+	mimeType string
+}
+
 func toAssistantChunk(chunk *openai.ChatCompletionChunk) (message.AssistantChunk, error) {
+	return toAssistantChunkWithAudio(chunk, &chatAudioStreamState{})
+}
+
+func toAssistantChunkWithAudio(chunk *openai.ChatCompletionChunk, state *chatAudioStreamState) (message.AssistantChunk, error) {
+	if state == nil {
+		state = &chatAudioStreamState{}
+	}
 	res := message.AssistantChunk{}
 	if chunk.ID != "" {
 		res.ID = chunk.ID
@@ -391,6 +453,38 @@ func toAssistantChunk(chunk *openai.ChatCompletionChunk) (message.AssistantChunk
 		if choice.Delta.Content != "" {
 			res.Content = append(res.Content, &message.TextBlock{
 				Text: choice.Delta.Content,
+			})
+		}
+
+		audio := choice.Delta.Audio
+		if audio.ID != "" {
+			state.id = audio.ID
+		}
+		if audio.ID != "" || audio.Data != "" || audio.Transcript != "" || audio.ExpiresAt != 0 {
+			var data []byte
+			if audio.Data != "" {
+				decoded, err := base64.StdEncoding.DecodeString(audio.Data)
+				if err != nil {
+					return message.AssistantChunk{}, fmt.Errorf("failed to decode audio chunk data: %w", err)
+				}
+				data = decoded
+			}
+			mime := state.mimeType
+			if mime == "" {
+				mime = "audio/pcm;rate=24000"
+			}
+			var extras map[string]any
+			if audio.ExpiresAt != 0 {
+				extras = map[string]any{
+					AudioExpiresAtKey: audio.ExpiresAt,
+				}
+			}
+			res.Content = append(res.Content, &message.AudioBlock{
+				ID:         state.id,
+				Data:       data,
+				MIMEType:   mime,
+				Transcript: audio.Transcript,
+				Extras:     extras,
 			})
 		}
 

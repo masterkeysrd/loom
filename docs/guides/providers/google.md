@@ -161,6 +161,65 @@ if err != nil {
 }
 ```
 
+### Dedicated Imagen Generation & Editing
+
+`loomgenai.Provider` also implements the [`image.Provider`](../image.md) interface for Google Imagen models (such as `imagen-4.0-generate-001` and `imagen-3.0-capability-001`) via Vertex AI (`genai.BackendVertexAI` / `genai.BackendEnterprise`). Text-only prompts route to `Models.GenerateImages`, while requests with reference `Images` (and an optional `Mask`) route to `Models.EditImage`. Use `loomgenai.ImagenOptions` to pass Imagen-specific settings such as `Seed`, `GuidanceScale`, `PersonGeneration`, `SafetyFilterLevel`, `EnhancePrompt`, `EditMode`, and `MaskMode`:
+
+```go
+import (
+    "context"
+    "os"
+
+    "github.com/masterkeysrd/loom/image"
+    "github.com/masterkeysrd/loom/message"
+    loomgenai "github.com/masterkeysrd/loom/providers/genai"
+    "google.golang.org/genai"
+)
+
+imgModel, err := image.NewModel(provider, "imagen-4.0-generate-001", &image.ModelConfig{
+    Output: image.OutputConfig{
+        Count:       1,
+        AspectRatio: "16:9",
+        Format:      "png",
+    },
+})
+if err != nil {
+    log.Fatal(err)
+}
+
+resp, err := imgModel.Invoke(ctx, &image.Request{
+    Input: image.Input{
+        Prompt:         "A sunlit ceramic studio",
+        NegativePrompt: "blur, watermark",
+    },
+    Extensions: map[string]image.Extension{
+        loomgenai.ImagenExtensionID: loomgenai.ImagenOptions{
+            PersonGeneration: genai.PersonGenerationDontAllow,
+            EnhancePrompt:    true,
+        },
+    },
+})
+if err != nil {
+    log.Fatal(err)
+}
+_ = os.WriteFile("studio.png", resp.First().Data, 0o644)
+
+// Edit an existing image with a mask using a capability model
+editModel, _ := image.NewModel(provider, "imagen-3.0-capability-001", nil)
+edited, err := editModel.Invoke(ctx, &image.Request{
+    Input: image.Input{
+        Prompt: "Replace the sky with northern lights",
+        Images: []message.ImageBlock{{Data: sourcePNG, MIMEType: "image/png"}},
+        Mask:   &message.ImageBlock{Data: maskPNG, MIMEType: "image/png"},
+    },
+    Extensions: map[string]image.Extension{
+        loomgenai.ImagenExtensionID: loomgenai.ImagenOptions{
+            EditMode: genai.EditModeInpaintInsertion,
+        },
+    },
+})
+```
+
 ## 4. Model Profiles & Live Discovery
 
 Google GenAI models are statically defined with multimodal support, context window sizes, and tiered pricing, and the provider also implements [`llm.ModelLister`](../llm/discovery.md#list-available-models) against the Gemini `models.list` and `models.get` endpoints:

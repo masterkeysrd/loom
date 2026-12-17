@@ -56,6 +56,7 @@ type Annotations struct {
 	Audience     []string
 	LastModified string
 	Priority     float64
+	HasPriority  bool
 }
 
 // Resource represents a specific resource available on the server.
@@ -179,6 +180,10 @@ type Config struct {
 
 	// MaxRetries configures the maximum number of reconnect attempts for HTTP streams.
 	MaxRetries int `json:"max_retries,omitempty"`
+
+	// MaxLineLength bounds the number of bytes buffered while decoding a single
+	// inbound JSON-RPC frame on stdio transports. Zero uses the SDK default (16 MiB).
+	MaxLineLength int `json:"max_line_length,omitempty"`
 
 	// DisableMultiRoundTrip disables automatic SEP-2322 Multi Round-Trip Request
 	// handling (where the client automatically fulfills server InputRequests such
@@ -346,7 +351,8 @@ func (c *Client) getSession(ctx context.Context) (*mcp.ClientSession, error) {
 			}
 		}
 		transport = &mcp.CommandTransport{
-			Command: cmd,
+			Command:       cmd,
+			MaxLineLength: c.config.MaxLineLength,
 		}
 	case "http":
 		var oauthHandler auth.OAuthHandler
@@ -497,6 +503,24 @@ func (c *Client) Info(ctx context.Context) (*ServerInfo, error) {
 	return info, nil
 }
 
+// Discover invokes MCP's server/discover method on the active session to
+// inspect supported protocol versions, capabilities, instructions, and cache
+// hints.
+func (c *Client) Discover(ctx context.Context) (*mcp.DiscoverResult, error) {
+	session, err := c.getSession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return session.Discover(ctx, &mcp.DiscoverParams{})
+}
+
+// ParseURLElicitationRequiredError extracts structured URL elicitation
+// requirements from an MCP JSON-RPC error when the server rejects a request
+// with a URL-elicitation-required code.
+func ParseURLElicitationRequiredError(err error) ([]*mcp.ElicitParams, bool, error) {
+	return mcp.ParseURLElicitationRequiredError(err)
+}
+
 type headerRoundTripper struct {
 	headers map[string]string
 	base    http.RoundTripper
@@ -582,6 +606,7 @@ func mapAnnotations(a *mcp.Annotations) *Annotations {
 		Audience:     audience,
 		LastModified: a.LastModified,
 		Priority:     a.Priority,
+		HasPriority:  a.HasPriority(),
 	}
 }
 

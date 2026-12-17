@@ -39,6 +39,7 @@ httpConfig := mcp.Config{
 | `ProtocolVersion` | `string` | Optional version override (`ProtocolVersion20260728` or `ProtocolVersion20251125`). Defaults to negotiating `2026-07-28`. |
 | `DisableStandaloneSSE` | `bool` | Disables standalone GET SSE streams on HTTP connections (recommended for MCP v2). |
 | `MaxRetries` | `int` | Maximum reconnection attempts for HTTP streams. |
+| `MaxLineLength` | `int` | Maximum inbound JSON-RPC frame size in bytes for `stdio` transports (`0` uses the 16 MiB SDK default). |
 | `DisableMultiRoundTrip`| `bool` | Disables automatic SEP-2322 Multi Round-Trip request elicitation handling. |
 | `Auth` | `AuthProvider` | Dynamic authentication provider (OAuth2, Client Credentials, Enterprise). |
 | `Elicitation` | `ElicitationProvider` | Handler for interactive user input (`Form` and `URL` modes). |
@@ -145,7 +146,7 @@ Loom's MCP implementation centers around the following types:
 Loom includes native support for the MCP v2 specification (`ProtocolVersion20260728`):
 
 ### Stateless `server/discover` Negotiation
-When establishing a connection, Loom negotiates protocol version `2026-07-28` via stateless discovery (`server/discover`). If the server only supports MCP v1, Loom automatically falls back to the legacy stateful `initialize` handshake (`ProtocolVersion20251125`).
+When establishing a connection, Loom negotiates protocol version `2026-07-28` via stateless discovery (`server/discover`). If the server only supports MCP v1, Loom automatically falls back to the legacy stateful `initialize` handshake (`ProtocolVersion20251125`). You can also invoke `client.Discover(ctx)` directly to inspect supported protocol versions, capabilities, instructions, and cache TTL hints.
 
 ### Stateless Subscriptions (`subscriptions/listen`, SEP-2575)
 Under MCP v2, persistent standalone SSE GET streams are replaced by request-scoped streamable HTTP transports and stateless subscription listening via `subscriptions/listen`.
@@ -201,7 +202,7 @@ config := mcp.Config{
 }
 ```
 
-Loom automatically submits the `InputResponse` back to the server and resumes tool execution without breaking agent workflows.
+Loom automatically submits the `InputResponse` back to the server and resumes tool execution without breaking agent workflows. When a server rejects a call with a URL-elicitation-required JSON-RPC error, use `mcp.ParseURLElicitationRequiredError(err)` to extract the structured `*mcp.ElicitParams` payloads.
 
 ## Trace tool calls
 

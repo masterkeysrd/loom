@@ -804,3 +804,54 @@ func TestHTTPTransportBlocksCrossOriginRedirect(t *testing.T) {
 		t.Fatal("expected cross-origin redirect to be rejected by default")
 	}
 }
+
+func TestClientDiscoverAndAnnotationsPriorityAndURLElicitationHelper(t *testing.T) {
+	server := mcp.NewServer(&mcp.Implementation{
+		Name:    "test-discover-server",
+		Version: "1.0.0",
+	}, &mcp.ServerOptions{
+		Instructions: "discover instructions",
+	})
+
+	handler := mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server {
+		return server
+	}, &mcp.StreamableHTTPOptions{Stateless: true})
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	client := NewClient(Config{
+		Transport:     "http",
+		URL:           srv.URL,
+		MaxLineLength: 64 << 10,
+	})
+	defer client.Close()
+
+	disc, err := client.Discover(context.Background())
+	if err != nil {
+		t.Fatalf("client.Discover failed: %v", err)
+	}
+	if disc == nil || len(disc.SupportedVersions) == 0 {
+		t.Fatalf("expected SupportedVersions from Discover, got %+v", disc)
+	}
+	if disc.Instructions != "discover instructions" {
+		t.Errorf("Discover Instructions = %q, want %q", disc.Instructions, "discover instructions")
+	}
+
+	// Explicit 0 priority vs unset priority
+	unsetAnn := mapAnnotations(&mcp.Annotations{LastModified: "2026-12-17"})
+	if unsetAnn.HasPriority {
+		t.Errorf("expected HasPriority=false for unset priority, got true")
+	}
+	zeroSrc := &mcp.Annotations{}
+	zeroSrc.SetPriority(0)
+	zeroAnn := mapAnnotations(zeroSrc)
+	if !zeroAnn.HasPriority || zeroAnn.Priority != 0 {
+		t.Errorf("expected HasPriority=true and Priority=0, got %+v", zeroAnn)
+	}
+
+	// ParseURLElicitationRequiredError returns ok=false for non-elicitation errors
+	elicits, ok, parseErr := ParseURLElicitationRequiredError(fmt.Errorf("plain error"))
+	if ok || parseErr != nil || len(elicits) != 0 {
+		t.Fatalf("expected (nil, false, nil) for non-elicitation error, got (%v, %v, %v)", elicits, ok, parseErr)
+	}
+}

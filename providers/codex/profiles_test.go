@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -53,7 +54,20 @@ func TestProfileCache(t *testing.T) {
 			t.Fatalf("unexpected profile: %+v", known)
 		}
 		unknown, ok := p.GetProfile("new-model")
-		if !ok || unknown.ValidateToolCallCapability("codex", unknown.ID, true) != nil {
+		if !ok {
+			t.Fatal("expected discovered unknown model profile")
+		}
+		if !unknown.Capabilities.Completion || !unknown.Capabilities.ToolCall {
+			t.Fatalf("expected default Completion and ToolCall on catalog miss, got %+v", unknown.Capabilities)
+		}
+		if unknown.Capabilities.Temperature || unknown.Capabilities.Embedding || unknown.Capabilities.Decision {
+			t.Fatalf("expected route-disabled capabilities to remain false, got %+v", unknown.Capabilities)
+		}
+		wantText := []profile.Modality{profile.ModalityText}
+		if !slices.Equal(unknown.Modalities.Inputs, wantText) || !slices.Equal(unknown.Modalities.Outputs, wantText) {
+			t.Fatalf("expected text input/output modalities on catalog miss, got %+v", unknown.Modalities)
+		}
+		if unknown.ValidateToolCallCapability("codex", unknown.ID, true) != nil {
 			t.Fatal("discovery rejected tools on an unknown model")
 		}
 		if len(p.SearchProfiles("Account GPT")) != 1 || requests.Load() != 1 {

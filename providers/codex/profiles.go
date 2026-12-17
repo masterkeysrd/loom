@@ -56,7 +56,13 @@ func (p *Provider) resolve(m accountModel) profile.Profile {
 	if override, ok := p.overrides.Load(m.Slug); ok {
 		return override.(profile.Profile)
 	}
-	prof, _ := openAICatalog.GetProfile(m.Slug)
+	prof, ok := openAICatalog.GetProfile(m.Slug)
+	if !ok {
+		prof.Capabilities.Completion = true
+		prof.Capabilities.ToolCall = true
+		prof.Modalities.Inputs = []profile.Modality{profile.ModalityText}
+		prof.Modalities.Outputs = []profile.Modality{profile.ModalityText}
+	}
 	prof.ID = m.Slug
 	if m.DisplayName != "" {
 		prof.Name = m.DisplayName

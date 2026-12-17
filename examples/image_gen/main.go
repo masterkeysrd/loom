@@ -1,5 +1,6 @@
-// Command image_gen demonstrates conversational image generation and multi-turn
-// editing across Gemini (genai), OpenAI (openai), Antigravity, and Codex.
+// Command image_gen demonstrates both conversational and dedicated image
+// generation and editing across Gemini/Imagen (genai), OpenAI (openai),
+// Antigravity, and Codex.
 package main
 
 import (
@@ -16,6 +17,7 @@ import (
 	"strings"
 
 	loomauth "github.com/masterkeysrd/loom/auth"
+	"github.com/masterkeysrd/loom/image"
 	"github.com/masterkeysrd/loom/llm"
 	"github.com/masterkeysrd/loom/message"
 	"github.com/masterkeysrd/loom/profile"
@@ -28,31 +30,43 @@ import (
 
 func main() {
 	var (
-		providerFlag  string
-		modelFlag     string
-		promptFlag    string
-		inputFlag     string
-		outFlag       string
-		aspectRatio   string
-		imageSize     string
-		imageOnly     bool
-		sizeFlag      string
-		qualityFlag   string
-		partialImages int
-		tokenFile     string
-		prodFlag      bool
+		providerFlag       string
+		modeFlag           string
+		modelFlag          string
+		promptFlag         string
+		negativePromptFlag string
+		inputFlag          string
+		maskFlag           string
+		outFlag            string
+		countFlag          int
+		aspectRatio        string
+		imageSize          string
+		imageOnly          bool
+		sizeFlag           string
+		qualityFlag        string
+		formatFlag         string
+		backgroundFlag     string
+		partialImages      int
+		tokenFile          string
+		prodFlag           bool
 	)
 
 	flag.StringVar(&providerFlag, "provider", "genai", "Provider to use: genai, openai, antigravity, codex")
-	flag.StringVar(&modelFlag, "model", "", "Model ID (defaults per provider: gemini-2.5-flash-image, gpt-5, gemini-3.1-flash-image, or first codex model)")
-	flag.StringVar(&promptFlag, "prompt", "", "One-shot prompt (if omitted, starts interactive REPL for multi-turn editing)")
-	flag.StringVar(&inputFlag, "input", "", "Optional path to a local reference image file to attach on the first turn")
+	flag.StringVar(&modeFlag, "mode", "auto", "Execution mode: auto, chat, or dedicated")
+	flag.StringVar(&modelFlag, "model", "", "Model ID (chat defaults: gemini-2.5-flash-image, gpt-5, gemini-3.1-flash-image, or first codex model; dedicated defaults: gpt-image-2, imagen-4.0-generate-001)")
+	flag.StringVar(&promptFlag, "prompt", "", "One-shot prompt (if omitted, starts interactive REPL)")
+	flag.StringVar(&negativePromptFlag, "negative-prompt", "", "Negative prompt for dedicated mode (e.g. Imagen)")
+	flag.StringVar(&inputFlag, "input", "", "Optional path to a local reference image file")
+	flag.StringVar(&maskFlag, "mask", "", "Optional path to a local PNG mask image for inpainting in dedicated mode")
 	flag.StringVar(&outFlag, "out", "./out", "Output directory for generated images")
-	flag.StringVar(&aspectRatio, "aspect-ratio", "", "Gemini/Antigravity output aspect ratio (e.g. 1:1, 16:9)")
+	flag.IntVar(&countFlag, "count", 0, "Number of images to generate in dedicated mode (0 = provider default)")
+	flag.StringVar(&aspectRatio, "aspect-ratio", "", "Output aspect ratio (e.g. 1:1, 16:9)")
 	flag.StringVar(&imageSize, "image-size", "", "Gemini/Antigravity output image size (e.g. 1K, 2K, 4K)")
 	flag.BoolVar(&imageOnly, "image-only", false, "Gemini/Antigravity: request image-only response modality")
-	flag.StringVar(&sizeFlag, "size", "", "OpenAI/Codex output image size (e.g. 1024x1024, 1536x1024)")
+	flag.StringVar(&sizeFlag, "size", "", "Output image size (e.g. 1024x1024, 1536x1024, or 1K/2K)")
 	flag.StringVar(&qualityFlag, "quality", "", "OpenAI/Codex output quality (low, medium, high, auto)")
+	flag.StringVar(&formatFlag, "format", "", "Dedicated mode output format (png, jpeg, webp)")
+	flag.StringVar(&backgroundFlag, "background", "", "Dedicated mode output background (transparent, opaque, auto)")
 	flag.IntVar(&partialImages, "partial-images", 0, "OpenAI/Codex number of partial streaming previews (0-3)")
 	flag.StringVar(&tokenFile, "token-file", "", "Antigravity OAuth token cache path (defaults to ~/.config/loom/antigravity_token.json)")
 	flag.BoolVar(&prodFlag, "prod", false, "Antigravity: use production endpoint instead of daily canary")
@@ -65,25 +79,32 @@ func main() {
 		}
 	})
 
+	providerName := strings.ToLower(strings.TrimSpace(providerFlag))
+	resolvedMode, err := resolveMode(strings.ToLower(strings.TrimSpace(modeFlag)), providerName, modelFlag)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	model, resolvedName, err := buildModel(ctx, options{
-		provider:         strings.ToLower(strings.TrimSpace(providerFlag)),
-		model:            modelFlag,
+	opts := options{
+		provider:         providerName,
+		model:            strings.TrimSpace(modelFlag),
+		negativePrompt:   strings.TrimSpace(negativePromptFlag),
+		count:            countFlag,
 		aspectRatio:      aspectRatio,
 		imageSize:        imageSize,
 		imageOnly:        imageOnly,
 		size:             sizeFlag,
 		quality:          qualityFlag,
+		format:           formatFlag,
+		background:       backgroundFlag,
 		partialImages:    partialImages,
 		partialImagesSet: partialImagesSet,
 		tokenFile:        tokenFile,
 		prod:             prodFlag,
-	})
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
 	}
 
 	var inputImg *message.ImageBlock
@@ -95,6 +116,79 @@ func main() {
 		}
 		inputImg = img
 		fmt.Printf("[Attached reference image: %s (%s, %d bytes)]\n", inputFlag, img.MIMEType, len(img.Data))
+	}
+
+	if resolvedMode == "dedicated" {
+		var maskImg *message.ImageBlock
+		if maskFlag != "" {
+			if inputImg == nil {
+				fmt.Fprintln(os.Stderr, "-mask requires -input to provide a source image")
+				os.Exit(1)
+			}
+			mask, err := loadInputImage(maskFlag)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Failed to load -mask image %q: %v\n", maskFlag, err)
+				os.Exit(1)
+			}
+			maskImg = mask
+			fmt.Printf("[Attached inpainting mask: %s (%s, %d bytes)]\n", maskFlag, mask.MIMEType, len(mask.Data))
+		}
+
+		imgModel, resolvedName, err := buildImageModel(ctx, opts)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+
+		var imageCounter int
+		runDedicatedTurn := func(text string) error {
+			in := image.Input{
+				Prompt:         text,
+				NegativePrompt: opts.negativePrompt,
+				Mask:           maskImg,
+			}
+			if inputImg != nil {
+				in.Images = []message.ImageBlock{*inputImg}
+			}
+
+			resp, err := imgModel.Invoke(ctx, &image.Request{Input: in})
+			if err != nil {
+				return err
+			}
+			saveGeneratedImages(outFlag, &imageCounter, resp)
+			if resp != nil && resp.Metrics != nil {
+				if resp.Metrics.Priced {
+					fmt.Printf("\033[90m[Tokens: In=%d, Out=%d, Total=%d | Est. Cost: %s]\033[0m\n",
+						resp.Metrics.Tokens.Input, resp.Metrics.Tokens.Output, resp.Metrics.TotalTokens, resp.Metrics.TotalCost)
+				} else {
+					fmt.Printf("\033[90m[Tokens: In=%d, Out=%d, Total=%d]\033[0m\n",
+						resp.Metrics.Tokens.Input, resp.Metrics.Tokens.Output, resp.Metrics.TotalTokens)
+				}
+			}
+			return nil
+		}
+
+		if promptFlag != "" {
+			if err := runDedicatedTurn(promptFlag); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		}
+
+		fmt.Printf("=== Dedicated Image Generation REPL (%s / %s, type 'exit' to quit) ===\n", providerName, resolvedName)
+		runREPL(runDedicatedTurn)
+		return
+	}
+
+	if maskFlag != "" {
+		fmt.Fprintln(os.Stderr, "[Note: -mask is only used in dedicated mode and will be ignored in chat mode]")
+	}
+
+	model, resolvedName, err := buildModel(ctx, opts)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 
 	var (
@@ -132,6 +226,10 @@ func main() {
 	}
 
 	fmt.Printf("=== Image Generation REPL (%s / %s, type 'exit' to quit) ===\n", providerFlag, resolvedName)
+	runREPL(runTurn)
+}
+
+func runREPL(onPrompt func(string) error) {
 	scanner := bufio.NewScanner(os.Stdin)
 	for {
 		fmt.Print("\n> ")
@@ -145,7 +243,7 @@ func main() {
 		if strings.EqualFold(line, "exit") || strings.EqualFold(line, "quit") {
 			break
 		}
-		if err := runTurn(line); err != nil {
+		if err := onPrompt(line); err != nil {
 			fmt.Printf("Error: %v\n", err)
 		}
 	}
@@ -155,18 +253,90 @@ func main() {
 	}
 }
 
+func resolveMode(mode, provider, model string) (string, error) {
+	switch mode {
+	case "chat", "dedicated":
+		return mode, nil
+	case "auto", "":
+		if provider == "openai" || provider == "genai" {
+			m := strings.ToLower(strings.TrimSpace(model))
+			if strings.HasPrefix(m, "gpt-image") || strings.HasPrefix(m, "dall-e") || strings.HasPrefix(m, "imagen") {
+				return "dedicated", nil
+			}
+		}
+		return "chat", nil
+	default:
+		return "", fmt.Errorf("unsupported -mode %q (expected auto, chat, or dedicated)", mode)
+	}
+}
+
 type options struct {
 	provider         string
 	model            string
+	negativePrompt   string
+	count            int
 	aspectRatio      string
 	imageSize        string
 	imageOnly        bool
 	size             string
 	quality          string
+	format           string
+	background       string
 	partialImages    int
 	partialImagesSet bool
 	tokenFile        string
 	prod             bool
+}
+
+func buildImageModel(ctx context.Context, opts options) (*image.Model, string, error) {
+	size := opts.size
+	if size == "" && opts.provider == "genai" {
+		size = opts.imageSize
+	}
+
+	outputCfg := image.OutputConfig{
+		Count:       opts.count,
+		Size:        size,
+		AspectRatio: opts.aspectRatio,
+		Quality:     opts.quality,
+		Format:      opts.format,
+		Background:  opts.background,
+	}
+
+	switch opts.provider {
+	case "openai":
+		p, err := loomopenai.NewDefaultProvider()
+		if err != nil {
+			return nil, "", fmt.Errorf("init openai provider: %w", err)
+		}
+		modelID := opts.model
+		if modelID == "" {
+			modelID = "gpt-image-2"
+		}
+		m, err := image.NewModel(p, modelID, &image.ModelConfig{Output: outputCfg})
+		if err != nil {
+			return nil, "", err
+		}
+		return m, modelID, nil
+
+	case "genai":
+		p, err := loomgenai.NewDefaultProvider(ctx)
+		if err != nil {
+			return nil, "", fmt.Errorf("init genai provider: %w", err)
+		}
+		modelID := opts.model
+		if modelID == "" {
+			modelID = "imagen-4.0-generate-001"
+		}
+		m, err := image.NewModel(p, modelID, &image.ModelConfig{Output: outputCfg})
+		if err != nil {
+			return nil, "", err
+		}
+		return m, modelID, nil
+
+	default:
+		return nil, "", fmt.Errorf("dedicated mode only supports -provider openai or genai (got %q)", opts.provider)
+	}
 }
 
 func buildModel(ctx context.Context, opts options) (*llm.Model, string, error) {
@@ -534,6 +704,46 @@ func saveImages(dir string, counter *int, resp *message.Assistant) {
 			if rp, ok := out["revised_prompt"].(string); ok && rp != "" {
 				fmt.Printf("[Revised prompt: %s]\n", rp)
 			}
+		}
+	}
+}
+
+func saveGeneratedImages(dir string, counter *int, resp *image.Response) {
+	if resp == nil || len(resp.Images) == 0 {
+		return
+	}
+	if dir == "" {
+		dir = "./out"
+	}
+	for _, img := range resp.Images {
+		if len(img.Data) > 0 {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				fmt.Printf("\n[Failed to create image directory %s: %v]\n", dir, err)
+				continue
+			}
+			mime := img.MIMEType
+			if mime == "" {
+				mime = http.DetectContentType(img.Data)
+			}
+			*counter++
+			outPath := filepath.Join(dir, fmt.Sprintf("image_%03d%s", *counter, extFromMIME(mime)))
+			if err := os.WriteFile(outPath, img.Data, 0o644); err != nil {
+				fmt.Printf("\n[Failed to save image %s: %v]\n", outPath, err)
+				continue
+			}
+			fmt.Printf("\n[Saved image: %s (%s, %d bytes)]\n", outPath, mime, len(img.Data))
+		} else if img.URL != "" {
+			mime := img.MIMEType
+			if mime == "" {
+				mime = "unknown"
+			}
+			fmt.Printf("\n[Generated image URL: %s (%s)]\n", img.URL, mime)
+		}
+		if img.RevisedPrompt != "" {
+			fmt.Printf("[Revised prompt: %s]\n", img.RevisedPrompt)
+		}
+		if reason, ok := img.Metadata["rai_filtered_reason"].(string); ok && reason != "" {
+			fmt.Printf("[Filtered: %s]\n", reason)
 		}
 	}
 }

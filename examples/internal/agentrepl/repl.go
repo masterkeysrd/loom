@@ -38,8 +38,8 @@ type Options struct {
 	SystemPrompt string
 	Prompt       string // When non-empty, executes one turn and exits; otherwise starts an interactive REPL.
 	Tools        []*tool.Tool
-	SkipBind     bool   // Skip model.BindTools(Tools...) if caller already bound tools before Run.
-	Stream       bool   // Stream thinking and text deltas live using model.Stream instead of model.Invoke.
+	SkipBind     bool // Skip model.BindTools(Tools...) if caller already bound tools before Run.
+	Stream       bool // Stream thinking and text deltas live using model.Stream instead of model.Invoke.
 	GraphName    string
 	ImageDir     string // Optional directory for saving generated assistant images (defaults to "./out" when an image is saved).
 

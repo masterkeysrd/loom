@@ -1,7 +1,9 @@
 package loomcodex
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -308,14 +310,144 @@ func TestModelsAndUnsupportedTools(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "tool_search") {
 		t.Fatalf("expected unsupported tool error, got %v", err)
 	}
-	_, err = p.Stream(t.Context(), &llm.Request{
-		Model: "x",
-		Messages: []message.Message{
-			&message.Assistant{Content: message.Content{&message.ServerToolCall{ID: "srv_1", Name: "tool_search"}}},
-		},
-	})
-	if err == nil || !strings.Contains(err.Error(), "tool_search") {
-		t.Fatalf("expected unsupported server tool_search history error, got %v", err)
+	for _, tc := range []struct {
+		name  string
+		block message.Block
+	}{
+		{name: "call_tool_search", block: &message.ServerToolCall{ID: "srv_1", Name: "tool_search"}},
+		{name: "call_empty_name", block: &message.ServerToolCall{ID: "srv_2", Name: ""}},
+		{name: "result_tool_search", block: &message.ServerToolResult{ToolCallID: "srv_1", Name: "tool_search"}},
+		{name: "result_empty_name", block: &message.ServerToolResult{ToolCallID: "srv_2", Name: ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := p.Stream(t.Context(), &llm.Request{
+				Model: "x",
+				Messages: []message.Message{
+					&message.Assistant{Content: message.Content{tc.block}},
+				},
+			})
+			if err == nil || !strings.Contains(err.Error(), "tool_search") {
+				t.Fatalf("expected unsupported server tool history error, got %v", err)
+			}
+		})
+	}
+}
+
+func TestImageGenerationAndReplay(t *testing.T) {
+	finalPNG := []byte("\x89PNG\r\n\x1a\ncodex-generated-image")
+	encodedPNG := base64.StdEncoding.EncodeToString(finalPNG)
+
+	var mu sync.Mutex
+	var requests []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode request: %v", err)
+			return
+		}
+		mu.Lock()
+		requests = append(requests, payload)
+		turn := len(requests)
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeEvent(w, `{"type":"response.created","response":{"id":"resp_img_turn"}}`)
+		if turn == 1 {
+			writeEvent(w, `{"type":"response.output_item.added","output_index":0,"item":{"id":"ig_1","type":"image_generation_call","status":"in_progress"}}`)
+			writeEvent(w, fmt.Sprintf(`{"type":"response.output_item.done","output_index":0,"item":{"id":"ig_1","type":"image_generation_call","status":"completed","action":"generate","background":"opaque","output_format":"png","quality":"high","size":"1024x1024","revised_prompt":"A red circle on white","result":%q}}`, encodedPNG))
+			writeEvent(w, `{"type":"response.output_text.delta","output_index":1,"item_id":"msg_1","content_index":0,"delta":"Here is your image."}`)
+		} else {
+			writeEvent(w, `{"type":"response.output_text.delta","output_index":0,"item_id":"msg_2","content_index":0,"delta":"Updated it."}`)
+		}
+		writeEvent(w, `{"type":"response.completed","response":{"id":"resp_img_turn"}}`)
+	}))
+	defer server.Close()
+
+	provider, err := NewProvider(auth.StaticTokenSource("token"), server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.baseURL = server.URL
+
+	model, err := llm.NewModel(provider, "gpt-6.2-sol", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model = model.WithExtension(loomopenai.WithImageGeneration(loomopenai.ImageGenerationConfig{
+		Quality: "high",
+		Size:    "1024x1024",
+	}))
+
+	history := message.MessageList{
+		message.NewUserText("Draw a red circle."),
+	}
+	turn1, err := model.Invoke(t.Context(), history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !turn1.Done {
+		t.Fatal("missing completed turn 1 response")
+	}
+	calls := turn1.ServerToolCalls()
+	if len(calls) != 1 || calls[0].ID != "ig_1" || calls[0].Name != "image_generation" {
+		t.Fatalf("unexpected ServerToolCalls: %#v", calls)
+	}
+	results := turn1.ServerToolResults()
+	if len(results) != 1 || results[0].ToolCallID != "ig_1" || results[0].Name != "image_generation" {
+		t.Fatalf("unexpected ServerToolResults: %#v", results)
+	}
+	imgs := turn1.Images()
+	if len(imgs) != 1 || !bytes.Equal(imgs[0].Data, finalPNG) {
+		t.Fatalf("unexpected turn1.Images(): %#v", imgs)
+	}
+
+	history = append(history, turn1, message.NewUserText("Make it blue."))
+	turn2, err := model.Invoke(t.Context(), history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !turn2.Done || turn2.Content.Text() != "Updated it." {
+		t.Fatalf("unexpected turn 2 response: %#v", turn2)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requests) != 2 {
+		t.Fatalf("got %d requests, want 2", len(requests))
+	}
+	for i, req := range requests {
+		tools, ok := req["tools"].([]any)
+		if !ok || len(tools) != 1 {
+			t.Fatalf("request %d tools = %#v, want 1 hosted tool", i, req["tools"])
+		}
+		igTool, ok := tools[0].(map[string]any)
+		if !ok || igTool["type"] != "image_generation" {
+			t.Fatalf("request %d tool[0] = %#v, want type image_generation", i, tools[0])
+		}
+	}
+
+	turn2Input, ok := requests[1]["input"].([]any)
+	if !ok {
+		t.Fatalf("turn 2 input = %#v, want slice", requests[1]["input"])
+	}
+	var foundIGCall map[string]any
+	for _, rawItem := range turn2Input {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			continue
+		}
+		if item["type"] == "tool_search_call" || item["type"] == "tool_search_output" {
+			t.Fatalf("turn 2 input unexpectedly contained tool_search item: %#v", item)
+		}
+		if item["type"] == "image_generation_call" {
+			foundIGCall = item
+		}
+	}
+	if foundIGCall == nil {
+		t.Fatalf("turn 2 input missing image_generation_call: %#v", turn2Input)
+	}
+	if foundIGCall["id"] != "ig_1" || foundIGCall["result"] != encodedPNG || foundIGCall["status"] != "completed" {
+		t.Fatalf("unexpected replayed image_generation_call: %#v", foundIGCall)
 	}
 }
 

@@ -98,11 +98,17 @@ func (p *Provider) Stream(ctx context.Context, req *llm.Request) (llm.StreamResp
 	}
 	for _, msg := range req.Messages {
 		for _, block := range msg.GetContent() {
-			switch block.(type) {
+			switch b := block.(type) {
 			case *message.AudioBlock, *message.VideoBlock:
 				return nil, errors.New("codex: direct ChatGPT plan usage does not support audio or video input")
-			case *message.ServerToolCall, *message.ServerToolResult:
-				return nil, errors.New("codex: direct ChatGPT plan usage does not support tool_search history")
+			case *message.ServerToolCall:
+				if b.Name != "image_generation" {
+					return nil, errors.New("codex: direct ChatGPT plan usage does not support tool_search history")
+				}
+			case *message.ServerToolResult:
+				if b.Name != "image_generation" {
+					return nil, errors.New("codex: direct ChatGPT plan usage does not support tool_search history")
+				}
 			}
 		}
 	}

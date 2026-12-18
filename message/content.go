@@ -187,10 +187,14 @@ func (b *TextBlock) isBlock() {}
 
 // ImageBlock carries image data or a URL to an image.
 type ImageBlock struct {
-	Data     []byte         `json:"data,omitempty"`
-	MIMEType string         `json:"mime_type,omitempty"`
-	URL      string         `json:"url,omitempty"`
-	Extras   map[string]any `json:"extras,omitempty"`
+	Data     []byte `json:"data,omitempty"`
+	MIMEType string `json:"mime_type,omitempty"`
+	URL      string `json:"url,omitempty"`
+	// FileID references an image already uploaded to the provider (for example
+	// an OpenAI Files API ID). IDs are issued by one provider and are only
+	// valid for that provider.
+	FileID string         `json:"file_id,omitempty"`
+	Extras map[string]any `json:"extras,omitempty"`
 }
 
 // Kind returns [BlockKindImage], identifying this block in serialised content.
@@ -202,10 +206,14 @@ func (b *ImageBlock) isBlock() {}
 
 // AudioBlock carries audio data or a URL to an audio file.
 type AudioBlock struct {
-	ID         string         `json:"id,omitempty"`
-	Data       []byte         `json:"data,omitempty"`
-	MIMEType   string         `json:"mime_type,omitempty"`
-	URL        string         `json:"url,omitempty"`
+	ID       string `json:"id,omitempty"`
+	Data     []byte `json:"data,omitempty"`
+	MIMEType string `json:"mime_type,omitempty"`
+	URL      string `json:"url,omitempty"`
+	// FileID references audio already uploaded to the provider (for example an
+	// OpenAI Files API ID). IDs are issued by one provider and are only valid
+	// for that provider.
+	FileID     string         `json:"file_id,omitempty"`
 	Transcript string         `json:"transcript,omitempty"`
 	Extras     map[string]any `json:"extras,omitempty"`
 }
@@ -219,10 +227,14 @@ func (b *AudioBlock) isBlock() {}
 
 // VideoBlock carries video data or a URL to a video file.
 type VideoBlock struct {
-	Data     []byte         `json:"data,omitempty"`
-	MIMEType string         `json:"mime_type,omitempty"`
-	URL      string         `json:"url,omitempty"`
-	Extras   map[string]any `json:"extras,omitempty"`
+	Data     []byte `json:"data,omitempty"`
+	MIMEType string `json:"mime_type,omitempty"`
+	URL      string `json:"url,omitempty"`
+	// FileID references a video already uploaded to the provider (for example
+	// an OpenAI Files API ID). IDs are issued by one provider and are only
+	// valid for that provider.
+	FileID string         `json:"file_id,omitempty"`
+	Extras map[string]any `json:"extras,omitempty"`
 }
 
 // Kind returns [BlockKindVideo], identifying this block in serialised content.
@@ -234,10 +246,14 @@ func (b *VideoBlock) isBlock() {}
 
 // DocumentBlock carries document data (like PDF) or a URL to a document.
 type DocumentBlock struct {
-	Data     []byte         `json:"data,omitempty"`
-	MIMEType string         `json:"mime_type,omitempty"`
-	URL      string         `json:"url,omitempty"`
-	Extras   map[string]any `json:"extras,omitempty"`
+	Data     []byte `json:"data,omitempty"`
+	MIMEType string `json:"mime_type,omitempty"`
+	URL      string `json:"url,omitempty"`
+	// FileID references a document already uploaded to the provider (for
+	// example an OpenAI Files API ID). IDs are issued by one provider and are
+	// only valid for that provider.
+	FileID string         `json:"file_id,omitempty"`
+	Extras map[string]any `json:"extras,omitempty"`
 }
 
 // Kind returns [BlockKindDocument], identifying this block in serialised content.

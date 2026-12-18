@@ -84,24 +84,32 @@ func formatMessagesWithPrefix(messages MessageList, rolePrefixes map[Role]string
 			case *ImageBlock:
 				if b.URL != "" {
 					fmt.Fprintf(&sb, "[Image: %s]", b.URL)
+				} else if b.FileID != "" && len(b.Data) == 0 {
+					fmt.Fprintf(&sb, "[Image: file %s]", b.FileID)
 				} else {
 					fmt.Fprintf(&sb, "[Image: %s (%d bytes)]", b.MIMEType, len(b.Data))
 				}
 			case *AudioBlock:
 				if b.URL != "" {
 					fmt.Fprintf(&sb, "[Audio: %s]", b.URL)
+				} else if b.FileID != "" && len(b.Data) == 0 {
+					fmt.Fprintf(&sb, "[Audio: file %s]", b.FileID)
 				} else {
 					fmt.Fprintf(&sb, "[Audio: %s (%d bytes)]", b.MIMEType, len(b.Data))
 				}
 			case *VideoBlock:
 				if b.URL != "" {
 					fmt.Fprintf(&sb, "[Video: %s]", b.URL)
+				} else if b.FileID != "" && len(b.Data) == 0 {
+					fmt.Fprintf(&sb, "[Video: file %s]", b.FileID)
 				} else {
 					fmt.Fprintf(&sb, "[Video: %s (%d bytes)]", b.MIMEType, len(b.Data))
 				}
 			case *DocumentBlock:
 				if b.URL != "" {
 					fmt.Fprintf(&sb, "[Document: %s]", b.URL)
+				} else if b.FileID != "" && len(b.Data) == 0 {
+					fmt.Fprintf(&sb, "[Document: file %s]", b.FileID)
 				} else {
 					fmt.Fprintf(&sb, "[Document: %s (%d bytes)]", b.MIMEType, len(b.Data))
 				}
@@ -168,24 +176,32 @@ func formatContentAsXML(sb *strings.Builder, content Content) {
 		case *ImageBlock:
 			if b.URL != "" {
 				fmt.Fprintf(sb, "<image url=\"%s\" mime_type=\"%s\" />", html.EscapeString(b.URL), html.EscapeString(b.MIMEType))
+			} else if b.FileID != "" && len(b.Data) == 0 {
+				fmt.Fprintf(sb, "<image file_id=\"%s\" mime_type=\"%s\" />", html.EscapeString(b.FileID), html.EscapeString(b.MIMEType))
 			} else {
 				fmt.Fprintf(sb, "<image mime_type=\"%s\" data_length=\"%d\" />", html.EscapeString(b.MIMEType), len(b.Data))
 			}
 		case *AudioBlock:
 			if b.URL != "" {
 				fmt.Fprintf(sb, "<audio url=\"%s\" mime_type=\"%s\" />", html.EscapeString(b.URL), html.EscapeString(b.MIMEType))
+			} else if b.FileID != "" && len(b.Data) == 0 {
+				fmt.Fprintf(sb, "<audio file_id=\"%s\" mime_type=\"%s\" />", html.EscapeString(b.FileID), html.EscapeString(b.MIMEType))
 			} else {
 				fmt.Fprintf(sb, "<audio mime_type=\"%s\" data_length=\"%d\" />", html.EscapeString(b.MIMEType), len(b.Data))
 			}
 		case *VideoBlock:
 			if b.URL != "" {
 				fmt.Fprintf(sb, "<video url=\"%s\" mime_type=\"%s\" />", html.EscapeString(b.URL), html.EscapeString(b.MIMEType))
+			} else if b.FileID != "" && len(b.Data) == 0 {
+				fmt.Fprintf(sb, "<video file_id=\"%s\" mime_type=\"%s\" />", html.EscapeString(b.FileID), html.EscapeString(b.MIMEType))
 			} else {
 				fmt.Fprintf(sb, "<video mime_type=\"%s\" data_length=\"%d\" />", html.EscapeString(b.MIMEType), len(b.Data))
 			}
 		case *DocumentBlock:
 			if b.URL != "" {
 				fmt.Fprintf(sb, "<document url=\"%s\" mime_type=\"%s\" />", html.EscapeString(b.URL), html.EscapeString(b.MIMEType))
+			} else if b.FileID != "" && len(b.Data) == 0 {
+				fmt.Fprintf(sb, "<document file_id=\"%s\" mime_type=\"%s\" />", html.EscapeString(b.FileID), html.EscapeString(b.MIMEType))
 			} else {
 				fmt.Fprintf(sb, "<document mime_type=\"%s\" data_length=\"%d\" />", html.EscapeString(b.MIMEType), len(b.Data))
 			}

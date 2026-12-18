@@ -51,6 +51,7 @@ func CloneBlock(block Block) Block {
 			Data:     slices.Clone(current.Data),
 			MIMEType: current.MIMEType,
 			URL:      current.URL,
+			FileID:   current.FileID,
 			Extras:   maps.Clone(current.Extras),
 		}
 	case *AudioBlock:
@@ -59,6 +60,7 @@ func CloneBlock(block Block) Block {
 			Data:       slices.Clone(current.Data),
 			MIMEType:   current.MIMEType,
 			URL:        current.URL,
+			FileID:     current.FileID,
 			Transcript: current.Transcript,
 			Extras:     maps.Clone(current.Extras),
 		}
@@ -67,6 +69,7 @@ func CloneBlock(block Block) Block {
 			Data:     slices.Clone(current.Data),
 			MIMEType: current.MIMEType,
 			URL:      current.URL,
+			FileID:   current.FileID,
 			Extras:   maps.Clone(current.Extras),
 		}
 	case *DocumentBlock:
@@ -74,6 +77,7 @@ func CloneBlock(block Block) Block {
 			Data:     slices.Clone(current.Data),
 			MIMEType: current.MIMEType,
 			URL:      current.URL,
+			FileID:   current.FileID,
 			Extras:   maps.Clone(current.Extras),
 		}
 	case *ToolCall:

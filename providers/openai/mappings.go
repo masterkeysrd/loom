@@ -27,6 +27,9 @@ func toUserMessageParamWithModel(model string, m *message.User) (openai.ChatComp
 				parts = append(parts, openai.TextContentPart(b.Text))
 			}
 		case *message.ImageBlock:
+			if b != nil && b.FileID != "" && b.URL == "" && len(b.Data) == 0 {
+				return openai.ChatCompletionMessageParamUnion{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityImage, "openai chat completions API does not support image file IDs; use the Responses API")
+			}
 			if b == nil || (b.URL == "" && len(b.Data) == 0) {
 				return openai.ChatCompletionMessageParamUnion{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityImage, "image block is empty: missing both data and url")
 			}
@@ -42,6 +45,9 @@ func toUserMessageParamWithModel(model string, m *message.User) (openai.ChatComp
 				URL: url,
 			}))
 		case *message.AudioBlock:
+			if b != nil && b.FileID != "" && b.URL == "" && len(b.Data) == 0 {
+				return openai.ChatCompletionMessageParamUnion{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityAudio, "openai chat completions API does not support audio file IDs; use the Responses API")
+			}
 			if b == nil || (b.URL == "" && len(b.Data) == 0) {
 				return openai.ChatCompletionMessageParamUnion{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityAudio, "audio block is empty: missing both data and url")
 			}
@@ -59,11 +65,13 @@ func toUserMessageParamWithModel(model string, m *message.User) (openai.ChatComp
 		case *message.VideoBlock:
 			return openai.ChatCompletionMessageParamUnion{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityVideo, "openai chat completions API does not support video inputs")
 		case *message.DocumentBlock:
-			if b == nil || (b.URL == "" && len(b.Data) == 0) {
-				return openai.ChatCompletionMessageParamUnion{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityPDF, "document block is empty: missing both data and url")
+			if b == nil || (b.URL == "" && len(b.Data) == 0 && b.FileID == "") {
+				return openai.ChatCompletionMessageParamUnion{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityPDF, "document block is empty: missing data, url and file id")
 			}
 			fileParam := openai.ChatCompletionContentPartFileFileParam{}
-			if b.URL != "" {
+			if b.FileID != "" {
+				fileParam.FileID = openai.String(b.FileID)
+			} else if b.URL != "" {
 				fileParam.FileID = openai.String(b.URL)
 			}
 			if len(b.Data) > 0 {

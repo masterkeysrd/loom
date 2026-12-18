@@ -699,6 +699,8 @@ func EncodeResponsesRequest(request *llm.Request, opts ResponsesOptions, systemR
 
 	// 3. Convert remaining messages to input items
 	var inputItems []responses.ResponseInputItemUnionParam
+	mediaUsers := map[int]responses.ResponseMediaUserMessageParam{}
+	hasVideo := false
 	for _, msg := range convMessages {
 		switch m := msg.(type) {
 		case *message.System:
@@ -731,7 +733,15 @@ func EncodeResponsesRequest(request *llm.Request, opts ResponsesOptions, systemR
 					hasUserContent = true
 				}
 			}
-			if hasUserContent || (len(refNames) == 0 && len(inlineDefs) == 0) {
+			if userNeedsMediaList(m) {
+				mediaMsg, err := toResponseMediaUserMessage(request.Model, m)
+				if err != nil {
+					return responses.ResponseNewParams{}, err
+				}
+				hasVideo = hasVideo || userHasVideo(m)
+				mediaUsers[len(inputItems)] = mediaMsg
+				inputItems = append(inputItems, responses.ResponseInputItemUnionParam{})
+			} else if hasUserContent || (len(refNames) == 0 && len(inlineDefs) == 0) {
 				userItem, err := toResponseUserInputItemWithModel(request.Model, m)
 				if err != nil {
 					return responses.ResponseNewParams{}, err
@@ -921,7 +931,11 @@ func EncodeResponsesRequest(request *llm.Request, opts ResponsesOptions, systemR
 		}
 	}
 
-	if len(inputItems) > 0 {
+	if len(mediaUsers) > 0 {
+		params.Input = responses.ResponseNewParamsInputUnion{
+			OfMediaInputItemList: toResponseMediaInputItems(inputItems, mediaUsers),
+		}
+	} else if len(inputItems) > 0 {
 		params.Input = responses.ResponseNewParamsInputUnion{
 			OfInputItemList: inputItems,
 		}
@@ -1014,6 +1028,10 @@ func EncodeResponsesRequest(request *llm.Request, opts ResponsesOptions, systemR
 			funcTool.OfFunction.DeferLoading = openai.Bool(true)
 		}
 		tools = append(tools, funcTool)
+	}
+
+	if hasVideo {
+		tools = append(tools, responses.ToolParamOfVideoRead(responses.ResponseVideoReadToolExecutionServer))
 	}
 
 	if len(tools) > 0 {
@@ -1184,21 +1202,24 @@ func toResponseUserInputItemWithModel(model string, m *message.User) (responses.
 				contentList = append(contentList, responses.ResponseInputContentParamOfInputText(b.Text))
 			}
 		case *message.ImageBlock:
-			if b == nil || (b.URL == "" && len(b.Data) == 0) {
-				return responses.ResponseInputItemUnionParam{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityImage, "image block is empty: missing both data and url")
+			if b == nil || (b.URL == "" && len(b.Data) == 0 && b.FileID == "") {
+				return responses.ResponseInputItemUnionParam{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityImage, "image block is empty: missing data, url and file id")
 			}
-			url := b.URL
-			if url == "" {
+			imageParam := responses.ResponseInputImageParam{}
+			switch {
+			case b.FileID != "":
+				imageParam.FileID = openai.String(b.FileID)
+			case b.URL != "":
+				imageParam.ImageURL = openai.String(b.URL)
+			default:
 				mime := b.MIMEType
 				if mime == "" {
 					mime = "image/jpeg"
 				}
-				url = fmt.Sprintf("data:%s;base64,%s", mime, base64.StdEncoding.EncodeToString(b.Data))
+				imageParam.ImageURL = openai.String(fmt.Sprintf("data:%s;base64,%s", mime, base64.StdEncoding.EncodeToString(b.Data)))
 			}
 			contentList = append(contentList, responses.ResponseInputContentUnionParam{
-				OfInputImage: &responses.ResponseInputImageParam{
-					ImageURL: openai.String(url),
-				},
+				OfInputImage: &imageParam,
 			})
 		case *message.AudioBlock:
 			if b == nil || len(b.Data) == 0 {
@@ -1219,15 +1240,19 @@ func toResponseUserInputItemWithModel(model string, m *message.User) (responses.
 		case *message.VideoBlock:
 			return responses.ResponseInputItemUnionParam{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityVideo, "openai responses API does not support video inputs")
 		case *message.DocumentBlock:
-			if b == nil || (b.URL == "" && len(b.Data) == 0) {
-				return responses.ResponseInputItemUnionParam{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityPDF, "document block is empty: missing both data and url")
+			if b == nil || (b.URL == "" && len(b.Data) == 0 && b.FileID == "") {
+				return responses.ResponseInputItemUnionParam{}, profile.NewUnsupportedModalityError("openai", model, profile.ModalityPDF, "document block is empty: missing data, url and file id")
 			}
 			fileParam := responses.ResponseInputFileParam{}
-			if b.URL != "" {
-				fileParam.FileURL = openai.String(b.URL)
-			}
-			if len(b.Data) > 0 {
-				fileParam.FileData = openai.String(base64.StdEncoding.EncodeToString(b.Data))
+			if b.FileID != "" {
+				fileParam.FileID = openai.String(b.FileID)
+			} else {
+				if b.URL != "" {
+					fileParam.FileURL = openai.String(b.URL)
+				}
+				if len(b.Data) > 0 {
+					fileParam.FileData = openai.String(base64.StdEncoding.EncodeToString(b.Data))
+				}
 			}
 			contentList = append(contentList, responses.ResponseInputContentUnionParam{
 				OfInputFile: &fileParam,

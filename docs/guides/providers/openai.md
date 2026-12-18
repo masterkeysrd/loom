@@ -255,6 +255,47 @@ You can continue editing or referencing generated images across turns in either 
 * **Stateful (`UsePreviousResponseID: true`)**: Loom extracts `openai.response_id` even from image-only assistant turns and sets `previous_response_id` automatically.
 * **Stateless / Zero Data Retention (`Store: false`)**: Loom replays the assistant turn's `ServerToolResult{Name: "image_generation"}` back to OpenAI as an `image_generation_call` input item with its base64 `result` and generation metadata.
 
+### Video Understanding (`video_read`)
+
+`gpt-6.3-astra` can read uploaded videos through the Responses API. The model works agentically: it uses OpenAI's hosted `video_read` tool to inspect the segments it needs, and the answer arrives as normal assistant text.
+
+OpenAI references videos by Files API file ID, so upload the video first (`purpose: "user_data"`) and set the returned ID on `VideoBlock.FileID`:
+
+```go
+file, err := client.Files.New(ctx, openai.FileNewParams{
+    File:    videoReader,
+    Purpose: openai.FilePurposeUserData,
+})
+if err != nil {
+    log.Fatal(err)
+}
+
+resp, err := model.Generate(ctx, []message.Message{
+    message.NewUser(
+        &message.VideoBlock{MIMEType: "video/mp4", FileID: file.ID},
+        &message.TextBlock{Text: "Where did each shot land? Include timestamps."},
+    ),
+})
+```
+
+Loom automatically routes the request to `/v1/responses`, sends the video as an `input_video_reference`, and adds the `video_read` tool. A video block without a file ID fails fast with `profile.ErrUnsupportedModality`.
+
+### Uploaded File IDs
+
+`ImageBlock`, `AudioBlock`, `VideoBlock` and `DocumentBlock` all carry an optional `FileID` for media you already uploaded with the Files API. A block that has only a `FileID` routes the request to the Responses API automatically:
+
+```go
+message.NewUser(
+    &message.TextBlock{Text: "Compare these."},
+    &message.ImageBlock{FileID: "file-img123"},
+    &message.DocumentBlock{FileID: "file-doc456"},
+)
+```
+
+File IDs are issued by OpenAI and only work with OpenAI. The Chat Completions API accepts them for documents only; image and audio file IDs fail with `profile.ErrUnsupportedModality`, and other providers reject blocks that have no inline data or URL.
+
+> **Note.** Only hosted (`execution: "server"`) reads are supported, and `video_read` calls and results are not surfaced as blocks. Delete the uploaded file when you no longer need follow-up questions. Video input on other models, and `VideoBlock` in assistant or system messages, is still rejected.
+
 ## 6. Model Catalog & Live Discovery
 
 The provider includes a static catalog of OpenAI models (with pricing, modalities, and context limits) accessible synchronously via `ListProfiles()` and `GetProfile()`, and also implements [`llm.ModelLister`](../llm/discovery.md#list-available-models) against OpenAI's `/v1/models` and `/v1/models/{model}` endpoints:

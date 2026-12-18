@@ -242,6 +242,10 @@ func (p *Provider) shouldUseResponsesAPI(req *llm.Request) (bool, ResponsesOptio
 		return true, opts
 	}
 
+	if p.defaultAPIMode != APIModeChatCompletions && hasUploadedFileInput(req) {
+		return true, opts
+	}
+
 	// 3. Explicit provider-level mode
 	if p.defaultAPIMode == APIModeResponses {
 		return true, opts

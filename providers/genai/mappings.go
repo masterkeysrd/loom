@@ -85,6 +85,17 @@ func toGenerateContentArgs(req *llm.Request) ([]*genai.Content, *genai.GenerateC
 		}
 	}
 
+	if ext, ok := req.Extensions[MediaResolutionExtensionID]; ok {
+		switch mr := ext.(type) {
+		case MediaResolution:
+			config.MediaResolution = mr.Level
+		case *MediaResolution:
+			if mr != nil {
+				config.MediaResolution = mr.Level
+			}
+		}
+	}
+
 	if ext, ok := req.Extensions[ImageGenerationExtensionID]; ok {
 		var ig *ImageGeneration
 		switch v := ext.(type) {
@@ -417,10 +428,7 @@ func toUserParts(content message.Content) ([]*genai.Part, error) {
 			}
 			parts = append(parts, part)
 		case *message.VideoBlock:
-			if v == nil {
-				return nil, fmt.Errorf("video block cannot be nil")
-			}
-			part, err := mediaBlockToPart(profile.ModalityVideo, v.Data, v.URL, v.MIMEType)
+			part, err := videoBlockToPart(v)
 			if err != nil {
 				return nil, err
 			}
@@ -670,8 +678,8 @@ func toFunctionResponsePart(msg *message.Tool) (*genai.Part, error) {
 			}
 			fr.Parts = append(fr.Parts, part)
 		case *message.VideoBlock:
-			if v == nil {
-				return nil, fmt.Errorf("video block cannot be nil")
+			if err := validateVideoBlock(v); err != nil {
+				return nil, err
 			}
 			part, err := mediaBlockToFunctionResponsePart(profile.ModalityVideo, v.Data, v.URL, v.MIMEType)
 			if err != nil {

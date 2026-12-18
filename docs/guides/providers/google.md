@@ -278,6 +278,44 @@ edited, err := editModel.Invoke(ctx, &image.Request{
 })
 ```
 
+### Video Input
+
+Gemini models accept video as inline bytes (under 100 MB), as a file URI (`gs://` or a Files API URL), or as a public YouTube URL. Inline data and non-YouTube URLs require a `MIMEType`; a missing MIME type fails before the request is sent.
+
+```go
+resp, err := model.Generate(ctx, []message.Message{
+    message.NewUser(
+        &message.VideoBlock{URL: "gs://bucket/demo.mp4", MIMEType: "video/mp4"},
+        &message.TextBlock{Text: "Summarize this video."},
+    ),
+})
+```
+
+Attach clip controls with `loomgenai.VideoMetadata` in the block's `Extras`. All fields are optional; `FPS` must be greater than 0 and at most 24, and `EndOffset` must be after `StartOffset`. `Processing` selects `genai.MediaProcessingStatic` (fixed-rate frames) or `genai.MediaProcessingAgentic` (the model navigates the video on demand), and `ContentLayers` chooses frames, audio and/or transcript:
+
+```go
+fps := 5.0
+video := &message.VideoBlock{
+    URL:      "gs://bucket/demo.mp4",
+    MIMEType: "video/mp4",
+    Extras: map[string]any{
+        loomgenai.VideoMetadataKey: loomgenai.VideoMetadata{
+            StartOffset: 30 * time.Second,
+            EndOffset:   90 * time.Second,
+            FPS:         &fps,
+        },
+    },
+}
+```
+
+Use the `loomgenai.MediaResolution` extension to trade detail for tokens across all image and video input in a request:
+
+```go
+model = model.WithExtension(loomgenai.MediaResolution{Level: genai.MediaResolutionLow})
+```
+
+> **Note.** Video blocks are accepted in user messages and tool results only. The Go SDK exposes `static` and `agentic` processing but has no `auto` value, so leave `Processing` empty to use the model's default (`auto` on Gemini Helium).
+
 ## 4. Model Profiles & Live Discovery
 
 Google GenAI models are statically defined with multimodal support, context window sizes, and tiered pricing, and the provider also implements [`llm.ModelLister`](../llm/discovery.md#list-available-models) against the Gemini `models.list` and `models.get` endpoints:

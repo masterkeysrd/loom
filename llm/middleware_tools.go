@@ -104,26 +104,120 @@ func DeferredToolsMiddleware(opts *DeferredToolsOptions) Middleware {
 				return stream, err
 			}
 
-			return func(yield func(message.AssistantChunk, error) bool) {
-				for chunk, err := range stream {
-					if err != nil {
-						if !yield(chunk, err) {
-							return
-						}
-						continue
-					}
-					for _, b := range chunk.Content {
-						if tc, ok := b.(*message.ToolCall); ok {
-							if def, ok := toolsByName[tc.Name]; ok && def.DeferLoading && def.InputSchema != nil {
-								tc.Args = coerceMapArgs(tc.Args, def.InputSchema)
-							}
-						}
-					}
-					if !yield(chunk, nil) {
-						return
-					}
+			return coerceToolCallStream(stream, func(name string) *jsonschema.Schema {
+				if def, ok := toolsByName[name]; ok && def.DeferLoading {
+					return def.InputSchema
 				}
-			}, nil
+				return nil
+			}), nil
+		}
+	}
+}
+
+type pendingToolCall struct {
+	id     string
+	schema *jsonschema.Schema
+	args   strings.Builder
+}
+
+func (p *pendingToolCall) flush(index int) *message.ToolCallChunk {
+	raw := p.args.String()
+	var args map[string]any
+	if err := json.Unmarshal([]byte(raw), &args); err == nil {
+		if data, err := json.Marshal(coerceMapArgs(args, p.schema)); err == nil {
+			raw = string(data)
+		}
+	}
+	return &message.ToolCallChunk{Index: index, ArgsChunk: raw}
+}
+
+// coerceToolCallStream coerces stringified arguments of tool calls whose schema
+// is returned by schemaFor (nil means "leave untouched"). Complete
+// [message.ToolCall] blocks are coerced in place. Streamed [message.ToolCallChunk]
+// argument fragments are buffered by Index and re-emitted as a single coerced
+// fragment on the Done chunk (or at the end of the stream), since coercion
+// requires the complete JSON arguments.
+func coerceToolCallStream(stream StreamResponse, schemaFor func(name string) *jsonschema.Schema) StreamResponse {
+	return func(yield func(message.AssistantChunk, error) bool) {
+		pending := make(map[int]*pendingToolCall)
+		var order []int
+
+		flushAll := func() message.Content {
+			var out message.Content
+			for _, idx := range order {
+				if p, ok := pending[idx]; ok {
+					out = append(out, p.flush(idx))
+				}
+			}
+			clear(pending)
+			order = order[:0]
+			return out
+		}
+
+		for chunk, err := range stream {
+			if err != nil {
+				if !yield(chunk, err) {
+					return
+				}
+				continue
+			}
+
+			if chunk.Reset {
+				clear(pending)
+				order = order[:0]
+			}
+
+			content := make(message.Content, 0, len(chunk.Content))
+			for _, b := range chunk.Content {
+				switch blk := b.(type) {
+				case *message.ToolCall:
+					if schema := schemaFor(blk.Name); schema != nil {
+						blk.Args = coerceMapArgs(blk.Args, schema)
+					}
+					content = append(content, blk)
+				case *message.ToolCallChunk:
+					p := pending[blk.Index]
+					if p != nil && blk.ID != "" && p.id != "" && blk.ID != p.id {
+						delete(pending, blk.Index)
+						order = slices.DeleteFunc(order, func(i int) bool { return i == blk.Index })
+						p = nil
+					}
+					if p == nil {
+						schema := schemaFor(blk.Name)
+						if schema == nil {
+							content = append(content, blk)
+							continue
+						}
+						p = &pendingToolCall{id: blk.ID, schema: schema}
+						pending[blk.Index] = p
+						order = append(order, blk.Index)
+					}
+					if blk.ID != "" {
+						p.id = blk.ID
+					}
+					p.args.WriteString(blk.ArgsChunk)
+					if blk.ID != "" || blk.Name != "" || len(blk.Extras) > 0 {
+						header := *blk
+						header.ArgsChunk = ""
+						content = append(content, &header)
+					}
+				default:
+					content = append(content, b)
+				}
+			}
+
+			if chunk.Done {
+				content = append(content, flushAll()...)
+			}
+
+			chunk.Content = content
+			if !yield(chunk, nil) {
+				return
+			}
+		}
+
+		if len(pending) > 0 {
+			yield(message.AssistantChunk{Content: flushAll()}, nil)
 		}
 	}
 }
@@ -223,26 +317,12 @@ func InlineToolsMiddleware(opts *InlineToolsOptions) Middleware {
 				return stream, err
 			}
 
-			return func(yield func(message.AssistantChunk, error) bool) {
-				for chunk, err := range stream {
-					if err != nil {
-						if !yield(chunk, err) {
-							return
-						}
-						continue
-					}
-					for _, b := range chunk.Content {
-						if tc, ok := b.(*message.ToolCall); ok {
-							if def, ok := inlineDefs[tc.Name]; ok && def.InputSchema != nil {
-								tc.Args = coerceMapArgs(tc.Args, def.InputSchema)
-							}
-						}
-					}
-					if !yield(chunk, nil) {
-						return
-					}
+			return coerceToolCallStream(stream, func(name string) *jsonschema.Schema {
+				if def, ok := inlineDefs[name]; ok {
+					return def.InputSchema
 				}
-			}, nil
+				return nil
+			}), nil
 		}
 	}
 }

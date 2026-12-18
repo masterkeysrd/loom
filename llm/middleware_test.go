@@ -522,6 +522,111 @@ func TestDeferredToolsMiddleware_Coercion(t *testing.T) {
 	}
 }
 
+func TestDeferredToolsMiddleware_CoercionStreamedChunks(t *testing.T) {
+	type testInput struct {
+		Count int    `json:"count"`
+		Box   []int  `json:"box"`
+		Text  string `json:"text"`
+	}
+	handler := func(ctx context.Context, in testInput) (string, error) { return "ok", nil }
+
+	deferredTool, err := tool.New("browser__click", "Click", "Deferred click", handler, tool.WithDeferLoading())
+	if err != nil {
+		t.Fatalf("tool.New failed: %v", err)
+	}
+	activeTool, err := tool.New("active_click", "Click", "Active click", handler)
+	if err != nil {
+		t.Fatalf("tool.New failed: %v", err)
+	}
+
+	streamed := func(done bool) []message.AssistantChunk {
+		chunks := []message.AssistantChunk{
+			{Content: message.Content{&message.ToolCallChunk{Index: 0, ID: "call_def", Name: "browser__click"}}},
+			{Content: message.Content{&message.ToolCallChunk{Index: 0, ArgsChunk: `{"count": "12", "box": "[413, 1`}}},
+			{Content: message.Content{
+				&message.ToolCallChunk{Index: 0, ArgsChunk: `20, 1226, 730]", "text": "42"}`},
+				&message.ToolCallChunk{Index: 1, ID: "call_act", Name: "active_click", ArgsChunk: `{"count": "7"}`},
+			}},
+		}
+		if done {
+			chunks = append(chunks, message.AssistantChunk{Done: true, DoneReason: "tool_calls"})
+		}
+		return chunks
+	}
+
+	for _, tc := range []struct {
+		name string
+		done bool
+	}{
+		{name: "flush on done chunk", done: true},
+		{name: "flush at end of stream", done: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &deferredMockProvider{cannedChunks: streamed(tc.done)}
+			model, err := llm.NewModel(provider, "test-model", nil)
+			if err != nil {
+				t.Fatalf("NewModel failed: %v", err)
+			}
+			model = model.WithMiddleware(llm.DeferredToolsMiddleware(nil)).BindTools(deferredTool, activeTool)
+
+			stream, err := model.Stream(context.Background(), nil)
+			if err != nil {
+				t.Fatalf("Stream failed: %v", err)
+			}
+
+			agg := message.NewAssistantAggregator()
+			for chunk, err := range stream {
+				if err != nil {
+					t.Fatalf("stream chunk error: %v", err)
+				}
+				for _, b := range chunk.Content {
+					if c, ok := b.(*message.ToolCallChunk); ok && c.Index == 1 && c.ArgsChunk != `{"count": "7"}` {
+						t.Errorf("active tool chunk was modified: %+v", c)
+					}
+				}
+				agg.Add(&chunk)
+			}
+
+			msg, err := agg.Build()
+			if err != nil {
+				t.Fatalf("Build failed: %v", err)
+			}
+
+			calls := map[string]*message.ToolCall{}
+			for _, b := range msg.Content {
+				if call, ok := b.(*message.ToolCall); ok {
+					calls[call.Name] = call
+				}
+			}
+
+			def := calls["browser__click"]
+			if def == nil || def.ID != "call_def" {
+				t.Fatalf("missing deferred tool call, got %+v", calls)
+			}
+			if v, ok := def.Args["count"].(float64); !ok || v != 12 {
+				t.Errorf("expected count to be number 12, got %T (%v)", def.Args["count"], def.Args["count"])
+			}
+			if box, ok := def.Args["box"].([]any); !ok || len(box) != 4 {
+				t.Errorf("expected box to be array of 4, got %T (%v)", def.Args["box"], def.Args["box"])
+			}
+			if v, ok := def.Args["text"].(string); !ok || v != "42" {
+				t.Errorf("expected text to stay string \"42\", got %T (%v)", def.Args["text"], def.Args["text"])
+			}
+			if err := deferredTool.Validate(def.Args); err != nil {
+				t.Errorf("Validate failed on coerced args: %v", err)
+			}
+
+			act := calls["active_click"]
+			if act == nil {
+				t.Fatal("missing active tool call")
+			}
+			if v, ok := act.Args["count"].(string); !ok || v != "7" {
+				t.Errorf("expected active tool args untouched, got %T (%v)", act.Args["count"], act.Args["count"])
+			}
+		})
+	}
+}
+
 func TestDeferredToolsMiddleware_DisableCoercion(t *testing.T) {
 	type testInput struct {
 		NumVal  float64 `json:"num_val"`

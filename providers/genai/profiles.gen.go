@@ -1517,6 +1517,58 @@ var staticProfiles = map[string]profile.Profile{
 			CacheWrite: 0,
 		},
 	},
+	"gemini-helium": {
+		ID:          "gemini-helium",
+		Name:        "Gemini Helium",
+		Description: "Google's fast, efficient Gemini model for high-volume workloads, parallel subagents and everyday coding, with five thinking levels and a 1M-token context window",
+		Family:      "gemini",
+		ReleaseDate: "2026-12-18",
+		LastUpdated: "2026-12-18",
+		Capabilities: profile.Capabilities{
+			Completion:  true,
+			Decision:    false,
+			Embedding:   false,
+			Attachment:  true,
+			Reasoning:   true,
+			ToolCall:    true,
+			Temperature: true,
+			ReasoningOptions: []profile.ReasoningOption{
+				{
+					Type: "effort",
+					Values: []string{
+						"minimal",
+						"low",
+						"medium",
+						"high",
+						"xhigh",
+					},
+				},
+			},
+		},
+		Limits: profile.Limits{
+			Context: 1048576,
+			Output:  65536,
+		},
+		Modalities: profile.Modalities{
+			Inputs: []profile.Modality{
+				profile.ModalityText,
+				profile.ModalityImage,
+				profile.ModalityVideo,
+				profile.ModalityAudio,
+				profile.ModalityPDF,
+			},
+			Outputs: []profile.Modality{
+				profile.ModalityText,
+			},
+		},
+		OpenWeights: false,
+		Pricing: profile.Pricing{
+			Input:      1.5,
+			Output:     7.5,
+			CacheRead:  0.075,
+			CacheWrite: 0,
+		},
+	},
 	"gemini-pro-latest": {
 		ID:          "gemini-pro-latest",
 		Name:        "Gemini Pro Latest",

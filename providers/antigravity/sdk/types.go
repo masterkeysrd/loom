@@ -37,6 +37,7 @@ type Part struct {
 	ThoughtSignature string            `json:"thoughtSignature,omitempty"`
 	InlineData       *Blob             `json:"inlineData,omitempty"`
 	FileData         *FileData         `json:"fileData,omitempty"`
+	VideoMetadata    *VideoMetadata    `json:"videoMetadata,omitempty"`
 	FunctionCall     *FunctionCall     `json:"functionCall,omitempty"`
 	FunctionResponse *FunctionResponse `json:"functionResponse,omitempty"`
 }
@@ -63,6 +64,14 @@ func (p *Part) UnmarshalJSON(data []byte) error {
 type Blob struct {
 	MIMEType string `json:"mimeType"`
 	Data     string `json:"data"`
+}
+
+// VideoMetadata controls how a video part is sampled. Offsets use the JSON
+// duration form (for example "10s" or "1.5s").
+type VideoMetadata struct {
+	StartOffset string   `json:"startOffset,omitempty"`
+	EndOffset   string   `json:"endOffset,omitempty"`
+	FPS         *float64 `json:"fps,omitempty"`
 }
 
 // FileData references a file hosted externally or uploaded to Google Cloud storage.
@@ -112,6 +121,7 @@ type GenerationConfig struct {
 	ResponseModalities []string        `json:"responseModalities,omitempty"`
 	ImageConfig        *ImageConfig    `json:"imageConfig,omitempty"`
 	SpeechConfig       *SpeechConfig   `json:"speechConfig,omitempty"`
+	MediaResolution    string          `json:"mediaResolution,omitempty"`
 }
 
 // PrebuiltVoiceConfig selects a named prebuilt voice for speech synthesis.

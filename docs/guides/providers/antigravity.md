@@ -231,6 +231,42 @@ model = model.WithExtension(loomantigravity.AudioGeneration{
 
 Use `MultiSpeaker: []loomantigravity.SpeakerVoice{{Speaker: "Joe", Voice: "Kore"}, {Speaker: "Jane", Voice: "Puck"}}` for multi-speaker dialogue. Streamed audio chunks are decoded into `*message.AudioBlock` values, coalesced by `AssistantAggregator`, and accessible via `resp.Audio()` on the aggregated `*message.Assistant` (along with any `thought_signature` metadata in `Extras`). Pass the assistant message back in subsequent turns for multi-turn audio replay on Gemini models; Claude models do not support `*message.AudioBlock` in assistant history and reject it with `profile.ErrUnsupportedModality`.
 
+### Video Input
+
+Gemini models on Antigravity accept `*message.VideoBlock` in user messages as inline bytes or a file URI, and only when the backend reports video support for the model. Every video block needs a `MIMEType` (for example `video/mp4`); a missing one fails before the request is sent with `profile.ErrUnsupportedModality`.
+
+```go
+message.NewUser(
+    &message.VideoBlock{Data: clip, MIMEType: "video/mp4"},
+    &message.TextBlock{Text: "What happens in this clip?"},
+)
+```
+
+Attach clip controls with `loomantigravity.VideoMetadata` in the block's `Extras`. All fields are optional; `FPS` must be greater than 0 and at most 24, and `EndOffset` must be after `StartOffset`:
+
+```go
+fps := 2.0
+video := &message.VideoBlock{
+    URL:      "gs://bucket/demo.mp4",
+    MIMEType: "video/mp4",
+    Extras: map[string]any{
+        loomantigravity.VideoMetadataKey: loomantigravity.VideoMetadata{
+            StartOffset: 30 * time.Second,
+            EndOffset:   90 * time.Second,
+            FPS:         &fps,
+        },
+    },
+}
+```
+
+Use the `loomantigravity.MediaResolution` extension (`MediaResolutionLow`, `MediaResolutionMedium` or `MediaResolutionHigh`) to trade detail for tokens across all image and video input in a request:
+
+```go
+model = model.WithExtension(loomantigravity.MediaResolution{Level: loomantigravity.MediaResolutionLow})
+```
+
+> **Note.** Google does not publish a schema for this endpoint. These two options follow the standard Gemini request format, and open-source clients of the same endpoint (Gemini CLI and CLIProxyAPI) pass through or recognize `mediaResolution` and `videoMetadata`, but they have not been verified against the live service. `loomgenai`'s `Processing` and `ContentLayers` options are not supported here.
+
 ---
 
 ## 4. Quota & Rate Limit Inspection (`llm.QuotaProvider`)

@@ -103,6 +103,14 @@ func toGenerateContentRequest(req *llm.Request) (sdk.GenerateContentRequest, err
 		}
 		hasConfig = true
 	}
+	level, hasLevel, err := extractMediaResolution(req)
+	if err != nil {
+		return out, err
+	}
+	if hasLevel {
+		cfg.MediaResolution = level
+		hasConfig = true
+	}
 	if imgGen, ok := extractImageGeneration(req); ok {
 		cfg.ResponseModalities = mergeResponseModalities(cfg.ResponseModalities, toResponseModalities(imgGen.Modalities, "TEXT", "IMAGE"))
 		if imgGen.AspectRatio != "" || imgGen.ImageSize != "" || imgGen.PersonGeneration != "" ||
@@ -303,8 +311,14 @@ func toUserParts(content message.Content, model string) ([]sdk.Part, error) {
 			if v == nil {
 				return nil, profile.NewUnsupportedModalityError("antigravity", model, profile.ModalityVideo, "nil video block")
 			}
+			if strings.TrimSpace(v.MIMEType) == "" && (len(v.Data) > 0 || v.URL != "") {
+				return nil, profile.NewUnsupportedModalityError("antigravity", model, profile.ModalityVideo, "video block requires a MIME type (for example \"video/mp4\")")
+			}
 			part, err := mediaPart(model, profile.ModalityVideo, v.Data, v.URL, v.MIMEType)
 			if err != nil {
+				return nil, err
+			}
+			if err := applyVideoMetadata(&part, v); err != nil {
 				return nil, err
 			}
 			parts = append(parts, part)

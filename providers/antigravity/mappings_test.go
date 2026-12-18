@@ -980,3 +980,36 @@ func TestToAssistantParts_GeminiAudioReplay(t *testing.T) {
 		t.Errorf("expected ErrUnsupportedModality for audio block on Claude, got %v", err)
 	}
 }
+
+func TestToGenerateContentRequest_VideoRequiresMIMEType(t *testing.T) {
+	cases := []struct {
+		name  string
+		block *message.VideoBlock
+	}{
+		{"inline_without_mime", &message.VideoBlock{Data: []byte("vid")}},
+		{"url_without_mime", &message.VideoBlock{URL: "gs://bucket/clip.mp4"}},
+		{"blank_mime", &message.VideoBlock{Data: []byte("vid"), MIMEType: "  "}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := toGenerateContentRequest(&llm.Request{
+				Model:    "gemini-2.5-pro",
+				Messages: []message.Message{message.NewUser(tc.block)},
+			})
+			if !errors.Is(err, profile.ErrUnsupportedModality) {
+				t.Fatalf("expected ErrUnsupportedModality, got: %v", err)
+			}
+			if !strings.Contains(err.Error(), "MIME type") {
+				t.Errorf("expected error to mention the MIME type, got: %v", err)
+			}
+		})
+	}
+
+	_, err := toGenerateContentRequest(&llm.Request{
+		Model:    "gemini-2.5-pro",
+		Messages: []message.Message{message.NewUser(&message.VideoBlock{Data: []byte("vid"), MIMEType: "video/mp4"})},
+	})
+	if err != nil {
+		t.Fatalf("expected video with MIME type to succeed, got: %v", err)
+	}
+}

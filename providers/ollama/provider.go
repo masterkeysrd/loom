@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,7 +17,6 @@ import (
 	"github.com/masterkeysrd/loom/stream"
 	"github.com/ollama/ollama/api"
 	"github.com/ollama/ollama/types/model"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -40,36 +37,6 @@ type Provider struct {
 	discovered        sync.Map
 	authoritativeCaps sync.Map
 	overrides         sync.Map
-}
-
-func (p *Provider) NewProvider(client *api.Client, baseURL *url.URL) *Provider {
-	return &Provider{
-		client:  client,
-		baseURL: baseURL,
-	}
-}
-
-// NewDefaultProvider creates a [Provider] using the Ollama client configured
-// from environment variables (OLLAMA_HOST, etc.).
-func NewDefaultProvider() (*Provider, error) {
-	host := os.Getenv("OLLAMA_HOST")
-	if host == "" {
-		host = "http://127.0.0.1:11434"
-	}
-
-	u, err := url.Parse(host)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse OLLAMA_HOST: %w", err)
-	}
-
-	httpClient := &http.Client{
-		Transport: otelhttp.NewTransport(http.DefaultTransport),
-	}
-
-	return &Provider{
-		client:  api.NewClient(u, httpClient),
-		baseURL: u,
-	}, nil
 }
 
 // Name returns "ollama", uniquely identifying this provider in a [llm.Registry].

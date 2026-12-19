@@ -8,12 +8,12 @@
 //
 // # Configuration
 //
-// [NewDefaultProvider] reads connection settings (host, TLS, etc.) from the
+// [NewDefault] reads connection settings (host, TLS, etc.) from the
 // environment using the official Ollama SDK defaults (OLLAMA_HOST, etc.).
 //
 // # Usage
 //
-//	p, err := ollama.NewDefaultProvider()
+//	p, err := ollama.NewDefault()
 //	if err != nil { ... }
 //
 //	model := llm.NewModel(p, "qwen3-coder:30b", nil)

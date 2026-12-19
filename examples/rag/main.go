@@ -95,14 +95,14 @@ func main() {
 
 	switch strings.ToLower(providerFlag) {
 	case "ollama":
-		p, err := loomollama.NewDefaultProvider()
+		p, err := loomollama.NewDefault()
 		if err != nil {
 			log.Fatalf("failed to create Ollama provider: %v", err)
 		}
 		llmProvider = p
 		embedProvider = p
 	case "openai":
-		p, err := loomopenai.NewDefaultProvider()
+		p, err := loomopenai.NewDefault()
 		if err != nil {
 			log.Fatalf("failed to create OpenAI provider: %v", err)
 		}

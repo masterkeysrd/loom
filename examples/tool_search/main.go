@@ -40,21 +40,21 @@ func main() {
 	switch providerFlag {
 	case "ollama":
 		defaultModel = "qwen3.6:35b-mlx"
-		prov, err := loomollama.NewDefaultProvider()
+		prov, err := loomollama.NewDefault()
 		if err != nil {
 			log.Fatalf("failed to create ollama provider: %v", err)
 		}
 		p = prov
 	case "anthropic":
 		defaultModel = "claude-sonnet-4-6"
-		prov, err := loomanthropic.NewDefaultProvider()
+		prov, err := loomanthropic.NewDefault()
 		if err != nil {
 			log.Fatalf("failed to create anthropic provider: %v", err)
 		}
 		p = prov
 	case "openai":
 		defaultModel = "gpt-5.4"
-		prov, err := loomopenai.NewDefaultProvider()
+		prov, err := loomopenai.NewDefault()
 		if err != nil {
 			log.Fatalf("failed to create openai provider: %v", err)
 		}

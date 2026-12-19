@@ -94,7 +94,7 @@ func main() {
 	}
 
 	// 1. Setup Model and Tools
-	p, _ := loomollama.NewDefaultProvider()
+	p, _ := loomollama.NewDefault()
 	model, _ := llm.NewModel(p, "qwen3.6:35b-mlx", nil)
 
 	shellTool, _ := tool.New(

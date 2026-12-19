@@ -21,13 +21,10 @@ import (
 func TestToSystemOneRequestConversion(t *testing.T) {
 	req := &decision.Request{
 		Model: "decision-model-v1",
-		Input: decision.Input{
-			State: map[string]any{"balance": 150.50, "status": "active"},
-			Images: []message.ImageBlock{
-				{Data: []byte("img-data-1"), MIMEType: "image/png"},
-				{Data: []byte("img-data-2"), MIMEType: "image/webp"},
-			},
-		},
+		Input: decision.State(map[string]any{"balance": 150.50, "status": "active"}).WithImages(
+			message.ImageBlock{Data: []byte("img-data-1"), MIMEType: "image/png"},
+			message.ImageBlock{Data: []byte("img-data-2"), MIMEType: "image/webp"},
+		),
 		Questions: []decision.Question{
 			decision.Predicate("can_afford", "Is the balance >= 100?").
 				WithCriteria("Balance meets threshold", "Balance too low"),
@@ -42,8 +39,8 @@ func TestToSystemOneRequestConversion(t *testing.T) {
 				decision.Lvl("3", "Critical priority"),
 			),
 		},
-		Options: map[string]any{
-			"runner": "safetensors",
+		Extensions: map[string]decision.Extension{
+			SystemOneExtensionID: SystemOne{Runner: "safetensors"},
 		},
 	}
 
@@ -144,9 +141,7 @@ func TestToSystemOneRequestConversion(t *testing.T) {
 func TestToSystemOneRequestNilStateAndEmptyCriteria(t *testing.T) {
 	req := &decision.Request{
 		Model: "model-x",
-		Input: decision.Input{
-			State: nil,
-		},
+		Input: decision.State(nil),
 		Questions: []decision.Question{
 			decision.Predicate("is_valid", "instructions only"),
 		},
@@ -176,12 +171,7 @@ func TestToSystemOneRequestSinglePredicateCriteria(t *testing.T) {
 	req1 := &decision.Request{
 		Model: "model-x",
 		Questions: []decision.Question{
-			{
-				Name:            "has_access",
-				Type:            decision.QuestionPredicate,
-				Instructions:    "Check access",
-				TrueDescription: "User is an admin",
-			},
+			decision.Predicate("has_access", "Check access").WithCriteria("User is an admin", ""),
 		},
 	}
 	sysReq1, err := toSystemOneRequest(req1)
@@ -201,12 +191,7 @@ func TestToSystemOneRequestSinglePredicateCriteria(t *testing.T) {
 	req2 := &decision.Request{
 		Model: "model-x",
 		Questions: []decision.Question{
-			{
-				Name:             "has_access",
-				Type:             decision.QuestionPredicate,
-				Instructions:     "Check access",
-				FalseDescription: "User is a guest",
-			},
+			decision.Predicate("has_access", "Check access").WithCriteria("", "User is a guest"),
 		},
 	}
 	sysReq2, err := toSystemOneRequest(req2)
@@ -268,24 +253,18 @@ func TestToDecisionResponseConversion(t *testing.T) {
 	}
 
 	// 1. Verify Predicate Answer
-	predAns, ok := resp.Answer("can_afford")
+	predAns, ok := resp.Predicate("can_afford")
 	if !ok {
 		t.Fatalf("answer 'can_afford' not found")
-	}
-	if predAns.Type != decision.QuestionPredicate {
-		t.Errorf("expected type %v, got %v", decision.QuestionPredicate, predAns.Type)
 	}
 	if predAns.Probability != 0.85 {
 		t.Errorf("expected probability 0.85, got %v", predAns.Probability)
 	}
 
 	// 2. Verify Choice Answer
-	choiceAns, ok := resp.Answer("risk_level")
+	choiceAns, ok := resp.Choice("risk_level")
 	if !ok {
 		t.Fatalf("answer 'risk_level' not found")
-	}
-	if choiceAns.Type != decision.QuestionChoice {
-		t.Errorf("expected type %v, got %v", decision.QuestionChoice, choiceAns.Type)
 	}
 	if choiceAns.Choice != "low" {
 		t.Errorf("expected choice 'low', got %q", choiceAns.Choice)
@@ -307,12 +286,9 @@ func TestToDecisionResponseConversion(t *testing.T) {
 	}
 
 	// 3. Verify Score Answer
-	scoreAns, ok := resp.Answer("urgency")
+	scoreAns, ok := resp.Score("urgency")
 	if !ok {
 		t.Fatalf("answer 'urgency' not found")
-	}
-	if scoreAns.Type != decision.QuestionScore {
-		t.Errorf("expected type %v, got %v", decision.QuestionScore, scoreAns.Type)
 	}
 	if scoreAns.Score != 1.5 {
 		t.Errorf("expected score 1.5, got %v", scoreAns.Score)
@@ -328,8 +304,8 @@ func TestToDecisionResponseConversion(t *testing.T) {
 		if sp.Index != i {
 			t.Errorf("at index %d, expected Index %d, got %d", i, i, sp.Index)
 		}
-		if sp.Label != req.Questions[2].Levels[i].Label {
-			t.Errorf("at index %d, expected Label %q, got %q", i, req.Questions[2].Levels[i].Label, sp.Label)
+		if sp.Label != req.Questions[2].(decision.ScoreQuestion).Levels[i].Label {
+			t.Errorf("at index %d, expected Label %q, got %q", i, req.Questions[2].(decision.ScoreQuestion).Levels[i].Label, sp.Label)
 		}
 	}
 	if scoreAns.ScoreProbabilities[0].Probability != 0.2 ||
@@ -424,8 +400,7 @@ func TestProviderEvaluateRoundTrip(t *testing.T) {
 		t.Fatalf("failed to parse test server URL: %v", err)
 	}
 
-	client := api.NewClient(u, server.Client())
-	provider := (&Provider{}).NewProvider(client, u)
+	provider := newTestProviderAt(t, u.String(), server.Client())
 
 	// Set up tracing to check span attributes
 	exporter := tracetest.NewInMemoryExporter()
@@ -466,17 +441,17 @@ func TestProviderEvaluateRoundTrip(t *testing.T) {
 	}
 
 	// Verify answers
-	ans1, ok := resp.Answer("pass_test")
+	ans1, ok := resp.Predicate("pass_test")
 	if !ok || !ans1.Passed(0.9) || ans1.Probability != 0.92 {
 		t.Errorf("pass_test answer mismatch: %+v", ans1)
 	}
 
-	ans2, ok := resp.Answer("sentiment")
+	ans2, ok := resp.Choice("sentiment")
 	if !ok || ans2.Choice != "positive" || ans2.Prob("positive") != 0.88 {
 		t.Errorf("sentiment answer mismatch: %+v", ans2)
 	}
 
-	ans3, ok := resp.Answer("quality")
+	ans3, ok := resp.Score("quality")
 	if !ok || ans3.Score != 2.8 || len(ans3.ScoreProbabilities) != 3 {
 		t.Errorf("quality answer mismatch: %+v", ans3)
 	}
@@ -525,7 +500,7 @@ func TestProviderEvaluateErrors(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 		defer server.Close()
 		u, _ := url.Parse(server.URL)
-		p := (&Provider{}).NewProvider(api.NewClient(u, server.Client()), u)
+		p := newTestProviderAt(t, u.String(), server.Client())
 
 		_, err := p.Evaluate(context.Background(), nil)
 		if err == nil {
@@ -537,12 +512,12 @@ func TestProviderEvaluateErrors(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 		defer server.Close()
 		u, _ := url.Parse(server.URL)
-		p := (&Provider{}).NewProvider(api.NewClient(u, server.Client()), u)
+		p := newTestProviderAt(t, u.String(), server.Client())
 
 		req := &decision.Request{
 			Model: "test",
 			Questions: []decision.Question{
-				{Name: "bad", Type: "custom_type"},
+				decision.Box("bad", "the thing"),
 			},
 		}
 		_, err := p.Evaluate(context.Background(), req)
@@ -557,7 +532,7 @@ func TestProviderEvaluateErrors(t *testing.T) {
 		}))
 		defer server.Close()
 		u, _ := url.Parse(server.URL)
-		p := (&Provider{}).NewProvider(api.NewClient(u, server.Client()), u)
+		p := newTestProviderAt(t, u.String(), server.Client())
 
 		req := &decision.Request{
 			Model: "test",
@@ -585,7 +560,7 @@ func TestProviderEvaluateErrors(t *testing.T) {
 		}))
 		defer server.Close()
 		u, _ := url.Parse(server.URL)
-		p := (&Provider{}).NewProvider(api.NewClient(u, server.Client()), u)
+		p := newTestProviderAt(t, u.String(), server.Client())
 
 		req := &decision.Request{
 			Model: "test",
@@ -601,7 +576,7 @@ func TestProviderEvaluateErrors(t *testing.T) {
 }
 
 func TestDecisionModalityAndCapabilityValidation(t *testing.T) {
-	t.Run("rejects empty and URL-only ImageBlock in Input.Images", func(t *testing.T) {
+	t.Run("rejects empty and URL-only ImageBlock in Input.Images()", func(t *testing.T) {
 		for _, img := range []message.ImageBlock{
 			{MIMEType: "image/jpeg"},
 			{URL: "https://example.com/cat.png"},
@@ -617,7 +592,7 @@ func TestDecisionModalityAndCapabilityValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects media blocks embedded in Input.State", func(t *testing.T) {
+	t.Run("rejects media blocks embedded in Input.StateValue()", func(t *testing.T) {
 		_, err := toSystemOneRequest(&decision.Request{
 			Model:     "nimble",
 			Input:     decision.State(message.NewUser(&message.AudioBlock{Data: []byte("wav")})),
@@ -661,4 +636,71 @@ func TestDecisionModalityAndCapabilityValidation(t *testing.T) {
 			t.Fatalf("expected ErrUnsupportedCapability for embed-only model, got: %v", err)
 		}
 	})
+}
+
+func TestToSystemOneRequestBlocks(t *testing.T) {
+	structured, _ := message.NewStructured(map[string]int{"a": 1})
+	req := &decision.Request{
+		Model: "m",
+		Input: decision.Of(
+			&message.TextBlock{Text: "intro"},
+			structured,
+			&message.ImageBlock{Data: []byte("png")},
+		),
+		Questions: []decision.Question{
+			decision.Predicate("p", "").WithInstructions(&message.TextBlock{Text: "Is"}, structured),
+		},
+		Extensions: map[string]decision.Extension{SystemOneExtensionID: &SystemOne{Runner: "mlx"}},
+	}
+	sysReq, err := toSystemOneRequest(req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if string(sysReq.State) != `["intro",{"a":1}]` {
+		t.Errorf("state = %s", sysReq.State)
+	}
+	if len(sysReq.Images) != 1 || string(sysReq.Images[0]) != "png" {
+		t.Errorf("images = %v", sysReq.Images)
+	}
+	q, _ := sysReq.Questions.Get("p")
+	if string(q.Instructions) != `["Is",{"a":1}]` {
+		t.Errorf("instructions = %s", q.Instructions)
+	}
+	if sysReq.Runner != "mlx" {
+		t.Errorf("runner = %q", sysReq.Runner)
+	}
+}
+
+func TestToSystemOneRequestRejectsUnsupportedBlocks(t *testing.T) {
+	predicate := []decision.Question{decision.Predicate("p", "?")}
+	cases := map[string]*decision.Request{
+		"audio":        {Model: "m", Input: decision.Of(&message.AudioBlock{Data: []byte("a")}), Questions: predicate},
+		"video":        {Model: "m", Input: decision.Of(&message.VideoBlock{Data: []byte("v")}), Questions: predicate},
+		"image by url": {Model: "m", Input: decision.Of(&message.ImageBlock{URL: "https://example.com/a.png"}), Questions: predicate},
+		"image in instructions": {
+			Model: "m",
+			Input: decision.Text("x"),
+			Questions: []decision.Question{
+				decision.Predicate("p", "").WithInstructions(&message.ImageBlock{Data: []byte("png")}),
+			},
+		},
+	}
+	for name, req := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := toSystemOneRequest(req); !errors.Is(err, profile.ErrUnsupportedModality) {
+				t.Fatalf("expected ErrUnsupportedModality, got %v", err)
+			}
+		})
+	}
+}
+
+func TestToSystemOneRequest_RejectsDocuments(t *testing.T) {
+	_, err := toSystemOneRequest(&decision.Request{
+		Model:     "m",
+		Input:     decision.Of(&message.DocumentBlock{Data: []byte("pdf")}),
+		Questions: []decision.Question{decision.Predicate("q", "ok?")},
+	})
+	if !errors.Is(err, profile.ErrUnsupportedModality) {
+		t.Fatalf("err = %v", err)
+	}
 }

@@ -64,7 +64,7 @@ func main() {
 	container := tool.NewContainer(shellTool)
 
 	// 2. Setup Ollama Provider and Model
-	p, err := loomollama.NewDefaultProvider()
+	p, err := loomollama.NewDefault()
 	if err != nil {
 		log.Fatalf("failed to create provider: %v", err)
 	}

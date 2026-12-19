@@ -134,8 +134,7 @@ func TestProviderEmbedRoundTrip(t *testing.T) {
 		t.Fatalf("failed to parse server url: %v", err)
 	}
 
-	client := api.NewClient(u, server.Client())
-	provider := (&Provider{}).NewProvider(client, u)
+	provider := newTestProviderAt(t, u.String(), server.Client())
 
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
@@ -209,7 +208,7 @@ func TestProviderEmbedErrors(t *testing.T) {
 	}))
 	defer server.Close()
 	u, _ := url.Parse(server.URL)
-	p := (&Provider{}).NewProvider(api.NewClient(u, server.Client()), u)
+	p := newTestProviderAt(t, u.String(), server.Client())
 
 	if _, err := p.Embed(context.Background(), nil); err == nil {
 		t.Error("expected error on nil request")

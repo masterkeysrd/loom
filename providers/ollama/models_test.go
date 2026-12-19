@@ -19,6 +19,15 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
+func newTestProviderAt(t *testing.T, baseURL string, httpClient *http.Client) *Provider {
+	t.Helper()
+	p, err := New(baseURL, WithHTTPClient(httpClient))
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	return p
+}
+
 func newTestOllamaProvider(t *testing.T, handler http.HandlerFunc) *Provider {
 	t.Helper()
 	u, err := url.Parse("http://ollama.test:11434")
@@ -32,7 +41,7 @@ func newTestOllamaProvider(t *testing.T, handler http.HandlerFunc) *Provider {
 			return rec.Result(), nil
 		}),
 	}
-	return (&Provider{}).NewProvider(api.NewClient(u, httpClient), u)
+	return newTestProviderAt(t, u.String(), httpClient)
 }
 
 func TestListModelsAndGetModel(t *testing.T) {

@@ -71,7 +71,7 @@ func main() {
 		if embedModelFlag == "" {
 			embedModelFlag = "nomic-embed-text"
 		}
-		prov, err := loomollama.NewDefaultProvider()
+		prov, err := loomollama.NewDefault()
 		if err != nil {
 			log.Fatalf("create ollama provider: %v", err)
 		}
@@ -90,7 +90,7 @@ func main() {
 		if embedModelFlag == "" {
 			embedModelFlag = "text-embedding-3-small"
 		}
-		prov, err := loomopenai.NewDefaultProvider()
+		prov, err := loomopenai.NewDefault()
 		if err != nil {
 			log.Fatalf("create openai provider: %v", err)
 		}

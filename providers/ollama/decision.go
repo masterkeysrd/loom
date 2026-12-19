@@ -70,6 +70,9 @@ func (p *Provider) Evaluate(ctx context.Context, request *decision.Request) (*de
 }
 
 func (p *Provider) validateDecisionProfile(request *decision.Request) error {
+	if err := request.Input.Err(); err != nil {
+		return err
+	}
 	prof, ok := p.lookupAuthoritativeCachedProfile(request.Model)
 	if !ok {
 		return nil
@@ -77,96 +80,138 @@ func (p *Provider) validateDecisionProfile(request *decision.Request) error {
 	if !prof.Capabilities.Decision && (prof.Capabilities.Completion || prof.Capabilities.Embedding || prof.HasInputModalities()) {
 		return profile.NewUnsupportedCapabilityError(p.Name(), request.Model, "decision", "model profile does not support decision evaluation")
 	}
-	if len(request.Input.Images) > 0 && prof.HasInputModalities() && !prof.SupportsInputModality(profile.ModalityImage) {
-		return profile.NewUnsupportedModalityError(p.Name(), request.Model, profile.ModalityImage, "model profile does not list image input modality")
+	if err := prof.ValidateContentModalities(p.Name(), request.Model, request.Input.Content()); err != nil {
+		return err
 	}
-	if content := extractStateContent(request.Input.State); len(content) > 0 {
-		if err := prof.ValidateContentModalities(p.Name(), request.Model, content); err != nil {
-			return err
+	for i, q := range request.Questions {
+		if q == nil {
+			return fmt.Errorf("ollama: question %d cannot be nil", i)
 		}
-	}
-	return nil
-}
-
-func extractStateContent(state any) message.Content {
-	switch v := state.(type) {
-	case message.Content:
-		return v
-	case []message.Block:
-		return message.Content(v)
-	case message.Block:
-		return message.Content{v}
-	case message.Message:
-		if v != nil {
-			return v.GetContent()
+		if err := prof.ValidateContentModalities(p.Name(), request.Model, q.Meta().Instructions); err != nil {
+			return fmt.Errorf("question %q instructions: %w", q.Meta().Name, err)
 		}
-	case []message.Message:
-		var out message.Content
-		for _, m := range v {
-			if m != nil {
-				out = append(out, m.GetContent()...)
-			}
-		}
-		return out
-	case message.MessageList:
-		var out message.Content
-		for _, m := range v {
-			if m != nil {
-				out = append(out, m.GetContent()...)
-			}
-		}
-		return out
 	}
 	return nil
 }
 
-func validateDecisionStateWireModalities(model string, state any) error {
-	for _, block := range extractStateContent(state) {
+// SystemOneExtensionID identifies the [SystemOne] request extension.
+const SystemOneExtensionID = "ollama.systemone"
+
+// SystemOne configures an Ollama SystemOne decision request.
+type SystemOne struct {
+	// Runner selects the runner that serves the decision model.
+	Runner string
+}
+
+// ExtensionID returns [SystemOneExtensionID].
+func (SystemOne) ExtensionID() string { return SystemOneExtensionID }
+
+func systemOneRunner(request *decision.Request) string {
+	switch ext := request.Extensions[SystemOneExtensionID].(type) {
+	case SystemOne:
+		return ext.Runner
+	case *SystemOne:
+		if ext != nil {
+			return ext.Runner
+		}
+	}
+	return ""
+}
+
+// encodeDecisionBlock returns the JSON a text or structured block contributes
+// to the state or to question instructions.
+func encodeDecisionBlock(block message.Block) (json.RawMessage, bool, error) {
+	switch b := block.(type) {
+	case *message.TextBlock:
+		data, err := json.Marshal(b.Text)
+		return data, true, err
+	case *message.StructuredBlock:
+		if len(b.Value) == 0 {
+			return json.RawMessage("null"), true, nil
+		}
+		return b.Value, true, nil
+	default:
+		return nil, false, nil
+	}
+}
+
+// encodeDecisionContent encodes the text and structured blocks of content:
+// nothing is an empty string, one block is its value, several are an array.
+// Media blocks are skipped; callers handle them separately.
+func encodeDecisionContent(content message.Content) (json.RawMessage, error) {
+	var values []json.RawMessage
+	for _, block := range content {
+		v, ok, err := encodeDecisionBlock(block)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			values = append(values, v)
+		}
+	}
+	switch len(values) {
+	case 0:
+		return json.Marshal("")
+	case 1:
+		return values[0], nil
+	default:
+		return json.Marshal(values)
+	}
+}
+
+// validateDecisionBlocks rejects the media Ollama SystemOne cannot carry:
+// audio and video anywhere, and images that are not inline bytes in the input.
+// Images are not accepted in question instructions.
+func validateDecisionBlocks(model string, content message.Content, allowImages bool) error {
+	for _, block := range content {
 		switch b := block.(type) {
 		case *message.ImageBlock:
-			return profile.NewUnsupportedModalityError("ollama", model, profile.ModalityImage, "pass images via decision.Input.Images with inline bytes rather than State")
+			if !allowImages {
+				return profile.NewUnsupportedModalityError("ollama", model, profile.ModalityImage, "ollama systemone accepts images only in the input, not in question instructions")
+			}
+			if b == nil || len(b.Data) == 0 {
+				if b != nil && strings.TrimSpace(b.URL) != "" {
+					return profile.NewUnsupportedModalityError("ollama", model, profile.ModalityImage, "ollama systemone only supports inline image data, not URLs")
+				}
+				return profile.NewUnsupportedModalityError("ollama", model, profile.ModalityImage, "image block is empty: missing both data and url")
+			}
 		case *message.AudioBlock:
 			return profile.NewUnsupportedModalityError("ollama", model, profile.ModalityAudio, "ollama systemone does not support audio inputs")
 		case *message.VideoBlock:
 			return profile.NewUnsupportedModalityError("ollama", model, profile.ModalityVideo, "ollama systemone does not support video inputs")
 		case *message.DocumentBlock:
-			_ = b
 			return profile.NewUnsupportedModalityError("ollama", model, profile.ModalityPDF, "ollama systemone does not support document inputs")
+		case *message.TextBlock, *message.StructuredBlock:
+		default:
+			return fmt.Errorf("ollama: unsupported content block %T", block)
 		}
 	}
 	return nil
 }
 
 func toSystemOneRequest(request *decision.Request) (*api.SystemOneRequest, error) {
-	if err := validateDecisionStateWireModalities(request.Model, request.Input.State); err != nil {
+	if err := request.Input.Err(); err != nil {
 		return nil, err
 	}
-
-	// Marshal state
-	var stateRaw json.RawMessage
-	if request.Input.State == nil {
-		data, err := json.Marshal("")
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal empty state: %w", err)
+	if err := validateDecisionBlocks(request.Model, request.Input.Content(), true); err != nil {
+		return nil, err
+	}
+	for i, q := range request.Questions {
+		if q == nil {
+			return nil, fmt.Errorf("ollama: question %d cannot be nil", i)
 		}
-		stateRaw = json.RawMessage(data)
-	} else {
-		data, err := json.Marshal(request.Input.State)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal state: %w", err)
+		if err := validateDecisionBlocks(request.Model, q.Meta().Instructions, false); err != nil {
+			return nil, fmt.Errorf("question %q instructions: %w", q.Meta().Name, err)
 		}
-		stateRaw = json.RawMessage(data)
 	}
 
-	// Multimodal images
+	stateRaw, err := encodeDecisionContent(request.Input.Content())
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal state: %w", err)
+	}
+
 	var images []api.ImageData
-	for _, img := range request.Input.Images {
-		if len(img.Data) == 0 {
-			if strings.TrimSpace(img.URL) != "" {
-				return nil, profile.NewUnsupportedModalityError("ollama", request.Model, profile.ModalityImage, "ollama systemone only supports inline image data, not URLs")
-			}
-			return nil, profile.NewUnsupportedModalityError("ollama", request.Model, profile.ModalityImage, "image block is empty: missing both data and url")
-		}
+	for _, img := range request.Input.Images() {
 		images = append(images, api.ImageData(img.Data))
 	}
 
@@ -174,18 +219,19 @@ func toSystemOneRequest(request *decision.Request) (*api.SystemOneRequest, error
 	questions := new(api.SystemOneQuestions)
 	_ = questions.UnmarshalJSON([]byte("{}"))
 
-	for _, q := range request.Questions {
-		instBytes, err := json.Marshal(q.Instructions)
+	for _, question := range request.Questions {
+		name := question.Meta().Name
+		instBytes, err := encodeDecisionContent(question.Meta().Instructions)
 		if err != nil {
-			return nil, fmt.Errorf("failed to marshal instructions for question %q: %w", q.Name, err)
+			return nil, fmt.Errorf("failed to marshal instructions for question %q: %w", name, err)
 		}
 
 		soq := api.SystemOneQuestion{
 			Instructions: json.RawMessage(instBytes),
 		}
 
-		switch q.Type {
-		case decision.QuestionPredicate:
+		switch q := question.(type) {
+		case decision.PredicateQuestion:
 			soq.Type = "noul"
 			if q.TrueDescription != "" || q.FalseDescription != "" {
 				crit := make(map[string]string)
@@ -197,12 +243,12 @@ func toSystemOneRequest(request *decision.Request) (*api.SystemOneRequest, error
 				}
 				critBytes, err := json.Marshal(crit)
 				if err != nil {
-					return nil, fmt.Errorf("failed to marshal criteria for question %q: %w", q.Name, err)
+					return nil, fmt.Errorf("failed to marshal criteria for question %q: %w", name, err)
 				}
 				soq.Criteria = json.RawMessage(critBytes)
 			}
 
-		case decision.QuestionChoice:
+		case decision.ChoiceQuestion:
 			soq.Type = "choice"
 			var buf bytes.Buffer
 			buf.WriteByte('{')
@@ -212,14 +258,14 @@ func toSystemOneRequest(request *decision.Request) (*api.SystemOneRequest, error
 				}
 				keyBytes, err := json.Marshal(c.Value)
 				if err != nil {
-					return nil, fmt.Errorf("failed to marshal choice value %q in question %q: %w", c.Value, q.Name, err)
+					return nil, fmt.Errorf("failed to marshal choice value %q in question %q: %w", c.Value, name, err)
 				}
 				buf.Write(keyBytes)
 				buf.WriteByte(':')
 				if c.Description != "" {
 					descBytes, err := json.Marshal(c.Description)
 					if err != nil {
-						return nil, fmt.Errorf("failed to marshal choice description in question %q: %w", q.Name, err)
+						return nil, fmt.Errorf("failed to marshal choice description in question %q: %w", name, err)
 					}
 					buf.Write(descBytes)
 				} else {
@@ -229,7 +275,7 @@ func toSystemOneRequest(request *decision.Request) (*api.SystemOneRequest, error
 			buf.WriteByte('}')
 			soq.Criteria = json.RawMessage(buf.Bytes())
 
-		case decision.QuestionScore:
+		case decision.ScoreQuestion:
 			soq.Type = "score"
 			criteriaList := make([]string, len(q.Levels))
 			for i, lvl := range q.Levels {
@@ -241,15 +287,15 @@ func toSystemOneRequest(request *decision.Request) (*api.SystemOneRequest, error
 			}
 			critBytes, err := json.Marshal(criteriaList)
 			if err != nil {
-				return nil, fmt.Errorf("failed to marshal criteria for question %q: %w", q.Name, err)
+				return nil, fmt.Errorf("failed to marshal criteria for question %q: %w", name, err)
 			}
 			soq.Criteria = json.RawMessage(critBytes)
 
 		default:
-			return nil, fmt.Errorf("unsupported question type %q for question %q", q.Type, q.Name)
+			return nil, fmt.Errorf("unsupported question type %q for question %q", question.Kind(), name)
 		}
 
-		questions.Set(q.Name, soq)
+		questions.Set(name, soq)
 	}
 
 	sysReq := &api.SystemOneRequest{
@@ -259,11 +305,7 @@ func toSystemOneRequest(request *decision.Request) (*api.SystemOneRequest, error
 		Questions: questions,
 	}
 
-	if request.Options != nil {
-		if runner, ok := request.Options["runner"].(string); ok && runner != "" {
-			sysReq.Runner = runner
-		}
-	}
+	sysReq.Runner = systemOneRunner(request)
 
 	return sysReq, nil
 }
@@ -296,7 +338,7 @@ type rawScoreAnswer struct {
 func toDecisionResponse(sysResp *api.SystemOneResponse, request *decision.Request) (*decision.Response, error) {
 	questionMap := make(map[string]decision.Question, len(request.Questions))
 	for _, q := range request.Questions {
-		questionMap[q.Name] = q
+		questionMap[q.Meta().Name] = q
 	}
 
 	answers := make(map[string]decision.Answer)
@@ -312,7 +354,7 @@ func toDecisionResponse(sysResp *api.SystemOneResponse, request *decision.Reques
 			ansType := base.Type
 			if ansType == "" {
 				if q, ok := questionMap[name]; ok {
-					switch q.Type {
+					switch q.Kind() {
 					case decision.QuestionPredicate:
 						ansType = "noul"
 					case decision.QuestionChoice:
@@ -329,9 +371,8 @@ func toDecisionResponse(sysResp *api.SystemOneResponse, request *decision.Reques
 				if err := json.Unmarshal(rawJSON, &raw); err != nil {
 					return nil, fmt.Errorf("failed to unmarshal noul answer %q: %w", name, err)
 				}
-				ans := decision.Answer{
-					Name:        name,
-					Type:        decision.QuestionPredicate,
+				ans := decision.PredicateAnswer{
+					AnswerMeta:  decision.AnswerMeta{Name: name},
 					Probability: raw.Noul,
 				}
 				if raw.Confidence > 0 {
@@ -344,18 +385,13 @@ func toDecisionResponse(sysResp *api.SystemOneResponse, request *decision.Reques
 				if err := json.Unmarshal(rawJSON, &raw); err != nil {
 					return nil, fmt.Errorf("failed to unmarshal choice answer %q: %w", name, err)
 				}
-				ans := decision.Answer{
-					Name:       name,
-					Type:       decision.QuestionChoice,
+				ans := decision.ChoiceAnswer{
+					AnswerMeta: decision.AnswerMeta{Name: name, Confidence: raw.Confidence},
 					Choice:     raw.Choice,
-					Confidence: raw.Confidence,
-				}
-				if prob, ok := raw.Probabilities[raw.Choice]; ok {
-					ans.Probability = prob
 				}
 
 				var choiceProbs []decision.OptionProbability
-				if q, ok := questionMap[name]; ok && len(q.Choices) > 0 {
+				if q, ok := questionMap[name].(decision.ChoiceQuestion); ok && len(q.Choices) > 0 {
 					seen := make(map[string]bool, len(q.Choices))
 					for _, c := range q.Choices {
 						var prob float64
@@ -404,15 +440,13 @@ func toDecisionResponse(sysResp *api.SystemOneResponse, request *decision.Reques
 				if err := json.Unmarshal(rawJSON, &raw); err != nil {
 					return nil, fmt.Errorf("failed to unmarshal score answer %q: %w", name, err)
 				}
-				ans := decision.Answer{
-					Name:       name,
-					Type:       decision.QuestionScore,
+				ans := decision.ScoreAnswer{
+					AnswerMeta: decision.AnswerMeta{Name: name, Confidence: raw.Confidence},
 					Score:      raw.Score,
-					Confidence: raw.Confidence,
 				}
 
 				var scoreProbs []decision.LevelProbability
-				if q, ok := questionMap[name]; ok && len(q.Levels) > 0 {
+				if q, ok := questionMap[name].(decision.ScoreQuestion); ok && len(q.Levels) > 0 {
 					scoreProbs = make([]decision.LevelProbability, len(q.Levels))
 					for i := 0; i < len(q.Levels); i++ {
 						var prob float64

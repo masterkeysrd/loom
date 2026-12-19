@@ -18,7 +18,7 @@ import (
     "github.com/masterkeysrd/loom/providers/ollama"
 )
 
-provider, err := loomollama.NewDefaultProvider()
+provider, err := loomollama.NewDefault()
 if err != nil {
     // handle error
 }
@@ -29,6 +29,14 @@ if err != nil {
     log.Fatal(err)
 }
 ```
+
+To target an explicit server or custom transport, use `New`:
+
+```go
+provider, err := loomollama.New("http://gpu-box:11434", loomollama.WithHTTPClient(myClient))
+```
+
+`NewDefault` reads `OLLAMA_HOST` with the same rules as the Ollama CLI (scheme and port optional, for example `localhost` or `0.0.0.0:8080`) and falls back to `http://127.0.0.1:11434`.
 
 ## 3. Local Model Discovery & Overrides
 
@@ -70,7 +78,7 @@ import (
 )
 
 // 1. Create Ollama provider (connects to http://localhost:11434 by default)
-provider, err := loomollama.NewDefaultProvider()
+provider, err := loomollama.NewDefault()
 if err != nil {
     log.Fatal(err)
 }
@@ -109,7 +117,7 @@ import (
     loomollama "github.com/masterkeysrd/loom/providers/ollama"
 )
 
-provider, err := loomollama.NewDefaultProvider()
+provider, err := loomollama.NewDefault()
 if err != nil {
     log.Fatal(err)
 }

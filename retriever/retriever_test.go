@@ -260,10 +260,7 @@ func (m mockDecisionProvider) Name() string { return "mock-decision" }
 func (m mockDecisionProvider) Evaluate(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 	answers := make(map[string]decision.Answer)
 	for _, q := range req.Questions {
-		var text string
-		if s, ok := req.Input.State.(string); ok {
-			text = s
-		}
+		text := req.Input.Text()
 		parts := strings.Split(text, "\n\nDocument:\n")
 		docText := text
 		if len(parts) > 1 {
@@ -280,11 +277,9 @@ func (m mockDecisionProvider) Evaluate(ctx context.Context, req *decision.Reques
 			conf = 0.85
 		}
 
-		answers[q.Name] = decision.Answer{
-			Name:        q.Name,
-			Type:        q.Type,
+		answers[q.Meta().Name] = decision.PredicateAnswer{
+			AnswerMeta:  decision.AnswerMeta{Name: q.Meta().Name, Confidence: conf},
 			Probability: prob,
-			Confidence:  conf,
 		}
 	}
 	return &decision.Response{

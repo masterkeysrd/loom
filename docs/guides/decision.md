@@ -30,6 +30,8 @@ Decision models evaluate structured questions against an input context (arbitrar
   - **`Predicate`**: Binary true/false question with probability and criteria descriptions.
   - **`Choice`**: Categorical classification selecting among discrete options with probability distributions.
   - **`Score`**: Ordinal rating evaluated across an ordered list of descriptive levels.
+  - **`Box`**: Localization of a target in an input image, answered with a bounding box (providers with native support only).
+- **`Input`**: What is evaluated. It is a `message.Content` of text, structured data (`message.StructuredBlock`) and media blocks, built with `decision.Text`, `State`, `Of` and `WithImages`. Question instructions are also content, set with `Question.WithInstructions`.
 - **`Answer`**: The calibrated result containing probabilities, selected choices, expected score, entropy-based confidence, and refusal status.
 - **`PredicateEdge` / `ChoiceRouteEdge`**: Graph edges that integrate decision evaluations directly into Loom workflow graphs.
 
@@ -49,7 +51,7 @@ import (
 )
 
 // Uses OPENAI_API_KEY from environment
-provider, err := loomopenai.NewDefaultProvider()
+provider, err := loomopenai.NewDefault()
 if err != nil {
     log.Fatal(err)
 }
@@ -73,7 +75,7 @@ import (
 )
 
 // Uses GOOGLE_API_KEY or GEMINI_API_KEY from environment
-provider, err := loomgenai.NewDefaultProvider(context.Background())
+provider, err := loomgenai.NewDefault(context.Background())
 if err != nil {
     log.Fatal(err)
 }
@@ -94,7 +96,7 @@ import (
 )
 
 // Connects to http://localhost:11434 by default
-provider, err := loomollama.NewDefaultProvider()
+provider, err := loomollama.NewDefault()
 if err != nil {
     log.Fatal(err)
 }
@@ -115,7 +117,7 @@ import (
 )
 
 // Uses TYPESAFE_API_KEY from environment
-provider, err := loomtypesafe.NewDefaultProvider()
+provider, err := loomtypesafe.NewDefault()
 if err != nil {
     log.Fatal(err)
 }
@@ -129,7 +131,7 @@ Features:
 - **Purpose-built models**: `loomtypesafe.ModelJevLatest` (`"jev-latest"`), `loomtypesafe.ModelJevPreview` (`"jev-preview"`), `loomtypesafe.ModelJev1_14_0` (`"jev-1.14.0"`), and `loomtypesafe.ModelJev1_13_0` (`"jev-1.13.0"`).
 - **Extended context extension**: Use `loomtypesafe.LongContext{Enabled: true}` to raise context limits from 64k to 262k tokens.
 - **Payload optimization & retries**: Automatic gzip compression for requests ≥ 1 KiB, exponential retries on `429` and `529`.
-- **Modality**: Text and structured JSON state (multimodal images not supported).
+- **Modality**: Text, structured JSON state, and PNG/JPEG images (`Input.WithImages`) with `decision.Box` localization questions on Jev 1.14 or later.
 
 ### LLM Fallback Adapter
 If your preferred provider does not offer a native decision endpoint (e.g., Anthropic Claude), you can adapt any standard `llm.Model` into a decision model using `decision.NewFromLLM`.
@@ -143,7 +145,7 @@ import (
     "github.com/masterkeysrd/loom/providers/anthropic"
 )
 
-anthropicProvider, _ := loomanthropic.NewDefaultProvider()
+anthropicProvider, _ := loomanthropic.NewDefault()
 llmModel := llm.NewModel(anthropicProvider, "claude-3-5-sonnet-20241022")
 
 // Wrap LLM model with the adapter
@@ -253,13 +255,13 @@ if err != nil {
     log.Fatal(err)
 }
 
-if fraudAns, ok := resp.Answer("high_fraud_risk"); ok {
+if fraudAns, ok := resp.Predicate("high_fraud_risk"); ok {
     fmt.Printf("Fraud Flag: %v (p=%.2f)\n", fraudAns.Passed(0.70), fraudAns.Probability)
 }
-if actionAns, ok := resp.Answer("review_action"); ok {
+if actionAns, ok := resp.Choice("review_action"); ok {
     fmt.Printf("Recommended Action: %s (confidence: %.2f)\n", actionAns.Choice, actionAns.Confidence)
 }
-if scoreAns, ok := resp.Answer("risk_score"); ok {
+if scoreAns, ok := resp.Score("risk_score"); ok {
     fmt.Printf("Risk Score: %.2f (normalized: %.2f)\n", scoreAns.Score, scoreAns.NormalizedScore())
 }
 ```
@@ -290,14 +292,56 @@ if ans.Passed(0.90) {
 }
 ```
 
+### Input Content
+
+`decision.Of(...)` takes input blocks in order: `*message.TextBlock`, `*message.StructuredBlock` (JSON, built with `message.NewStructured`) the media blocks and `*message.DocumentBlock` (read with `Input.Documents()`). Tool calls and thinking do not satisfy `message.InputBlock`, so they are rejected at compile time. `decision.State(v)` accepts strings, blocks, messages and any other value, which becomes structured data. A value that cannot be encoded is reported when you evaluate.
+
+A block can carry a name in its `Extras` under `message.ExtraNameKey`. Providers that can address named content use it, and others ignore it.
+
+| Provider | Structured data | Images in the input | Images in instructions | Audio, video and documents |
+|---|---|---|---|---|
+| TypeSafe AI | native JSON | yes (PNG and JPEG bytes) | yes | rejected |
+| OpenAI | native JSON part for objects and arrays of objects, text otherwise | yes | yes | rejected |
+| Google GenAI | JSON text | yes | rejected, instructions are text only | accepted in the input, by URL or inline data (MIME type required for inline data) |
+| Ollama | native JSON state | yes, inline bytes only | rejected | rejected |
+| LLM adapter | indented JSON text | yes | rejected | forwarded, validated by the underlying model profile |
+
+Rejections use `profile.ErrUnsupportedModality` and happen before any request is sent. These limits follow each provider's decision API: the OpenAI, Google GenAI and Ollama APIs define only predicate, choice and score questions, Ollama's server rejects video, and OpenAI input parts are text, image and JSON.
+
+### Locating Objects (`Box`)
+
+`decision.Box` is provider-neutral, but only providers with native localization support accept it. Today that is TypeSafe AI only: the OpenAI, Google GenAI and Ollama decision APIs define predicate, choice and score questions, and no box type. It finds a target in an input image and answers with a `decision.BoundingBox`, whose edges are fractions of the image size:
+
+```go
+resp, err := model.Evaluate(ctx,
+    decision.Text("Kitchen photo").WithImages(message.ImageBlock{Data: photo, MIMEType: "image/jpeg"}),
+    decision.Box("mug", "the coffee mug in `state[1]`"),
+)
+mug, _ := resp.Box("mug")
+left, top, right, bottom := mug.Box.Rect(width, height) // pixel coordinates
+```
+
+Box answers are always a box, so pair them with a predicate when the target may be absent. How instructions refer to an image is defined by each provider (TypeSafe addresses blocks by position, such as `state[1]`, or by name). Other providers and the LLM fallback adapter return an error for Box questions. See the [TypeSafe guide](./providers/typesafe.md#images-and-box-questions) for the image rules.
+
 ---
 
 ## 6. Interpreting Calibrated Answers
 
-The `Answer` struct provides helper methods to interpret probabilistic results:
+`Question` and `Answer` are sealed interfaces with one concrete type per kind:
+
+| Question | Answer | Typed lookup |
+|---|---|---|
+| `PredicateQuestion` (`decision.Predicate`) | `PredicateAnswer` | `resp.Predicate(name)` |
+| `ChoiceQuestion` (`decision.Choice`) | `ChoiceAnswer` | `resp.Choice(name)` |
+| `ScoreQuestion` (`decision.Score`) | `ScoreAnswer` | `resp.Score(name)` |
+| `BoxQuestion` (`decision.Box`) | `BoxAnswer` | `resp.Box(name)` |
+
+The typed lookups return `false` when the answer is missing or of another kind. `resp.Answer(name)` returns the sealed `Answer`, which you can type-switch on. Fields shared by every kind (`Name`, `Refused`, `Confidence`) are in `Answer.Meta()` and are promoted on the concrete types. Questions and answers marshal to JSON with a `"type"` discriminator; decode them with `decision.UnmarshalQuestion` and `decision.UnmarshalAnswer`.
+
+`Check`, `Choose` and `Rate` return `*PredicateAnswer`, `*ChoiceAnswer` and `*ScoreAnswer` directly.
 
 ### Probability & Passing Thresholds
-For binary predicates, `Passed(threshold)` verifies that the question was not refused and its probability satisfies your threshold:
+For a `PredicateAnswer`, `Passed(threshold)` verifies that the question was not refused and its probability satisfies your threshold:
 
 ```go
 if ans.Passed(0.85) {
@@ -306,7 +350,7 @@ if ans.Passed(0.85) {
 ```
 
 ### Choice Probabilities
-Retrieve specific choice probabilities via `Prob(value)`:
+On a `ChoiceAnswer`, retrieve specific choice probabilities via `Prob(value)`; `Passed(threshold)` checks the selected choice:
 
 ```go
 pAdmin := ans.Prob("admin")
@@ -314,6 +358,7 @@ pUser := ans.Prob("user")
 ```
 
 ### Ordinal Scores
+On a `ScoreAnswer`:
 - `ans.Score`: Probability-weighted expected score (Σ i × P(i)).
 - `ans.NormalizedScore()`: Expected score scaled to `[0.0, 1.0]`.
 - `ans.TopLevel()`: Returns the `LevelProbability` with the highest probability.

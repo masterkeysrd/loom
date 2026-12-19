@@ -14,9 +14,6 @@ import (
 type ModelConfig struct {
 	// Extensions captures provider-specific configurations.
 	Extensions map[string]Extension `json:"extensions,omitempty"`
-
-	// Options captures arbitrary provider-specific key-value options.
-	Options map[string]any `json:"options,omitempty"`
 }
 
 // Model wraps a [Provider] and specific model name for probabilistic decision evaluation.
@@ -53,10 +50,6 @@ func NewModel(provider Provider, name string, config *ModelConfig) (*Model, erro
 		if len(config.Extensions) > 0 {
 			cfg.Extensions = make(map[string]Extension, len(config.Extensions))
 			maps.Copy(cfg.Extensions, config.Extensions)
-		}
-		if len(config.Options) > 0 {
-			cfg.Options = make(map[string]any, len(config.Options))
-			maps.Copy(cfg.Options, config.Options)
 		}
 		config = &cfg
 	}
@@ -103,10 +96,6 @@ func (m *Model) WithConfig(config ModelConfig) *Model {
 		cfg.Extensions = make(map[string]Extension, len(config.Extensions))
 		maps.Copy(cfg.Extensions, config.Extensions)
 	}
-	if len(config.Options) > 0 {
-		cfg.Options = make(map[string]any, len(config.Options))
-		maps.Copy(cfg.Options, config.Options)
-	}
 	clone.config = &cfg
 	return clone
 }
@@ -140,19 +129,6 @@ func (m *Model) WithExtension(ext Extension) *Model {
 	return clone
 }
 
-// WithOption returns a clone of the model with the given key-value option set.
-func (m *Model) WithOption(key string, value any) *Model {
-	clone := m.clone()
-	if clone.config == nil {
-		clone.config = &ModelConfig{}
-	}
-	if clone.config.Options == nil {
-		clone.config.Options = make(map[string]any)
-	}
-	clone.config.Options[key] = value
-	return clone
-}
-
 // Evaluate evaluates one or more questions against the input context.
 func (m *Model) Evaluate(ctx context.Context, input Input, questions ...Question) (*Response, error) {
 	return m.EvaluateWithOptions(ctx, input, questions)
@@ -162,6 +138,14 @@ func (m *Model) Evaluate(ctx context.Context, input Input, questions ...Question
 func (m *Model) EvaluateWithOptions(ctx context.Context, input Input, questions []Question, opts ...CallOption) (*Response, error) {
 	if len(questions) == 0 {
 		return nil, fmt.Errorf("decision: at least one question must be provided")
+	}
+	for i, q := range questions {
+		if q == nil {
+			return nil, fmt.Errorf("decision: question %d cannot be nil", i)
+		}
+	}
+	if err := input.Err(); err != nil {
+		return nil, err
 	}
 
 	req := &Request{
@@ -174,10 +158,6 @@ func (m *Model) EvaluateWithOptions(ctx context.Context, input Input, questions 
 		if len(m.config.Extensions) > 0 {
 			req.Extensions = make(map[string]Extension, len(m.config.Extensions))
 			maps.Copy(req.Extensions, m.config.Extensions)
-		}
-		if len(m.config.Options) > 0 {
-			req.Options = make(map[string]any, len(m.config.Options))
-			maps.Copy(req.Options, m.config.Options)
 		}
 	}
 
@@ -225,43 +205,43 @@ func (m *Model) EvaluateWithOptions(ctx context.Context, input Input, questions 
 }
 
 // Check evaluates a single binary predicate question named "check" and returns its Answer.
-func (m *Model) Check(ctx context.Context, input Input, instructions string, opts ...CallOption) (*Answer, error) {
+func (m *Model) Check(ctx context.Context, input Input, instructions string, opts ...CallOption) (*PredicateAnswer, error) {
 	q := Predicate("check", instructions)
 	resp, err := m.EvaluateWithOptions(ctx, input, []Question{q}, opts...)
 	if err != nil {
 		return nil, err
 	}
-	ans, ok := resp.Answer("check")
+	ans, ok := resp.Predicate("check")
 	if !ok {
-		return nil, fmt.Errorf("decision: missing answer for question %q", "check")
+		return nil, fmt.Errorf("decision: missing predicate answer for question %q", "check")
 	}
 	return &ans, nil
 }
 
 // Choose evaluates a single categorical choice question named "choice" and returns its Answer.
-func (m *Model) Choose(ctx context.Context, input Input, instructions string, choices []Option, opts ...CallOption) (*Answer, error) {
+func (m *Model) Choose(ctx context.Context, input Input, instructions string, choices []Option, opts ...CallOption) (*ChoiceAnswer, error) {
 	q := Choice("choice", instructions, choices...)
 	resp, err := m.EvaluateWithOptions(ctx, input, []Question{q}, opts...)
 	if err != nil {
 		return nil, err
 	}
-	ans, ok := resp.Answer("choice")
+	ans, ok := resp.Choice("choice")
 	if !ok {
-		return nil, fmt.Errorf("decision: missing answer for question %q", "choice")
+		return nil, fmt.Errorf("decision: missing choice answer for question %q", "choice")
 	}
 	return &ans, nil
 }
 
 // Rate evaluates a single ordinal score question named "score" and returns its Answer.
-func (m *Model) Rate(ctx context.Context, input Input, instructions string, levels []Level, opts ...CallOption) (*Answer, error) {
+func (m *Model) Rate(ctx context.Context, input Input, instructions string, levels []Level, opts ...CallOption) (*ScoreAnswer, error) {
 	q := Score("score", instructions, levels...)
 	resp, err := m.EvaluateWithOptions(ctx, input, []Question{q}, opts...)
 	if err != nil {
 		return nil, err
 	}
-	ans, ok := resp.Answer("score")
+	ans, ok := resp.Score("score")
 	if !ok {
-		return nil, fmt.Errorf("decision: missing answer for question %q", "score")
+		return nil, fmt.Errorf("decision: missing score answer for question %q", "score")
 	}
 	return &ans, nil
 }
@@ -273,10 +253,6 @@ func (m *Model) clone() *Model {
 		if len(m.config.Extensions) > 0 {
 			cfg.Extensions = make(map[string]Extension, len(m.config.Extensions))
 			maps.Copy(cfg.Extensions, m.config.Extensions)
-		}
-		if len(m.config.Options) > 0 {
-			cfg.Options = make(map[string]any, len(m.config.Options))
-			maps.Copy(cfg.Options, m.config.Options)
 		}
 		cp.config = &cfg
 	}

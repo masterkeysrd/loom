@@ -16,8 +16,8 @@ Unlike open-ended generative chat completions ("System Two" reasoning), decision
 |---|---|
 | `Provider` | Interface for concrete decision backends (OpenAI Decisions, Ollama SystemOne, TypeSafe AI, LLMAdapter). |
 | `Model` | High-level wrapper around a `Provider` and model identifier for probabilistic evaluation. Supports shortcuts, batching, and middleware. |
-| `Question` | Structured question definition (`Predicate`, `Choice`, `Score`) with instructions, criteria, choices, or rating levels. |
-| `Answer` | Calibrated evaluation result for a question, containing boolean/choice/score probability distributions, confidence, and refusal status. |
+| `Question` | Sealed interface for question definitions: `PredicateQuestion`, `ChoiceQuestion`, `ScoreQuestion`, `BoxQuestion`, built with `Predicate`, `Choice`, `Score` and `Box`. Marshals to JSON with a `type` tag; decode with `UnmarshalQuestion`. |
+| `Answer` | Sealed interface for the calibrated result of a question: `PredicateAnswer`, `ChoiceAnswer`, `ScoreAnswer` or `BoxAnswer`, each with confidence and refusal status in `Meta()`. Read them with `resp.Predicate/Choice/Score/Box(name)`. |
 | `LLMAdapter` | Adapts any standard `llm.Model` to implement `Provider` via constrained JSON structured outputs. |
 | `PredicateEdge` | Graph routing edge evaluating a binary predicate question against workflow state and routing to `Next` or `ElseNode`. |
 | `ChoiceRouteEdge` | Graph routing edge evaluating a categorical choice question against workflow state and routing according to a route map. |
@@ -39,7 +39,7 @@ import (
 )
 
 // Initialize OpenAI provider (reads OPENAI_API_KEY)
-provider, err := loomopenai.NewDefaultProvider()
+provider, err := loomopenai.NewDefault()
 if err != nil {
     log.Fatal(err)
 }
@@ -61,7 +61,7 @@ import (
 )
 
 // Initialize Ollama provider (connects to http://localhost:11434 by default)
-provider, err := loomollama.NewDefaultProvider()
+provider, err := loomollama.NewDefault()
 if err != nil {
     log.Fatal(err)
 }
@@ -84,7 +84,7 @@ import (
 )
 
 // Initialize TypeSafe AI provider (reads TYPESAFE_API_KEY)
-provider, err := loomtypesafe.NewDefaultProvider()
+provider, err := loomtypesafe.NewDefault()
 if err != nil {
     log.Fatal(err)
 }
@@ -107,7 +107,7 @@ import (
 )
 
 // Standard LLM model (e.g., Anthropic Claude)
-anthropicProvider, _ := loomanthropic.NewDefaultProvider()
+anthropicProvider, _ := loomanthropic.NewDefault()
 llmModel := llm.NewModel(anthropicProvider, "claude-3-5-sonnet-20241022")
 
 // Wrap with LLMAdapter as a decision.Model
@@ -182,16 +182,20 @@ if err != nil {
     log.Fatal(err)
 }
 
-if urgentAns, ok := resp.Answer("is_urgent"); ok {
+if urgentAns, ok := resp.Predicate("is_urgent"); ok {
     fmt.Printf("Urgent: %v (p=%.2f)\n", urgentAns.Passed(0.75), urgentAns.Probability)
 }
-if deptAns, ok := resp.Answer("department"); ok {
+if deptAns, ok := resp.Choice("department"); ok {
     fmt.Printf("Department: %s (confidence=%.2f)\n", deptAns.Choice, deptAns.Confidence)
 }
-if scoreAns, ok := resp.Answer("lead_score"); ok {
+if scoreAns, ok := resp.Score("lead_score"); ok {
     fmt.Printf("Lead score: %.2f (normalized: %.2f)\n", scoreAns.Score, scoreAns.NormalizedScore())
 }
 ```
+
+### Input Content
+
+An `Input` is an ordered `message.Content` of input blocks: text, structured data (`message.NewStructured`) and media. Build it with `decision.Text`, `decision.State` (strings, blocks, messages or any value to encode as structured data), `decision.Of(blocks...)` and `WithImages`. Tool calls, thinking and documents are not input blocks and are rejected. Question instructions are content too, set with `Question.WithInstructions`; give a block a name with `message.ExtraNameKey` in its `Extras` when the provider can address named content. Each provider documents what it accepts, and unsupported media fails with `profile.ErrUnsupportedModality` before any request is sent.
 
 ### Multimodal Image Evaluation
 Decision models can inspect multimodal image inputs alongside text or structured state:
@@ -216,7 +220,7 @@ if ans.Passed(0.85) {
 ```
 
 ### Interpreting Answers
-The `Answer` struct provides calibrated metrics and convenience accessors:
+The concrete answer types provide calibrated metrics and convenience accessors:
 
 ```go
 // 1. Binary Predicate

@@ -70,7 +70,7 @@ import (
     loomtypesafe "github.com/masterkeysrd/loom/providers/typesafe"
 )
 
-tsProvider, _ := loomtypesafe.NewDefaultProvider()
+tsProvider, _ := loomtypesafe.NewDefault()
 decModel, _ := decision.NewModel(tsProvider, loomtypesafe.ModelJevLatest, nil)
 
 reranked := retriever.NewDecisionReranker(

@@ -147,34 +147,28 @@ func TestModel_CloneAndOptions(t *testing.T) {
 	}
 
 	ext := mockExtension{id: "ext1"}
-	m2 := m1.WithExtension(ext).WithOption("key1", "val1")
+	m2 := m1.WithExtension(ext)
 
 	// Ensure m1 was not modified
 	if m1.Config().Extensions != nil && len(m1.Config().Extensions) > 0 {
 		t.Error("m1 config was modified when cloning m2")
-	}
-	if m1.Config().Options != nil && len(m1.Config().Options) > 0 {
-		t.Error("m1 options was modified when cloning m2")
 	}
 
 	// Verify m2 has options
 	if m2.Config().Extensions["ext1"] != ext {
 		t.Errorf("expected extension ext1 in m2")
 	}
-	if m2.Config().Options["key1"] != "val1" {
-		t.Errorf("expected key1=val1 in m2 options")
-	}
 
 	// WithConfig
 	newCfg := decision.ModelConfig{
-		Options: map[string]any{"override": 123},
+		Extensions: map[string]decision.Extension{"override": mockExtension{id: "override"}},
 	}
 	m3 := m2.WithConfig(newCfg)
-	if m3.Config().Options["override"] != 123 {
-		t.Errorf("expected override=123 in m3")
+	if _, ok := m3.Config().Extensions["override"]; !ok {
+		t.Errorf("expected override extension in m3")
 	}
-	if _, ok := m3.Config().Options["key1"]; ok {
-		t.Error("m3 should not have key1 after WithConfig")
+	if _, ok := m3.Config().Extensions["ext1"]; ok {
+		t.Error("m3 should not have ext1 after WithConfig")
 	}
 }
 
@@ -210,15 +204,8 @@ func TestModel_Evaluate(t *testing.T) {
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				receivedReq = req
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"is_urgent": {
-							Name:        "is_urgent",
-							Type:        decision.QuestionPredicate,
-							Probability: 0.95,
-							Confidence:  0.9,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"is_urgent": decision.PredicateAnswer{AnswerMeta: decision.AnswerMeta{Name: "is_urgent", Confidence: 0.9}, Probability: 0.95}},
 					Metrics: &message.TokenMetrics{
 						TotalTokens: 150,
 						Tokens: message.TokenDetails{
@@ -248,7 +235,6 @@ func TestModel_Evaluate(t *testing.T) {
 		resp, err := m.EvaluateWithOptions(ctx, decision.Text("customer email"),
 			[]decision.Question{decision.Predicate("is_urgent", "Check urgency")},
 			decision.WithExtensionOption(ext),
-			decision.WithCallOption("custom_opt", "test_val"),
 		)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -257,11 +243,8 @@ func TestModel_Evaluate(t *testing.T) {
 		if receivedReq.Extensions["test-ext"] != ext {
 			t.Error("expected call option extension to be passed to request")
 		}
-		if receivedReq.Options["custom_opt"] != "test_val" {
-			t.Error("expected custom_opt to be passed in request options")
-		}
 
-		ans, ok := resp.Answer("is_urgent")
+		ans, ok := resp.Predicate("is_urgent")
 		if !ok {
 			t.Fatal("expected is_urgent answer")
 		}
@@ -303,35 +286,20 @@ func TestConvenienceMethods(t *testing.T) {
 				Model:   req.Model,
 				Answers: make(map[string]decision.Answer),
 			}
-			switch q.Name {
+			switch q.Meta().Name {
 			case "check":
-				resp.Answers["check"] = decision.Answer{
-					Name:        "check",
-					Type:        decision.QuestionPredicate,
-					Probability: 0.88,
-					Confidence:  0.8,
-				}
+				resp.Answers["check"] = decision.PredicateAnswer{AnswerMeta: decision.AnswerMeta{Name: "check", Confidence: 0.8}, Probability: 0.88}
 			case "choice":
-				resp.Answers["choice"] = decision.Answer{
-					Name:   "choice",
-					Type:   decision.QuestionChoice,
-					Choice: "optA",
-					ChoiceProbabilities: []decision.OptionProbability{
-						{Value: "optA", Probability: 0.75},
-						{Value: "optB", Probability: 0.25},
-					},
-				}
+				resp.Answers["choice"] = decision.ChoiceAnswer{AnswerMeta: decision.AnswerMeta{Name: "choice"}, Choice: "optA", ChoiceProbabilities: []decision.OptionProbability{
+					{Value: "optA", Probability: 0.75},
+					{Value: "optB", Probability: 0.25},
+				}}
 			case "score":
-				resp.Answers["score"] = decision.Answer{
-					Name:  "score",
-					Type:  decision.QuestionScore,
-					Score: 2.5,
-					ScoreProbabilities: []decision.LevelProbability{
-						{Index: 0, Label: "low", Probability: 0.1},
-						{Index: 1, Label: "medium", Probability: 0.3},
-						{Index: 2, Label: "high", Probability: 0.6},
-					},
-				}
+				resp.Answers["score"] = decision.ScoreAnswer{AnswerMeta: decision.AnswerMeta{Name: "score"}, Score: 2.5, ScoreProbabilities: []decision.LevelProbability{
+					{Index: 0, Label: "low", Probability: 0.1},
+					{Index: 1, Label: "medium", Probability: 0.3},
+					{Index: 2, Label: "high", Probability: 0.6},
+				}}
 			}
 			return resp, nil
 		},
@@ -446,7 +414,7 @@ func TestMiddlewareExecutionOrder(t *testing.T) {
 
 func TestAnswerMethods(t *testing.T) {
 	t.Run("Passed", func(t *testing.T) {
-		a1 := decision.Answer{Probability: 0.85, Refused: false}
+		a1 := decision.PredicateAnswer{AnswerMeta: decision.AnswerMeta{Refused: false}, Probability: 0.85}
 		if !a1.Passed(0.8) {
 			t.Error("expected Passed(0.8) to be true for prob 0.85")
 		}
@@ -457,20 +425,18 @@ func TestAnswerMethods(t *testing.T) {
 			t.Error("expected Passed(0.85) to be true for prob 0.85 (boundary)")
 		}
 
-		aRefused := decision.Answer{Probability: 0.99, Refused: true}
+		aRefused := decision.PredicateAnswer{AnswerMeta: decision.AnswerMeta{Refused: true}, Probability: 0.99}
 		if aRefused.Passed(0.5) {
 			t.Error("expected Passed to be false when Refused is true")
 		}
 	})
 
 	t.Run("Prob", func(t *testing.T) {
-		ans := decision.Answer{
-			ChoiceProbabilities: []decision.OptionProbability{
-				{Value: "red", Probability: 0.6},
-				{Value: "blue", Probability: 0.3},
-				{Value: "green", Probability: 0.1},
-			},
-		}
+		ans := decision.ChoiceAnswer{ChoiceProbabilities: []decision.OptionProbability{
+			{Value: "red", Probability: 0.6},
+			{Value: "blue", Probability: 0.3},
+			{Value: "green", Probability: 0.1},
+		}}
 		if ans.Prob("red") != 0.6 {
 			t.Errorf("expected 0.6 for red, got %v", ans.Prob("red"))
 		}
@@ -483,48 +449,40 @@ func TestAnswerMethods(t *testing.T) {
 	})
 
 	t.Run("NormalizedScore", func(t *testing.T) {
-		emptyAns := decision.Answer{Score: 2.0}
+		emptyAns := decision.ScoreAnswer{Score: 2.0}
 		if emptyAns.NormalizedScore() != 0.0 {
 			t.Errorf("expected 0.0 for empty score probabilities")
 		}
 
-		singleLevel := decision.Answer{
-			Score: 1.0,
-			ScoreProbabilities: []decision.LevelProbability{
-				{Index: 0, Label: "only", Probability: 1.0},
-			},
-		}
+		singleLevel := decision.ScoreAnswer{Score: 1.0, ScoreProbabilities: []decision.LevelProbability{
+			{Index: 0, Label: "only", Probability: 1.0},
+		}}
 		if singleLevel.NormalizedScore() != 0.0 {
 			t.Errorf("expected 0.0 for 1 score level")
 		}
 
 		// 3 levels (indices 0, 1, 2 => max index is 2)
-		threeLevels := decision.Answer{
-			Score: 1.5,
-			ScoreProbabilities: []decision.LevelProbability{
-				{Index: 0, Label: "low", Probability: 0.1},
-				{Index: 1, Label: "mid", Probability: 0.4},
-				{Index: 2, Label: "high", Probability: 0.5},
-			},
-		}
+		threeLevels := decision.ScoreAnswer{Score: 1.5, ScoreProbabilities: []decision.LevelProbability{
+			{Index: 0, Label: "low", Probability: 0.1},
+			{Index: 1, Label: "mid", Probability: 0.4},
+			{Index: 2, Label: "high", Probability: 0.5},
+		}}
 		if threeLevels.NormalizedScore() != 0.75 { // 1.5 / 2 = 0.75
 			t.Errorf("expected 0.75, got %v", threeLevels.NormalizedScore())
 		}
 	})
 
 	t.Run("TopLevel", func(t *testing.T) {
-		emptyAns := decision.Answer{}
+		emptyAns := decision.ScoreAnswer{}
 		if _, ok := emptyAns.TopLevel(); ok {
 			t.Error("expected TopLevel to return false for empty score probabilities")
 		}
 
-		ans := decision.Answer{
-			ScoreProbabilities: []decision.LevelProbability{
-				{Index: 0, Label: "low", Probability: 0.2},
-				{Index: 1, Label: "mid", Probability: 0.55},
-				{Index: 2, Label: "high", Probability: 0.25},
-			},
-		}
+		ans := decision.ScoreAnswer{ScoreProbabilities: []decision.LevelProbability{
+			{Index: 0, Label: "low", Probability: 0.2},
+			{Index: 1, Label: "mid", Probability: 0.55},
+			{Index: 2, Label: "high", Probability: 0.25},
+		}}
 		top, ok := ans.TopLevel()
 		if !ok {
 			t.Fatal("expected TopLevel to return true")
@@ -546,12 +504,10 @@ func TestAnswerMethods(t *testing.T) {
 		}
 
 		resp := &decision.Response{
-			Answers: map[string]decision.Answer{
-				"found": {Name: "found"},
-			},
+			Answers: map[string]decision.Answer{"found": decision.PredicateAnswer{AnswerMeta: decision.AnswerMeta{Name: "found"}}},
 		}
 		ans, ok := resp.Answer("found")
-		if !ok || ans.Name != "found" {
+		if !ok || ans.Meta().Name != "found" {
 			t.Errorf("unexpected answer: %+v, ok=%v", ans, ok)
 		}
 		if _, ok := resp.Answer("missing"); ok {
@@ -610,25 +566,33 @@ func TestConfidenceFromProbabilities(t *testing.T) {
 func TestConstructors(t *testing.T) {
 	t.Run("Input constructors", func(t *testing.T) {
 		inText := decision.Text("sample prompt")
-		if inText.State != "sample prompt" {
-			t.Errorf("expected state 'sample prompt', got %v", inText.State)
+		if inText.Text() != "sample prompt" {
+			t.Errorf("expected text 'sample prompt', got %q", inText.Text())
 		}
 
 		inState := decision.State(map[string]int{"count": 42})
-		if m, ok := inState.State.(map[string]int); !ok || m["count"] != 42 {
-			t.Errorf("expected state with count=42, got %v", inState.State)
+		if inState.Err() != nil {
+			t.Fatalf("unexpected error: %v", inState.Err())
+		}
+		sb, ok := inState.Content()[0].(*message.StructuredBlock)
+		if !ok {
+			t.Fatalf("expected a structured block, got %T", inState.Content()[0])
+		}
+		var m map[string]int
+		if err := sb.Decode(&m); err != nil || m["count"] != 42 {
+			t.Errorf("expected state with count=42, got %v (%v)", m, err)
 		}
 
 		img := message.ImageBlock{URL: "https://example.com/test.png"}
 		inMultimodal := inText.WithImages(img)
-		if len(inMultimodal.Images) != 1 || inMultimodal.Images[0].URL != "https://example.com/test.png" {
-			t.Errorf("expected 1 image, got %+v", inMultimodal.Images)
+		if imgs := inMultimodal.Images(); len(imgs) != 1 || imgs[0].URL != "https://example.com/test.png" {
+			t.Errorf("expected 1 image, got %+v", inMultimodal.Images())
 		}
 	})
 
 	t.Run("Question constructors", func(t *testing.T) {
 		p := decision.Predicate("is_valid", "instructions").WithCriteria("true criteria", "false criteria")
-		if p.Name != "is_valid" || p.Type != decision.QuestionPredicate {
+		if p.Name != "is_valid" || p.Kind() != decision.QuestionPredicate {
 			t.Errorf("unexpected predicate: %+v", p)
 		}
 		if p.TrueDescription != "true criteria" || p.FalseDescription != "false criteria" {
@@ -639,7 +603,7 @@ func TestConstructors(t *testing.T) {
 			decision.Opt("v1", "desc 1"),
 			decision.Opt("v2", "desc 2"),
 		)
-		if c.Name != "category" || c.Type != decision.QuestionChoice || len(c.Choices) != 2 {
+		if c.Name != "category" || c.Kind() != decision.QuestionChoice || len(c.Choices) != 2 {
 			t.Errorf("unexpected choice question: %+v", c)
 		}
 
@@ -648,7 +612,7 @@ func TestConstructors(t *testing.T) {
 			decision.Lvl("good", "acceptable"),
 			decision.Lvl("great", "high"),
 		)
-		if s.Name != "quality" || s.Type != decision.QuestionScore || len(s.Levels) != 3 {
+		if s.Name != "quality" || s.Kind() != decision.QuestionScore || len(s.Levels) != 3 {
 			t.Errorf("unexpected score question: %+v", s)
 		}
 	})
@@ -659,7 +623,6 @@ func TestModel_WithInitialConfig(t *testing.T) {
 	ext := mockExtension{id: "init-ext"}
 	cfg := &decision.ModelConfig{
 		Extensions: map[string]decision.Extension{"init-ext": ext},
-		Options:    map[string]any{"opt1": "val1"},
 	}
 	m, err := decision.NewModel(p, "test-model", cfg)
 	if err != nil {
@@ -669,13 +632,9 @@ func TestModel_WithInitialConfig(t *testing.T) {
 	if m.Config().Extensions["init-ext"] != ext {
 		t.Errorf("expected extension init-ext in model config")
 	}
-	if m.Config().Options["opt1"] != "val1" {
-		t.Errorf("expected option opt1 in model config")
-	}
-
 	// Verify mutating original cfg doesn't mutate model config
-	cfg.Options["opt1"] = "mutated"
-	if m.Config().Options["opt1"] != "val1" {
+	cfg.Extensions["init-ext"] = mockExtension{id: "mutated"}
+	if m.Config().Extensions["init-ext"] != ext {
 		t.Errorf("model config was mutated externally")
 	}
 }
@@ -688,10 +647,8 @@ func TestTelemetryMiddleware(t *testing.T) {
 				name: pName,
 				evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 					return &decision.Response{
-						Model: "res-model",
-						Answers: map[string]decision.Answer{
-							"q1": {Name: "q1", Probability: 1.0},
-						},
+						Model:   "res-model",
+						Answers: map[string]decision.Answer{"q1": decision.PredicateAnswer{AnswerMeta: decision.AnswerMeta{Name: "q1"}, Probability: 1.0}},
 						Metrics: &message.TokenMetrics{
 							TotalTokens: 20,
 							Tokens: message.TokenDetails{
@@ -715,5 +672,15 @@ func TestTelemetryMiddleware(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 		})
+	}
+}
+
+func TestEvaluateRejectsNilQuestion(t *testing.T) {
+	model, err := decision.NewModel(&simpleMockProvider{name: "p"}, "m", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := model.Evaluate(context.Background(), decision.Text("x"), decision.Predicate("a", ""), nil); err == nil {
+		t.Fatal("expected an error for a nil question")
 	}
 }

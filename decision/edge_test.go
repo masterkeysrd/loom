@@ -41,14 +41,8 @@ func TestPredicateEdge(t *testing.T) {
 		provider := &mockEdgeProvider{
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"check": {
-							Name:        "check",
-							Type:        decision.QuestionPredicate,
-							Probability: 0.85,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"check": decision.PredicateAnswer{AnswerMeta: decision.AnswerMeta{Name: "check"}, Probability: 0.85}},
 				}, nil
 			},
 		}
@@ -80,14 +74,8 @@ func TestPredicateEdge(t *testing.T) {
 		provider := &mockEdgeProvider{
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"check": {
-							Name:        "check",
-							Type:        decision.QuestionPredicate,
-							Probability: 0.4,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"check": decision.PredicateAnswer{AnswerMeta: decision.AnswerMeta{Name: "check"}, Probability: 0.4}},
 				}, nil
 			},
 		}
@@ -119,14 +107,8 @@ func TestPredicateEdge(t *testing.T) {
 		provider := &mockEdgeProvider{
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"check": {
-							Name:        "check",
-							Type:        decision.QuestionPredicate,
-							Probability: 0.5,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"check": decision.PredicateAnswer{AnswerMeta: decision.AnswerMeta{Name: "check"}, Probability: 0.5}},
 				}, nil
 			},
 		}
@@ -158,15 +140,8 @@ func TestPredicateEdge(t *testing.T) {
 		provider := &mockEdgeProvider{
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"check": {
-							Name:        "check",
-							Type:        decision.QuestionPredicate,
-							Refused:     true,
-							Probability: 0.99,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"check": decision.PredicateAnswer{AnswerMeta: decision.AnswerMeta{Name: "check", Refused: true}, Probability: 0.99}},
 				}, nil
 			},
 		}
@@ -198,14 +173,8 @@ func TestPredicateEdge(t *testing.T) {
 		provider := &mockEdgeProvider{
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"check": {
-							Name:    "check",
-							Type:    decision.QuestionPredicate,
-							Refused: true,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"check": decision.PredicateAnswer{AnswerMeta: decision.AnswerMeta{Name: "check", Refused: true}}},
 				}, nil
 			},
 		}
@@ -235,7 +204,7 @@ func TestPredicateEdge(t *testing.T) {
 
 	t.Run("error handling", func(t *testing.T) {
 		t.Run("nil model", func(t *testing.T) {
-			edge := decision.NewConditionalEdge[testWorkflowState](
+			edge := decision.NewConditionalEdge(
 				nil,
 				"target",
 				"check",
@@ -300,15 +269,8 @@ func TestChoiceRouteEdge(t *testing.T) {
 		provider := &mockEdgeProvider{
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"choice": {
-							Name:       "choice",
-							Type:       decision.QuestionChoice,
-							Choice:     "billing",
-							Confidence: 0.95,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"choice": decision.ChoiceAnswer{AnswerMeta: decision.AnswerMeta{Name: "choice", Confidence: 0.95}, Choice: "billing"}},
 				}, nil
 			},
 		}
@@ -340,15 +302,8 @@ func TestChoiceRouteEdge(t *testing.T) {
 		provider := &mockEdgeProvider{
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"choice": {
-							Name:       "choice",
-							Type:       decision.QuestionChoice,
-							Choice:     "tech",
-							Confidence: 0.45,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"choice": decision.ChoiceAnswer{AnswerMeta: decision.AnswerMeta{Name: "choice", Confidence: 0.45}, Choice: "tech"}},
 				}, nil
 			},
 		}
@@ -399,14 +354,8 @@ func TestChoiceRouteEdge(t *testing.T) {
 		provider := &mockEdgeProvider{
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"choice": {
-							Name:    "choice",
-							Type:    decision.QuestionChoice,
-							Refused: true,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"choice": decision.ChoiceAnswer{AnswerMeta: decision.AnswerMeta{Name: "choice", Refused: true}}},
 				}, nil
 			},
 		}
@@ -457,15 +406,8 @@ func TestChoiceRouteEdge(t *testing.T) {
 		provider := &mockEdgeProvider{
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"choice": {
-							Name:       "choice",
-							Type:       decision.QuestionChoice,
-							Choice:     "unknown_option",
-							Confidence: 0.99,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"choice": decision.ChoiceAnswer{AnswerMeta: decision.AnswerMeta{Name: "choice", Confidence: 0.99}, Choice: "unknown_option"}},
 				}, nil
 			},
 		}
@@ -507,7 +449,7 @@ func TestChoiceRouteEdge(t *testing.T) {
 
 	t.Run("error handling", func(t *testing.T) {
 		t.Run("nil model", func(t *testing.T) {
-			edge := decision.NewRouteEdge[testWorkflowState](
+			edge := decision.NewRouteEdge(
 				nil,
 				"Categorize",
 				choices,
@@ -613,15 +555,8 @@ func TestChoiceRouteEdge_GraphIntegration(t *testing.T) {
 		provider := &mockEdgeProvider{
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"choice": {
-							Name:       "choice",
-							Type:       decision.QuestionChoice,
-							Choice:     "billing",
-							Confidence: 0.92,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"choice": decision.ChoiceAnswer{AnswerMeta: decision.AnswerMeta{Name: "choice", Confidence: 0.92}, Choice: "billing"}},
 				}, nil
 			},
 		}
@@ -659,15 +594,8 @@ func TestChoiceRouteEdge_GraphIntegration(t *testing.T) {
 		provider := &mockEdgeProvider{
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"choice": {
-							Name:       "choice",
-							Type:       decision.QuestionChoice,
-							Choice:     "technical",
-							Confidence: 0.35,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"choice": decision.ChoiceAnswer{AnswerMeta: decision.AnswerMeta{Name: "choice", Confidence: 0.35}, Choice: "technical"}},
 				}, nil
 			},
 		}
@@ -706,14 +634,8 @@ func TestChoiceRouteEdge_GraphIntegration(t *testing.T) {
 		provider := &mockEdgeProvider{
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"choice": {
-							Name:    "choice",
-							Type:    decision.QuestionChoice,
-							Refused: true,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"choice": decision.ChoiceAnswer{AnswerMeta: decision.AnswerMeta{Name: "choice", Refused: true}}},
 				}, nil
 			},
 		}
@@ -787,14 +709,8 @@ func TestPredicateEdge_GraphIntegration(t *testing.T) {
 		provider := &mockEdgeProvider{
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"check": {
-							Name:        "check",
-							Type:        decision.QuestionPredicate,
-							Probability: 0.9,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"check": decision.PredicateAnswer{AnswerMeta: decision.AnswerMeta{Name: "check"}, Probability: 0.9}},
 				}, nil
 			},
 		}
@@ -824,14 +740,8 @@ func TestPredicateEdge_GraphIntegration(t *testing.T) {
 		provider := &mockEdgeProvider{
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"check": {
-							Name:        "check",
-							Type:        decision.QuestionPredicate,
-							Probability: 0.3,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"check": decision.PredicateAnswer{AnswerMeta: decision.AnswerMeta{Name: "check"}, Probability: 0.3}},
 				}, nil
 			},
 		}
@@ -1072,14 +982,8 @@ func TestDecisionEdges_ContextPropagationInGraph(t *testing.T) {
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				receivedCtx = ctx
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"check": {
-							Name:        "check",
-							Type:        decision.QuestionPredicate,
-							Probability: 0.95,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"check": decision.PredicateAnswer{AnswerMeta: decision.AnswerMeta{Name: "check"}, Probability: 0.95}},
 				}, nil
 			},
 		}
@@ -1139,15 +1043,8 @@ func TestDecisionEdges_ContextPropagationInGraph(t *testing.T) {
 			evaluateFunc: func(ctx context.Context, req *decision.Request) (*decision.Response, error) {
 				receivedCtx = ctx
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"choice": {
-							Name:       "choice",
-							Type:       decision.QuestionChoice,
-							Choice:     "billing",
-							Confidence: 0.95,
-						},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"choice": decision.ChoiceAnswer{AnswerMeta: decision.AnswerMeta{Name: "choice", Confidence: 0.95}, Choice: "billing"}},
 				}, nil
 			},
 		}
@@ -1216,10 +1113,8 @@ func TestDecisionEdges_ContextPropagationInGraph(t *testing.T) {
 					return nil, receivedErr
 				}
 				return &decision.Response{
-					Model: req.Model,
-					Answers: map[string]decision.Answer{
-						"check": {Name: "check", Type: decision.QuestionPredicate, Probability: 0.9},
-					},
+					Model:   req.Model,
+					Answers: map[string]decision.Answer{"check": decision.PredicateAnswer{AnswerMeta: decision.AnswerMeta{Name: "check"}, Probability: 0.9}},
 				}, nil
 			},
 		}

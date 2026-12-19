@@ -92,16 +92,35 @@ func (a *LLMAdapter) Evaluate(ctx context.Context, req *Request) (*Response, err
 		return nil, errors.New("decision: at least one question must be provided")
 	}
 
+	if err := req.Input.Err(); err != nil {
+		return nil, err
+	}
+	for i, q := range req.Questions {
+		if q == nil {
+			return nil, fmt.Errorf("decision: question %d cannot be nil", i)
+		}
+		meta := q.Meta()
+		if q.Kind() == QuestionBox {
+			return nil, fmt.Errorf("decision: box question %q is not supported by LLM-backed decision models", meta.Name)
+		}
+		if HasMedia(meta.Instructions) {
+			return nil, fmt.Errorf("decision: question %q has media in its instructions, which LLM-backed decision models do not support; pass images in the input", meta.Name)
+		}
+	}
+
 	sysPrompt, userPrompt, err := buildPrompt(req)
 	if err != nil {
 		return nil, err
 	}
 
-	userBlocks := make([]message.Block, 0, 1+len(req.Input.Images))
+	content := req.Input.Content()
+	userBlocks := make([]message.Block, 0, 1+len(content))
 	userBlocks = append(userBlocks, &message.TextBlock{Text: userPrompt})
-	for _, img := range req.Input.Images {
-		imgCopy := img
-		userBlocks = append(userBlocks, &imgCopy)
+	for _, block := range content {
+		switch block.(type) {
+		case message.MediaContent, *message.DocumentBlock:
+			userBlocks = append(userBlocks, message.CloneBlock(block))
+		}
 	}
 
 	messages := []message.Message{
@@ -141,26 +160,19 @@ func (a *LLMAdapter) Evaluate(ctx context.Context, req *Request) (*Response, err
 	}
 
 	for _, q := range req.Questions {
-		rawQ, ok := answersMap[q.Name]
+		name := q.Meta().Name
+		rawQ, ok := answersMap[name]
 		if !ok {
-			resp.Answers[q.Name] = Answer{
-				Name:    q.Name,
-				Type:    q.Type,
-				Refused: true,
-			}
+			resp.Answers[name] = RefusedAnswer(q)
 			continue
 		}
 
 		ans, err := parseAnswer(q, rawQ)
 		if err != nil {
-			resp.Answers[q.Name] = Answer{
-				Name:    q.Name,
-				Type:    q.Type,
-				Refused: true,
-			}
+			resp.Answers[name] = RefusedAnswer(q)
 			continue
 		}
-		resp.Answers[q.Name] = ans
+		resp.Answers[name] = ans
 	}
 
 	return resp, nil
@@ -176,16 +188,13 @@ type rawAnswerItem struct {
 func parseAnswer(q Question, rawData json.RawMessage) (Answer, error) {
 	var item rawAnswerItem
 	if err := json.Unmarshal(rawData, &item); err != nil {
-		return Answer{}, err
+		return nil, err
 	}
+	meta := AnswerMeta{Name: q.Meta().Name, Refused: item.Refused}
 
-	switch q.Type {
-	case QuestionPredicate:
-		ans := Answer{
-			Name:    q.Name,
-			Type:    QuestionPredicate,
-			Refused: item.Refused,
-		}
+	switch q := q.(type) {
+	case PredicateQuestion:
+		ans := PredicateAnswer{AnswerMeta: meta}
 
 		var prob float64
 		if item.Probability != nil {
@@ -204,7 +213,6 @@ func parseAnswer(q Question, rawData json.RawMessage) (Answer, error) {
 			}
 		}
 
-		// Clamp to [0, 1]
 		if prob < 0 {
 			prob = 0
 		} else if prob > 1 {
@@ -217,12 +225,8 @@ func parseAnswer(q Question, rawData json.RawMessage) (Answer, error) {
 		}
 		return ans, nil
 
-	case QuestionChoice:
-		ans := Answer{
-			Name:    q.Name,
-			Type:    QuestionChoice,
-			Refused: item.Refused,
-		}
+	case ChoiceQuestion:
+		ans := ChoiceAnswer{AnswerMeta: meta}
 
 		var rawProbs any
 		if len(item.Probabilities) > 0 {
@@ -231,7 +235,6 @@ func parseAnswer(q Question, rawData json.RawMessage) (Answer, error) {
 
 		ans.ChoiceProbabilities = parseChoiceProbabilities(rawProbs, q.Choices)
 
-		// Pick choice: highest probability if not set or invalid
 		choice := strings.TrimSpace(item.Choice)
 		valid := false
 		for _, ch := range q.Choices {
@@ -263,12 +266,8 @@ func parseAnswer(q Question, rawData json.RawMessage) (Answer, error) {
 		}
 		return ans, nil
 
-	case QuestionScore:
-		ans := Answer{
-			Name:    q.Name,
-			Type:    QuestionScore,
-			Refused: item.Refused,
-		}
+	case ScoreQuestion:
+		ans := ScoreAnswer{AnswerMeta: meta}
 
 		var rawProbs any
 		if len(item.Probabilities) > 0 {
@@ -277,7 +276,6 @@ func parseAnswer(q Question, rawData json.RawMessage) (Answer, error) {
 
 		ans.ScoreProbabilities = parseScoreProbabilities(rawProbs, q.Levels)
 
-		// Compute score as probability-weighted average sum(i * P(i))
 		var score float64
 		for i, lp := range ans.ScoreProbabilities {
 			score += float64(i) * lp.Probability
@@ -294,11 +292,7 @@ func parseAnswer(q Question, rawData json.RawMessage) (Answer, error) {
 		return ans, nil
 
 	default:
-		return Answer{
-			Name:    q.Name,
-			Type:    q.Type,
-			Refused: item.Refused,
-		}, nil
+		return RefusedAnswer(q), nil
 	}
 }
 
@@ -485,23 +479,24 @@ func extractAnswersMap(rawText string, questions []Question) (map[string]json.Ra
 	}
 
 	for _, q := range questions {
-		if _, ok := answersMap[q.Name]; !ok {
-			if val, exists := rawMap[q.Name]; exists {
-				answersMap[q.Name] = val
+		name := q.Meta().Name
+		if _, ok := answersMap[name]; !ok {
+			if val, exists := rawMap[name]; exists {
+				answersMap[name] = val
 			}
 		}
 	}
 
 	// Single question fallback: root object itself represents the answer
 	if len(questions) == 1 {
-		q := questions[0]
-		if _, ok := answersMap[q.Name]; !ok {
+		name := questions[0].Meta().Name
+		if _, ok := answersMap[name]; !ok {
 			_, hasProb := rawMap["probability"]
 			_, hasProbs := rawMap["probabilities"]
 			_, hasChoice := rawMap["choice"]
 			_, hasRefused := rawMap["refused"]
 			if hasProb || hasProbs || hasChoice || hasRefused {
-				answersMap[q.Name] = json.RawMessage(rawText)
+				answersMap[name] = json.RawMessage(rawText)
 			}
 		}
 	}
@@ -514,12 +509,13 @@ func buildSchema(questions []Question) *jsonschema.Schema {
 	answersRequired := make([]string, 0, len(questions))
 
 	for _, q := range questions {
-		answersRequired = append(answersRequired, q.Name)
-		switch q.Type {
-		case QuestionPredicate:
+		name := q.Meta().Name
+		answersRequired = append(answersRequired, name)
+		switch q := q.(type) {
+		case PredicateQuestion:
 			minVal := 0.0
 			maxVal := 1.0
-			answersProps[q.Name] = &jsonschema.Schema{
+			answersProps[name] = &jsonschema.Schema{
 				Type: "object",
 				Properties: map[string]*jsonschema.Schema{
 					"refused": {
@@ -536,7 +532,7 @@ func buildSchema(questions []Question) *jsonschema.Schema {
 				Required: []string{"refused", "probability"},
 			}
 
-		case QuestionChoice:
+		case ChoiceQuestion:
 			choiceEnums := make([]any, len(q.Choices))
 			probProps := make(map[string]*jsonschema.Schema, len(q.Choices))
 			probReq := make([]string, len(q.Choices))
@@ -551,7 +547,7 @@ func buildSchema(questions []Question) *jsonschema.Schema {
 					Maximum: &maxVal,
 				}
 			}
-			answersProps[q.Name] = &jsonschema.Schema{
+			answersProps[name] = &jsonschema.Schema{
 				Type: "object",
 				Properties: map[string]*jsonschema.Schema{
 					"refused": {
@@ -573,12 +569,12 @@ func buildSchema(questions []Question) *jsonschema.Schema {
 				Required: []string{"refused", "choice", "probabilities"},
 			}
 
-		case QuestionScore:
+		case ScoreQuestion:
 			minVal := 0.0
 			maxVal := 1.0
 			minItems := len(q.Levels)
 			maxItems := len(q.Levels)
-			answersProps[q.Name] = &jsonschema.Schema{
+			answersProps[name] = &jsonschema.Schema{
 				Type: "object",
 				Properties: map[string]*jsonschema.Schema{
 					"refused": {
@@ -619,10 +615,7 @@ func buildPrompt(req *Request) (string, string, error) {
 	sysPrompt := "You are an expert decision evaluation system. You evaluate the provided context against a set of structured questions and output calibrated probabilities and decisions in JSON format strictly conforming to the required schema."
 
 	var sb strings.Builder
-	stateStr, err := formatState(req.Input.State)
-	if err != nil {
-		return "", "", err
-	}
+	stateStr := req.Input.Text()
 	if stateStr != "" {
 		sb.WriteString("## Context\n")
 		sb.WriteString(stateStr)
@@ -631,19 +624,20 @@ func buildPrompt(req *Request) (string, string, error) {
 
 	sb.WriteString("## Questions to Evaluate\n\n")
 	for i, q := range req.Questions {
-		fmt.Fprintf(&sb, "### %d. %s (type: %s)\n", i+1, q.Name, q.Type)
-		if q.Instructions != "" {
-			fmt.Fprintf(&sb, "Instructions: %s\n", q.Instructions)
+		meta := q.Meta()
+		fmt.Fprintf(&sb, "### %d. %s (type: %s)\n", i+1, meta.Name, q.Kind())
+		if text := meta.Instructions.Text(); text != "" {
+			fmt.Fprintf(&sb, "Instructions: %s\n", text)
 		}
-		switch q.Type {
-		case QuestionPredicate:
+		switch q := q.(type) {
+		case PredicateQuestion:
 			if q.TrueDescription != "" {
 				fmt.Fprintf(&sb, "True condition: %s\n", q.TrueDescription)
 			}
 			if q.FalseDescription != "" {
 				fmt.Fprintf(&sb, "False condition: %s\n", q.FalseDescription)
 			}
-		case QuestionChoice:
+		case ChoiceQuestion:
 			sb.WriteString("Options:\n")
 			for _, opt := range q.Choices {
 				if opt.Description != "" {
@@ -652,7 +646,7 @@ func buildPrompt(req *Request) (string, string, error) {
 					fmt.Fprintf(&sb, "- %s\n", opt.Value)
 				}
 			}
-		case QuestionScore:
+		case ScoreQuestion:
 			sb.WriteString("Levels (0 to N-1):\n")
 			for idx, lvl := range q.Levels {
 				if lvl.Description != "" {
@@ -667,24 +661,6 @@ func buildPrompt(req *Request) (string, string, error) {
 
 	sb.WriteString("Evaluate all questions objectively. Respond strictly with JSON adhering to the specified schema.")
 	return sysPrompt, sb.String(), nil
-}
-
-func formatState(state any) (string, error) {
-	if state == nil {
-		return "", nil
-	}
-	switch v := state.(type) {
-	case string:
-		return v, nil
-	case []byte:
-		return string(v), nil
-	default:
-		b, err := json.MarshalIndent(v, "", "  ")
-		if err != nil {
-			return "", fmt.Errorf("failed to marshal input state: %w", err)
-		}
-		return string(b), nil
-	}
 }
 
 func cleanJSON(s string) string {

@@ -64,14 +64,14 @@ func main() {
 
 	switch strings.ToLower(providerFlag) {
 	case "ollama":
-		p, err := loomollama.NewDefaultProvider()
+		p, err := loomollama.NewDefault()
 		if err != nil {
 			log.Fatalf("failed to create Ollama provider: %v", err)
 		}
 		llmProvider = p
 		decisionProvider = p
 	case "openai":
-		p, err := loomopenai.NewDefaultProvider()
+		p, err := loomopenai.NewDefault()
 		if err != nil {
 			log.Fatalf("failed to create OpenAI provider: %v", err)
 		}
@@ -84,7 +84,7 @@ func main() {
 		if modelFlag == "nimble" {
 			modelFlag = loomtypesafe.ModelJevLatest
 		}
-		p, err := loomtypesafe.NewDefaultProvider()
+		p, err := loomtypesafe.NewDefault()
 		if err != nil {
 			log.Fatalf("failed to create TypeSafe provider: %v", err)
 		}
@@ -155,14 +155,14 @@ func main() {
 	}
 
 	// 1. Urgency Predicate
-	if ans, ok := resp.Answer("is_urgent"); ok {
-		fmt.Printf("1. Predicate Question: %q\n", ans.Name)
+	if ans, ok := resp.Predicate("is_urgent"); ok {
+		fmt.Printf("1. Predicate Question: %q\n", ans.Meta().Name)
 		fmt.Printf("   Probability: %.2f (Passed >= 0.80: %t)\n\n", ans.Probability, ans.Passed(0.80))
 	}
 
 	// 2. Department Choice
-	if ans, ok := resp.Answer("department"); ok {
-		fmt.Printf("2. Choice Question: %q\n", ans.Name)
+	if ans, ok := resp.Choice("department"); ok {
+		fmt.Printf("2. Choice Question: %q\n", ans.Meta().Name)
 		fmt.Printf("   Top Choice:  %q (Confidence: %.2f)\n", ans.Choice, ans.Confidence)
 		fmt.Println("   Option Probabilities:")
 		for _, cp := range ans.ChoiceProbabilities {
@@ -172,9 +172,9 @@ func main() {
 	}
 
 	// 3. Severity Score
-	if ans, ok := resp.Answer("severity"); ok {
+	if ans, ok := resp.Score("severity"); ok {
 		topLvl, _ := ans.TopLevel()
-		fmt.Printf("3. Score Question: %q\n", ans.Name)
+		fmt.Printf("3. Score Question: %q\n", ans.Meta().Name)
 		fmt.Printf("   Expected Score:   %.2f (Normalized: %.2f)\n", ans.Score, ans.NormalizedScore())
 		fmt.Printf("   Top Level:        %q (Probability: %.2f)\n", topLvl.Label, topLvl.Probability)
 		fmt.Println("   Level Distribution:")

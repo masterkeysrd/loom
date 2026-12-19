@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/masterkeysrd/loom/decision"
@@ -142,7 +143,7 @@ func TestLLM_Predicate(t *testing.T) {
 		t.Fatalf("Evaluate returned error: %v", err)
 	}
 
-	ans, ok := resp.Answer("is_valid")
+	ans, ok := resp.Predicate("is_valid")
 	if !ok {
 		t.Fatal("missing answer for 'is_valid'")
 	}
@@ -172,7 +173,7 @@ func TestLLM_Predicate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Evaluate error: %v", err)
 		}
-		ans, _ := resp.Answer("is_valid")
+		ans, _ := resp.Predicate("is_valid")
 		if ans.Probability != 1.0 {
 			t.Errorf("expected clamped probability 1.0, got %f", ans.Probability)
 		}
@@ -184,7 +185,7 @@ func TestLLM_Predicate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Evaluate error: %v", err)
 		}
-		ans, _ = resp.Answer("is_valid")
+		ans, _ = resp.Predicate("is_valid")
 		if ans.Probability != 0.0 {
 			t.Errorf("expected clamped probability 0.0, got %f", ans.Probability)
 		}
@@ -233,7 +234,7 @@ func TestLLM_Choice(t *testing.T) {
 			t.Fatalf("Evaluate error: %v", err)
 		}
 
-		ans, ok := resp.Answer("department")
+		ans, ok := resp.Choice("department")
 		if !ok {
 			t.Fatal("missing answer for 'department'")
 		}
@@ -301,7 +302,7 @@ func TestLLM_Choice(t *testing.T) {
 			t.Fatalf("Evaluate error: %v", err)
 		}
 
-		ans, _ := resp.Answer("priority")
+		ans, _ := resp.Choice("priority")
 		if ans.Choice != "medium" {
 			t.Errorf("expected choice 'medium' picked by highest probability, got %q", ans.Choice)
 		}
@@ -343,7 +344,7 @@ func TestLLM_Choice(t *testing.T) {
 			t.Fatalf("Evaluate error: %v", err)
 		}
 
-		ans, _ := resp.Answer("env")
+		ans, _ := resp.Choice("env")
 		if math.Abs(ans.Prob("prod")-0.7) > 1e-6 {
 			t.Errorf("expected normalized prob for prod 0.7, got %f", ans.Prob("prod"))
 		}
@@ -386,7 +387,7 @@ func TestLLM_Score(t *testing.T) {
 			t.Fatalf("Evaluate error: %v", err)
 		}
 
-		ans, ok := resp.Answer("experience")
+		ans, ok := resp.Score("experience")
 		if !ok {
 			t.Fatal("missing answer for 'experience'")
 		}
@@ -441,7 +442,7 @@ func TestLLM_Score(t *testing.T) {
 			t.Fatalf("Evaluate error: %v", err)
 		}
 
-		ans, _ := resp.Answer("experience")
+		ans, _ := resp.Score("experience")
 		// 0*0.2 + 1*0.8 + 2*0.0 = 0.8
 		expectedScore := 0.8
 		if math.Abs(ans.Score-expectedScore) > 1e-6 {
@@ -478,7 +479,7 @@ func TestLLM_Score(t *testing.T) {
 			t.Fatalf("Evaluate error: %v", err)
 		}
 
-		ans, _ := resp.Answer("experience")
+		ans, _ := resp.Score("experience")
 		expectedScore := 0.5
 		if math.Abs(ans.Score-expectedScore) > 1e-6 {
 			t.Errorf("expected score %f, got %f", expectedScore, ans.Score)
@@ -516,7 +517,7 @@ func TestLLM_Refusal(t *testing.T) {
 		t.Fatalf("Evaluate error: %v", err)
 	}
 
-	predAns, _ := resp.Answer("pred")
+	predAns, _ := resp.Predicate("pred")
 	if !predAns.Refused {
 		t.Error("expected pred to be refused")
 	}
@@ -527,7 +528,7 @@ func TestLLM_Refusal(t *testing.T) {
 		t.Errorf("expected confidence 0 on refusal, got %f", predAns.Confidence)
 	}
 
-	chAns, _ := resp.Answer("ch")
+	chAns, _ := resp.Choice("ch")
 	if !chAns.Refused {
 		t.Error("expected ch to be refused")
 	}
@@ -535,7 +536,7 @@ func TestLLM_Refusal(t *testing.T) {
 		t.Errorf("expected confidence 0 on refusal, got %f", chAns.Confidence)
 	}
 
-	scAns, _ := resp.Answer("sc")
+	scAns, _ := resp.Score("sc")
 	if !scAns.Refused {
 		t.Error("expected sc to be refused")
 	}
@@ -573,7 +574,7 @@ func TestLLM_ImagePassing(t *testing.T) {
 		t.Fatalf("Evaluate error: %v", err)
 	}
 
-	ans, _ := resp.Answer("has_cat")
+	ans, _ := resp.Predicate("has_cat")
 	if ans.Probability < 0.9 {
 		t.Errorf("expected high probability, got %f", ans.Probability)
 	}
@@ -780,7 +781,7 @@ func TestLLM_StructuredStateAndMarkdownCleanup(t *testing.T) {
 		t.Fatalf("Evaluate error: %v", err)
 	}
 
-	ans, _ := resp.Answer("multi")
+	ans, _ := resp.Predicate("multi")
 	if math.Abs(ans.Probability-0.77) > 1e-6 {
 		t.Errorf("expected probability 0.77, got %f", ans.Probability)
 	}
@@ -803,5 +804,97 @@ func TestLLM_ProviderError(t *testing.T) {
 	})
 	if !errors.Is(err, expectedErr) {
 		t.Errorf("expected error %v, got %v", expectedErr, err)
+	}
+}
+
+func TestLLMAdapterRejectsBoxQuestions(t *testing.T) {
+	p := &mockLLMProvider{
+		name: "test-provider",
+		responseHandler: func(context.Context, *llm.Request) (string, *message.TokenMetrics, error) {
+			t.Error("the LLM must not be called for box questions")
+			return "{}", nil, nil
+		},
+	}
+	model, err := llm.NewModel(p, "test-model", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := decision.NewLLMAdapter(model)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = adapter.Evaluate(context.Background(), &decision.Request{
+		Input:     decision.Text("x"),
+		Questions: []decision.Question{decision.Box("mug", "the mug")},
+	})
+	if err == nil || !strings.Contains(err.Error(), "box question") {
+		t.Fatalf("expected a box question error, got %v", err)
+	}
+}
+
+func TestLLMAdapterForwardsEveryMediaBlock(t *testing.T) {
+	var seen message.Content
+	p := &mockLLMProvider{
+		name: "test-provider",
+		responseHandler: func(_ context.Context, req *llm.Request) (string, *message.TokenMetrics, error) {
+			seen = req.Messages[len(req.Messages)-1].GetContent()
+			return `{"answers":{"p":{"refused":false,"probability":0.5}}}`, nil, nil
+		},
+	}
+	model, err := llm.NewModel(p, "test-model", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := decision.NewLLMAdapter(model)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = adapter.Evaluate(context.Background(), &decision.Request{
+		Input: decision.Of(
+			&message.TextBlock{Text: "context"},
+			&message.ImageBlock{URL: "u"},
+			&message.AudioBlock{URL: "a"},
+			&message.VideoBlock{URL: "v"},
+			&message.DocumentBlock{URL: "d", MIMEType: "application/pdf"},
+		),
+		Questions: []decision.Question{decision.Predicate("p", "ok?")},
+	})
+	if err != nil {
+		t.Fatalf("Evaluate returned error: %v", err)
+	}
+
+	var kinds []message.BlockKind
+	for _, b := range seen {
+		kinds = append(kinds, b.Kind())
+	}
+	want := []message.BlockKind{message.BlockKindText, message.BlockKindImage, message.BlockKindAudio, message.BlockKindVideo, message.BlockKindDocument}
+	if len(kinds) != len(want) {
+		t.Fatalf("blocks = %v, want %v", kinds, want)
+	}
+	for i := range want {
+		if kinds[i] != want[i] {
+			t.Fatalf("blocks = %v, want %v", kinds, want)
+		}
+	}
+}
+
+func TestLLMAdapterReportsInputError(t *testing.T) {
+	p := &mockLLMProvider{name: "test-provider"}
+	model, err := llm.NewModel(p, "test-model", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := decision.NewLLMAdapter(model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = adapter.Evaluate(context.Background(), &decision.Request{
+		Input:     decision.State(make(chan int)),
+		Questions: []decision.Question{decision.Predicate("p", "ok?")},
+	})
+	if err == nil {
+		t.Fatal("expected the input encoding error to be returned")
 	}
 }

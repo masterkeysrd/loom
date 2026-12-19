@@ -5,12 +5,14 @@
 // questions against an input context (arbitrary state object, string, or multimodal images)
 // and output calibrated probabilities and confidence scores.
 //
-// Three core types of questions are supported:
+// Four core types of questions are supported:
 //   - [QuestionPredicate]: Binary questions evaluating true/false likelihood with confidence.
 //   - [QuestionChoice]: Categorical classification selecting among discrete options with
 //     per-choice probability distributions.
 //   - [QuestionScore]: Ordinal ratings across an ordered scale of descriptive levels with
 //     expected score calculation and level probabilities.
+//   - [QuestionBox]: Localization of a target in an input image, answered with a
+//     [BoundingBox]. Only providers with native support accept it.
 //
 // Decision models are lightweight, deterministic, and can be composed via middleware
 // for telemetry, caching, and evaluation workflows.

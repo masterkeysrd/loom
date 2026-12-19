@@ -26,7 +26,6 @@ type Request struct {
 	Input      Input
 	Questions  []Question
 	Extensions map[string]Extension
-	Options    map[string]any
 }
 
 // Evaluator is the functional execution unit for evaluating a decision [Request].
@@ -47,15 +46,5 @@ func WithExtensionOption(ext Extension) CallOption {
 			r.Extensions = make(map[string]Extension)
 		}
 		r.Extensions[ext.ExtensionID()] = ext
-	}
-}
-
-// WithCallOption sets an arbitrary provider-specific key-value option for a single request.
-func WithCallOption(key string, val any) CallOption {
-	return func(r *Request) {
-		if r.Options == nil {
-			r.Options = make(map[string]any)
-		}
-		r.Options[key] = val
 	}
 }

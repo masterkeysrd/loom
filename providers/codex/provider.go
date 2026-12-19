@@ -37,15 +37,19 @@ type Provider struct {
 	catalog   atomic.Pointer[modelCatalog]
 	refresh   chan struct{}
 	cacheTTL  time.Duration
+	defaults  loomopenai.ResponsesOptions
 }
 
-// NewProvider creates a Codex provider for the selected ChatGPT account.
-// source must supply a bearer token granted chatgpt.tokens.use.direct. The optional
-// client supplies the HTTP transport and timeouts for Responses and model discovery.
-func NewProvider(source oauth2.TokenSource, client *http.Client, opts ...Option) (*Provider, error) {
+// New creates a Codex provider for the selected ChatGPT account.
+// source must supply a bearer token granted chatgpt.tokens.use.direct. Use
+// [WithHTTPClient] to supply the HTTP transport and timeouts for Responses and
+// model discovery.
+func New(source oauth2.TokenSource, opts ...Option) (*Provider, error) {
 	if source == nil {
 		return nil, auth.ErrAuthRequired
 	}
+	cfg := newConfig(opts)
+	client := cfg.HTTPClient
 	if client == nil {
 		client = http.DefaultClient
 	}
@@ -55,17 +59,22 @@ func NewProvider(source oauth2.TokenSource, client *http.Client, opts ...Option)
 	}
 	clientCopy.Transport = &oauth2.Transport{Base: client.Transport, Source: source}
 
-	p := &Provider{
-		client:   &clientCopy,
-		baseURL:  resource,
-		refresh:  make(chan struct{}, 1),
-		cacheTTL: time.Hour,
+	baseURL := cfg.BaseURL
+	if baseURL == "" {
+		baseURL = resource
+	}
+	cacheTTL := cfg.ProfileCacheTTL
+	if cacheTTL == 0 {
+		cacheTTL = time.Hour
 	}
 
-	for _, opt := range opts {
-		opt(p)
-	}
-	return p, nil
+	return &Provider{
+		client:   &clientCopy,
+		baseURL:  baseURL,
+		refresh:  make(chan struct{}, 1),
+		cacheTTL: cacheTTL,
+		defaults: cfg.defaultResponses(),
+	}, nil
 }
 
 // Name returns the Loom registry name "codex".
@@ -84,7 +93,7 @@ func (p *Provider) Stream(ctx context.Context, req *llm.Request) (llm.StreamResp
 	if req == nil || req.Model == "" {
 		return nil, errors.New("codex: request must include a model slug")
 	}
-	var opts loomopenai.ResponsesOptions
+	opts := p.defaults
 	switch ext := req.Extensions[loomopenai.ResponsesExtensionID].(type) {
 	case loomopenai.ResponsesOptions:
 		opts = ext

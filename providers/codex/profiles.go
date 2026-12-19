@@ -14,16 +14,7 @@ import (
 	loomopenai "github.com/masterkeysrd/loom/providers/openai"
 )
 
-// Option configures a Codex provider.
-type Option func(*Provider)
-
-// WithProfileCacheTTL sets how long discovery results remain available. The
-// default is one hour. A nonpositive duration disables caching.
-func WithProfileCacheTTL(ttl time.Duration) Option {
-	return func(p *Provider) { p.cacheTTL = ttl }
-}
-
-var openAICatalog = loomopenai.NewProvider(nil)
+var openAICatalog = loomopenai.New(nil)
 
 type accountModel struct {
 	Slug          string `json:"slug"`

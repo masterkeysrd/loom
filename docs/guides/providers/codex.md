@@ -76,7 +76,7 @@ func connectCodex(
     if err != nil {
         return nil, err
     }
-    return loomcodex.NewProvider(source, nil)
+    return loomcodex.New(source)
 }
 ```
 
@@ -85,7 +85,20 @@ On subsequent runs, load the selected credential record and call
 token set before returning the refreshed access token. Use one source per
 registration and coordinate refreshes if multiple processes share a credential
 record. Applications that already manage direct ChatGPT OAuth can pass their
-existing `oauth2.TokenSource` to `NewProvider`. [Accounts and sessions](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)
+existing `oauth2.TokenSource` to `loomcodex.New`. [Accounts and sessions](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)
+
+## Provider configuration
+
+`loomcodex.New(source, opts...)` is configured through options (or `WithConfig(loomcodex.Config{...})` for the whole struct): `WithHTTPClient`, `WithBaseURL`, `WithProfileCacheTTL`, `WithWebSearch`, `WithImageGeneration` and `WithStrictTools`.
+
+The last three set provider-wide defaults for the built-in Responses tools. A request that carries its own `loomopenai.ResponsesOptions` extension replaces these defaults entirely. Codex rejects `tool_search`, Code Interpreter and file search, and always sends `store: false`, so those options have no provider-wide default.
+
+```go
+provider, err := loomcodex.New(source,
+    loomcodex.WithWebSearch(true),
+    loomcodex.WithStrictTools(true),
+)
+```
 
 ## Choose a model and bind tools
 
@@ -98,8 +111,8 @@ and attach the original call ID to the tool result. Send the restored history
 and tool result together on the next model invocation.
 
 Model discovery is cached per provider for one hour. Pass
-`loomcodex.WithProfileCacheTTL(10*time.Minute)` as the third argument to
-`NewProvider` to change the lifetime, or pass a zero duration to disable caching.
+`loomcodex.WithProfileCacheTTL(10*time.Minute)` to `loomcodex.New` to change the
+lifetime, or pass a negative duration to disable caching.
 `ListModels` and `GetModel` refresh expired discovery on demand. The synchronous
 `GetProfile`, `ListProfiles`, and `SearchProfiles` methods read fresh cached
 metadata and explicit overrides without contacting the service. Overrides take

@@ -90,7 +90,7 @@ func runWithOptions(ctx context.Context, login, list, image bool, id, prompt str
 	if err != nil {
 		return err
 	}
-	provider, err := loomcodex.NewProvider(source, nil)
+	provider, err := loomcodex.New(source)
 	if err != nil {
 		return err
 	}

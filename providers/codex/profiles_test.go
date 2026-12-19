@@ -35,7 +35,7 @@ func TestProfileCache(t *testing.T) {
 			}
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 		})}
-		p, err := NewProvider(auth.StaticTokenSource("test"), client, WithProfileCacheTTL(time.Minute))
+		p, err := New(auth.StaticTokenSource("test"), WithHTTPClient(client), WithProfileCacheTTL(time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,7 +94,7 @@ func TestProfileCache(t *testing.T) {
 		if requests.Load() != 3 {
 			t.Fatalf("unexpected request count: %d", requests.Load())
 		}
-		uncached, err := NewProvider(auth.StaticTokenSource("test"), client, WithProfileCacheTTL(0))
+		uncached, err := New(auth.StaticTokenSource("test"), WithHTTPClient(client), WithProfileCacheTTL(-1))
 		if err != nil {
 			t.Fatal(err)
 		}

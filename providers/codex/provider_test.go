@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/masterkeysrd/loom/auth"
@@ -51,7 +52,7 @@ func TestBindToolsAndReplay(t *testing.T) {
 	}))
 	defer server.Close()
 
-	provider, err := NewProvider(auth.StaticTokenSource("access-token"), server.Client())
+	provider, err := New(auth.StaticTokenSource("access-token"), WithHTTPClient(server.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +106,7 @@ func TestBindToolsAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored = append(restored, result)
-	resumed, err := NewProvider(auth.StaticTokenSource("access-token"), server.Client())
+	resumed, err := New(auth.StaticTokenSource("access-token"), WithHTTPClient(server.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +223,7 @@ func TestCodexReturnsCitedTextFromResponses(t *testing.T) {
 	}))
 	defer server.Close()
 
-	provider, err := NewProvider(auth.StaticTokenSource("token"), server.Client())
+	provider, err := New(auth.StaticTokenSource("token"), WithHTTPClient(server.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +271,7 @@ func TestResponsesTerminalErrors(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			p, err := NewProvider(auth.StaticTokenSource("token"), server.Client())
+			p, err := New(auth.StaticTokenSource("token"), WithHTTPClient(server.Client()))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -295,7 +296,7 @@ func TestModelsAndUnsupportedTools(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"models":[{"slug":"x","display_name":"X","visibility":"list"},{"slug":"y","visibility":"hidden"}]}`)
 	}))
 	defer server.Close()
-	p, err := NewProvider(auth.StaticTokenSource("token"), server.Client())
+	p, err := New(auth.StaticTokenSource("token"), WithHTTPClient(server.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +364,7 @@ func TestImageGenerationAndReplay(t *testing.T) {
 	}))
 	defer server.Close()
 
-	provider, err := NewProvider(auth.StaticTokenSource("token"), server.Client())
+	provider, err := New(auth.StaticTokenSource("token"), WithHTTPClient(server.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +465,7 @@ func TestSessionHeader(t *testing.T) {
 	}))
 	defer server.Close()
 	newModel := func() *llm.Model {
-		p, err := NewProvider(auth.StaticTokenSource("token"), server.Client())
+		p, err := New(auth.StaticTokenSource("token"), WithHTTPClient(server.Client()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -533,7 +534,7 @@ func TestClientToolSearchAndDeferredTools(t *testing.T) {
 	}))
 	defer server.Close()
 
-	provider, err := NewProvider(auth.StaticTokenSource("access-token"), server.Client())
+	provider, err := New(auth.StaticTokenSource("access-token"), WithHTTPClient(server.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -676,7 +677,7 @@ func TestInlineToolDefinition(t *testing.T) {
 	}))
 	defer server.Close()
 
-	provider, err := NewProvider(auth.StaticTokenSource("access-token"), server.Client())
+	provider, err := New(auth.StaticTokenSource("access-token"), WithHTTPClient(server.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -728,5 +729,57 @@ func TestInlineToolDefinition(t *testing.T) {
 	inlineTools := inlineItem["tools"].([]any)
 	if inlineItem["type"] != "additional_tools" || len(inlineTools) != 1 || inlineTools[0].(map[string]any)["name"] != "inline_calc" {
 		t.Fatalf("inline additional_tools = %#v, want inline_calc", inlineItem)
+	}
+}
+
+func TestNewDefaultsAndOptions(t *testing.T) {
+	if _, err := New(nil); err == nil {
+		t.Fatal("expected error for nil token source")
+	}
+
+	p, err := New(auth.StaticTokenSource("tok"),
+		WithBaseURL("https://example.test/v1"),
+		WithWebSearch(true),
+		WithStrictTools(true),
+		WithProfileCacheTTL(-1),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.baseURL != "https://example.test/v1" {
+		t.Errorf("baseURL = %q", p.baseURL)
+	}
+	if !p.defaults.WebSearch || !p.defaults.StrictTools || p.defaults.ImageGeneration != nil {
+		t.Errorf("defaults = %+v", p.defaults)
+	}
+	if p.cacheTTL != -1 {
+		t.Errorf("cacheTTL = %v", p.cacheTTL)
+	}
+
+	d, err := New(auth.StaticTokenSource("tok"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.baseURL != resource || d.cacheTTL != time.Hour {
+		t.Errorf("defaults not applied: baseURL=%q ttl=%v", d.baseURL, d.cacheTTL)
+	}
+}
+
+func TestStreamRejectsDefaultUnsupportedAndRequestReplacesDefaults(t *testing.T) {
+	p, err := New(auth.StaticTokenSource("tok"), WithWebSearch(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.defaults.WebSearch {
+		t.Fatal("web search default not stored")
+	}
+	_, err = p.Stream(t.Context(), &llm.Request{
+		Model: "gpt-5.4",
+		Extensions: map[string]llm.Extension{
+			loomopenai.ResponsesExtensionID: loomopenai.ResponsesOptions{ToolSearch: true},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected request ResponsesOptions to be validated instead of merged with defaults")
 	}
 }

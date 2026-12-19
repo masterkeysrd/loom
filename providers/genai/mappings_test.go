@@ -2003,3 +2003,33 @@ func TestToModelParts_AudioReplay(t *testing.T) {
 		}
 	})
 }
+
+func TestToGenerateContentArgsOmitsMaxOutputTokensForImageModels(t *testing.T) {
+	tests := []struct {
+		model string
+		want  int32
+	}{
+		{model: "gemini-2.5-flash", want: 256},
+		{model: "lyria-3-clip-preview", want: 256},
+		{model: "gemini-2.5-flash-image"},
+		{model: "gemini-3-pro-image"},
+		{model: "gemini-3.1-flash-lite-image"},
+		{model: "gemini-nano-banana-3"},
+		{model: "gemini-nano-banana-2.1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.model, func(t *testing.T) {
+			_, config, err := toGenerateContentArgs(&llm.Request{
+				Model:     tt.model,
+				MaxTokens: 256,
+				Messages:  []message.Message{message.NewUserText("hi")},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if config.MaxOutputTokens != tt.want {
+				t.Errorf("MaxOutputTokens = %d, want %d", config.MaxOutputTokens, tt.want)
+			}
+		})
+	}
+}

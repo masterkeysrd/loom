@@ -1037,3 +1037,33 @@ func TestToGenerateContentRequest_VideoRequiresMIMEType(t *testing.T) {
 		t.Fatalf("expected video with MIME type to succeed, got: %v", err)
 	}
 }
+
+func TestToGenerateContentRequestOmitsMaxOutputTokensForImageModels(t *testing.T) {
+	tests := []struct {
+		model string
+		want  int32
+	}{
+		{model: "gemini-2.5-pro", want: 256},
+		{model: "gemini-3-pro-image"},
+		{model: "gemini-nano-banana-3"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.model, func(t *testing.T) {
+			wire, err := toGenerateContentRequest(&llm.Request{
+				Model:     tt.model,
+				MaxTokens: 256,
+				Messages:  []message.Message{message.NewUserText("hi")},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got int32
+			if wire.GenerationConfig != nil {
+				got = wire.GenerationConfig.MaxOutputTokens
+			}
+			if got != tt.want {
+				t.Errorf("MaxOutputTokens = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}

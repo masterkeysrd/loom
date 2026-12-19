@@ -127,7 +127,7 @@ When reported by the API, response chunks populate `finish_message` (from `Candi
 
 ### Conversational Image Generation
 
-Gemini native image generation models (such as `gemini-2.5-flash-image` and `gemini-3.1-flash-image`) can generate and edit images conversationally when configured with `loomgenai.ImageGeneration`:
+Gemini native image generation models (such as `gemini-2.5-flash-image` and `gemini-3.1-flash-image`) can generate and edit images conversationally when configured with `loomgenai.ImageGeneration`. `WithMaxTokens` is ignored for these models (names containing `-image` or `nano-banana`): Google documents that Nano Banana models do not support `max_output_tokens`, that it does not cap image tokens or billing, and that sending it can fail or return incomplete responses. Use the image size and thinking level to control output tokens instead.
 
 ```go
 imgModel, err := llm.NewModel(provider, "gemini-2.5-flash-image", nil)

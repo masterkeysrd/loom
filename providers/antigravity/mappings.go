@@ -56,7 +56,7 @@ func toGenerateContentRequest(req *llm.Request) (sdk.GenerateContentRequest, err
 	cfg := &sdk.GenerationConfig{}
 	hasConfig := false
 
-	if req.MaxTokens > 0 {
+	if req.MaxTokens > 0 && !isImageGenerationModel(req.Model) {
 		cfg.MaxOutputTokens = int32(req.MaxTokens)
 		hasConfig = true
 	}
@@ -258,6 +258,15 @@ func extractPlainText(content message.Content, model, role string) (string, erro
 		}
 	}
 	return sb.String(), nil
+}
+
+// isImageGenerationModel reports whether model is a Gemini image generation
+// model (Nano Banana). Google documents that these models do not support
+// max_output_tokens, so it is omitted for them: it does not cap image tokens
+// or billed output, and it can make the request fail or come back incomplete.
+func isImageGenerationModel(model string) bool {
+	lower := strings.ToLower(model)
+	return strings.Contains(lower, "-image") || strings.Contains(lower, "nano-banana")
 }
 
 func mediaPart(model string, modality profile.Modality, data []byte, url, mimeType string) (sdk.Part, error) {

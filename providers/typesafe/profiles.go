@@ -1,113 +1,46 @@
 package loomtypesafe
 
-import "github.com/masterkeysrd/loom/profile"
+import (
+	"context"
+	"sort"
+
+	"github.com/masterkeysrd/loom/profile"
+)
+
+//go:generate loomgen llm-profiles -source=models -lab=typesafe -out=profiles.gen.go -pkg=loomtypesafe
+//go:generate loomgen openapi-types -url=https://api.typesafe.ai/openapi.json -out=wire.gen.go -pkg=loomtypesafe
 
 const (
 	ModelJevLatest  = "jev-latest"
 	ModelJevPreview = "jev-preview"
+	ModelJev1_16_0  = "jev-1.16.0"
 	ModelJev1_14_0  = "jev-1.14.0"
 	ModelJev1_13_0  = "jev-1.13.0"
 )
 
-// Type aliases for model profile specifications.
+const standardInputPrice = 0.042
+
 type ModelLimits = profile.Limits
 type ModelCost = profile.Pricing
 type ModelModalities = profile.Modalities
 type ModelCapabilities = profile.Capabilities
 
-var models = map[string]profile.Profile{
-	ModelJevLatest: {
-		ID:     ModelJevLatest,
-		Name:   "Jev Latest",
-		Family: "jev",
-		Limits: profile.Limits{
-			Context: 64000,
-		},
-		Pricing: profile.Pricing{
-			Input:  0.042,
-			Output: 0,
-		},
-		Modalities: profile.Modalities{
-			Inputs: []profile.Modality{
-				profile.ModalityText,
-			},
-			Outputs: []profile.Modality{
-				profile.ModalityText,
-			},
-		},
-		Capabilities: profile.Capabilities{
-			Decision: true,
-		},
-	},
-	ModelJevPreview: {
-		ID:     ModelJevPreview,
-		Name:   "Jev Preview",
-		Family: "jev",
-		Limits: profile.Limits{
-			Context: 64000,
-		},
-		Pricing: profile.Pricing{
-			Input:  0.042,
-			Output: 0,
-		},
-		Modalities: profile.Modalities{
-			Inputs: []profile.Modality{
-				profile.ModalityText,
-			},
-			Outputs: []profile.Modality{
-				profile.ModalityText,
-			},
-		},
-		Capabilities: profile.Capabilities{
-			Decision: true,
-		},
-	},
-	ModelJev1_14_0: {
-		ID:     ModelJev1_14_0,
-		Name:   "Jev 1.14.0",
-		Family: "jev",
-		Limits: profile.Limits{
-			Context: 64000,
-		},
-		Pricing: profile.Pricing{
-			Input:  0.042,
-			Output: 0,
-		},
-		Modalities: profile.Modalities{
-			Inputs: []profile.Modality{
-				profile.ModalityText,
-			},
-			Outputs: []profile.Modality{
-				profile.ModalityText,
-			},
-		},
-		Capabilities: profile.Capabilities{
-			Decision: true,
-		},
-	},
-	ModelJev1_13_0: {
-		ID:     ModelJev1_13_0,
-		Name:   "Jev 1.13.0",
-		Family: "jev",
-		Limits: profile.Limits{
-			Context: 64000,
-		},
-		Pricing: profile.Pricing{
-			Input:  0.042,
-			Output: 0,
-		},
-		Modalities: profile.Modalities{
-			Inputs: []profile.Modality{
-				profile.ModalityText,
-			},
-			Outputs: []profile.Modality{
-				profile.ModalityText,
-			},
-		},
-		Capabilities: profile.Capabilities{
-			Decision: true,
-		},
-	},
+var models = buildProfiles()
+
+func buildProfiles() map[string]profile.Profile {
+	out := make(map[string]profile.Profile, len(staticProfiles)+1)
+	for id, prof := range staticProfiles {
+		prof.Pricing.Input = standardInputPrice
+		out[id] = prof
+	}
+
+	if base, ok := out[ModelJev1_16_0]; ok {
+		preview := base
+		preview.ID = ModelJevPreview
+		preview.Name = "Jev Preview"
+		out[ModelJevPreview] = preview
+	}
+	return out
 }
 
 // OverrideProfile stores a custom profile for id, shadowing any static entry
@@ -128,4 +61,22 @@ func (p *Provider) GetProfile(id string) (profile.Profile, bool) {
 	}
 	prof, ok := models[id]
 	return prof, ok
+}
+
+// MissingProfiles lists the model names returned by the TypeSafe AI models
+// endpoint that have neither a static profile nor an override, sorted by name.
+func (p *Provider) MissingProfiles(ctx context.Context) ([]string, error) {
+	infos, err := p.ListModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var missing []string
+	for _, info := range infos {
+		if _, ok := p.GetProfile(info.Name); !ok {
+			missing = append(missing, info.Name)
+		}
+	}
+	sort.Strings(missing)
+	return missing, nil
 }

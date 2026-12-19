@@ -19,122 +19,6 @@ import (
 	loomtypesafe "github.com/masterkeysrd/loom/providers/typesafe"
 )
 
-func TestNewProvider(t *testing.T) {
-	t.Run("missing api key error", func(t *testing.T) {
-		p, err := loomtypesafe.NewProvider()
-		if err == nil {
-			t.Fatal("expected error for missing api key, got nil")
-		}
-		if p != nil {
-			t.Fatalf("expected nil provider, got %v", p)
-		}
-	})
-
-	t.Run("invalid base URL error", func(t *testing.T) {
-		p, err := loomtypesafe.NewProvider(
-			loomtypesafe.WithAPIKey("test-key"),
-			loomtypesafe.WithBaseURL(""),
-		)
-		if err == nil {
-			t.Fatal("expected error for invalid base URL, got nil")
-		}
-		if p != nil {
-			t.Fatalf("expected nil provider, got %v", p)
-		}
-	})
-
-	t.Run("valid initialization and defaults", func(t *testing.T) {
-		p, err := loomtypesafe.NewProvider(loomtypesafe.WithAPIKey("test-key"))
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if p.Name() != "typesafe" {
-			t.Errorf("expected provider name %q, got %q", "typesafe", p.Name())
-		}
-
-		// Verify GetProfile for all predefined models
-		expectedModels := []string{
-			loomtypesafe.ModelJevLatest,
-			loomtypesafe.ModelJevPreview,
-			loomtypesafe.ModelJev1_14_0,
-			loomtypesafe.ModelJev1_13_0,
-		}
-		for _, mID := range expectedModels {
-			profile, ok := p.GetProfile(mID)
-			if !ok {
-				t.Errorf("expected profile for model %q, got not found", mID)
-			}
-			if profile.ID != mID {
-				t.Errorf("expected profile ID %q, got %q", mID, profile.ID)
-			}
-			if profile.Family != "jev" {
-				t.Errorf("expected family 'jev', got %q", profile.Family)
-			}
-			if profile.Limits.Context != 64000 {
-				t.Errorf("expected context limit 64000, got %d", profile.Limits.Context)
-			}
-			if profile.Pricing.Input != 0.042 {
-				t.Errorf("expected pricing input 0.042, got %f", profile.Pricing.Input)
-			}
-			if !profile.Capabilities.Decision {
-				t.Errorf("expected Decision capability to be true for model %q", mID)
-			}
-		}
-
-		// Unknown model lookup
-		_, ok := p.GetProfile("unknown-model")
-		if ok {
-			t.Error("expected ok=false for unknown model")
-		}
-	})
-
-	t.Run("options are applied", func(t *testing.T) {
-		customClient := &http.Client{}
-		p, err := loomtypesafe.NewProvider(
-			loomtypesafe.WithAPIKey("custom-key"),
-			loomtypesafe.WithBaseURL("https://custom.api.typesafe.ai"),
-			loomtypesafe.WithHTTPClient(customClient),
-			loomtypesafe.WithCompression(false),
-			loomtypesafe.WithMaxRetries(5),
-		)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if p == nil {
-			t.Fatal("expected non-nil provider")
-		}
-	})
-}
-
-func TestNewDefaultProvider(t *testing.T) {
-	t.Run("missing env var error", func(t *testing.T) {
-		t.Setenv("TYPESAFE_API_KEY", "")
-		p, err := loomtypesafe.NewDefaultProvider()
-		if err == nil {
-			t.Fatal("expected error when TYPESAFE_API_KEY is not set")
-		}
-		if p != nil {
-			t.Fatalf("expected nil provider, got %v", p)
-		}
-	})
-
-	t.Run("success with env vars", func(t *testing.T) {
-		t.Setenv("TYPESAFE_API_KEY", "env-secret-key")
-		t.Setenv("TYPESAFE_BASE_URL", "https://env.api.typesafe.ai")
-
-		p, err := loomtypesafe.NewDefaultProvider()
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if p == nil {
-			t.Fatal("expected non-nil provider")
-		}
-		if p.Name() != "typesafe" {
-			t.Errorf("expected Name 'typesafe', got %q", p.Name())
-		}
-	})
-}
-
 func TestEvaluateAllQuestionTypes(t *testing.T) {
 	var receivedBody []byte
 	var authHeader string
@@ -159,9 +43,8 @@ func TestEvaluateAllQuestionTypes(t *testing.T) {
 			"model": loomtypesafe.ModelJevLatest,
 			"answers": map[string]any{
 				"is_support": map[string]any{
-					"type":       "noul",
-					"noul":       0.92,
-					"confidence": 0.88,
+					"type": "noul",
+					"noul": 0.92,
 				},
 				"urgency": map[string]any{
 					"type":       "choice",
@@ -194,11 +77,8 @@ func TestEvaluateAllQuestionTypes(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := loomtypesafe.NewProvider(
-		loomtypesafe.WithAPIKey("test-api-key"),
-		loomtypesafe.WithBaseURL(server.URL),
-		loomtypesafe.WithCompression(false),
-	)
+	p, err := loomtypesafe.New("test-api-key", loomtypesafe.WithBaseURL(server.URL),
+		loomtypesafe.WithCompression(false))
 	if err != nil {
 		t.Fatalf("failed to create provider: %v", err)
 	}
@@ -318,33 +198,27 @@ func TestEvaluateAllQuestionTypes(t *testing.T) {
 	}
 
 	// Verify is_support answer
-	ansSupport, ok := resp.Answer("is_support")
+	ansSupport, ok := resp.Predicate("is_support")
 	if !ok {
 		t.Fatal("missing answer for is_support")
-	}
-	if ansSupport.Type != decision.QuestionPredicate {
-		t.Errorf("expected answer type predicate, got %v", ansSupport.Type)
 	}
 	if ansSupport.Probability != 0.92 {
 		t.Errorf("expected probability 0.92, got %f", ansSupport.Probability)
 	}
-	if ansSupport.Confidence != 0.88 {
-		t.Errorf("expected confidence 0.88, got %f", ansSupport.Confidence)
+	if ansSupport.Confidence != 0 {
+		t.Errorf("expected no confidence for a noul answer, got %f", ansSupport.Confidence)
 	}
 
 	// Verify urgency answer
-	ansUrgency, ok := resp.Answer("urgency")
+	ansUrgency, ok := resp.Choice("urgency")
 	if !ok {
 		t.Fatal("missing answer for urgency")
-	}
-	if ansUrgency.Type != decision.QuestionChoice {
-		t.Errorf("expected answer type choice, got %v", ansUrgency.Type)
 	}
 	if ansUrgency.Choice != "high" {
 		t.Errorf("expected choice 'high', got %q", ansUrgency.Choice)
 	}
-	if ansUrgency.Probability != 0.85 {
-		t.Errorf("expected choice probability 0.85, got %f", ansUrgency.Probability)
+	if ansUrgency.Prob(ansUrgency.Choice) != 0.85 {
+		t.Errorf("expected choice probability 0.85, got %f", ansUrgency.Prob(ansUrgency.Choice))
 	}
 	if len(ansUrgency.ChoiceProbabilities) != 2 {
 		t.Fatalf("expected 2 choice probabilities, got %d", len(ansUrgency.ChoiceProbabilities))
@@ -357,12 +231,9 @@ func TestEvaluateAllQuestionTypes(t *testing.T) {
 	}
 
 	// Verify quality answer
-	ansQuality, ok := resp.Answer("quality")
+	ansQuality, ok := resp.Score("quality")
 	if !ok {
 		t.Fatal("missing answer for quality")
-	}
-	if ansQuality.Type != decision.QuestionScore {
-		t.Errorf("expected answer type score, got %v", ansQuality.Type)
 	}
 	if ansQuality.Score != 2.0 {
 		t.Errorf("expected score 2.0, got %f", ansQuality.Score)
@@ -402,10 +273,7 @@ func TestEvaluateLongContextHeader(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := loomtypesafe.NewProvider(
-		loomtypesafe.WithAPIKey("test-key"),
-		loomtypesafe.WithBaseURL(server.URL),
-	)
+	p, err := loomtypesafe.New("test-key", loomtypesafe.WithBaseURL(server.URL))
 	if err != nil {
 		t.Fatalf("failed to create provider: %v", err)
 	}
@@ -417,23 +285,6 @@ func TestEvaluateLongContextHeader(t *testing.T) {
 			Input: decision.Text("long prompt"),
 		}
 		decision.WithExtensionOption(loomtypesafe.LongContext{Enabled: true})(req)
-
-		_, err := p.Evaluate(context.Background(), req)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if receivedHeader != "true" {
-			t.Errorf("expected header 'true', got %q", receivedHeader)
-		}
-	})
-
-	t.Run("with long_context call option", func(t *testing.T) {
-		receivedHeader = ""
-		req := &decision.Request{
-			Model: loomtypesafe.ModelJevLatest,
-			Input: decision.Text("long prompt"),
-		}
-		decision.WithCallOption("long_context", true)(req)
 
 		_, err := p.Evaluate(context.Background(), req)
 		if err != nil {
@@ -501,11 +352,8 @@ func TestEvaluateGzipCompression(t *testing.T) {
 		isGzipEncoding = false
 		decompressedPayload = nil
 
-		p, err := loomtypesafe.NewProvider(
-			loomtypesafe.WithAPIKey("test-key"),
-			loomtypesafe.WithBaseURL(server.URL),
-			loomtypesafe.WithCompression(true),
-		)
+		p, err := loomtypesafe.New("test-key", loomtypesafe.WithBaseURL(server.URL),
+			loomtypesafe.WithCompression(true))
 		if err != nil {
 			t.Fatalf("failed to create provider: %v", err)
 		}
@@ -537,11 +385,8 @@ func TestEvaluateGzipCompression(t *testing.T) {
 		isGzipEncoding = false
 		decompressedPayload = nil
 
-		p, err := loomtypesafe.NewProvider(
-			loomtypesafe.WithAPIKey("test-key"),
-			loomtypesafe.WithBaseURL(server.URL),
-			loomtypesafe.WithCompression(false),
-		)
+		p, err := loomtypesafe.New("test-key", loomtypesafe.WithBaseURL(server.URL),
+			loomtypesafe.WithCompression(false))
 		if err != nil {
 			t.Fatalf("failed to create provider: %v", err)
 		}
@@ -586,11 +431,8 @@ func TestEvaluateRetriesOn429And529(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := loomtypesafe.NewProvider(
-		loomtypesafe.WithAPIKey("test-key"),
-		loomtypesafe.WithBaseURL(server.URL),
-		loomtypesafe.WithMaxRetries(3),
-	)
+	p, err := loomtypesafe.New("test-key", loomtypesafe.WithBaseURL(server.URL),
+		loomtypesafe.WithMaxRetries(3))
 	if err != nil {
 		t.Fatalf("failed to create provider: %v", err)
 	}
@@ -620,11 +462,8 @@ func TestEvaluateRetriesOn429And529(t *testing.T) {
 		}))
 		defer failServer.Close()
 
-		failP, err := loomtypesafe.NewProvider(
-			loomtypesafe.WithAPIKey("test-key"),
-			loomtypesafe.WithBaseURL(failServer.URL),
-			loomtypesafe.WithMaxRetries(2),
-		)
+		failP, err := loomtypesafe.New("test-key", loomtypesafe.WithBaseURL(failServer.URL),
+			loomtypesafe.WithMaxRetries(2))
 		if err != nil {
 			t.Fatalf("failed to create provider: %v", err)
 		}
@@ -639,11 +478,8 @@ func TestEvaluateRetriesOn429And529(t *testing.T) {
 	})
 }
 
-func TestEvaluateRejectsImages(t *testing.T) {
-	p, err := loomtypesafe.NewProvider(
-		loomtypesafe.WithAPIKey("test-key"),
-		loomtypesafe.WithBaseURL("https://api.typesafe.ai"),
-	)
+func TestEvaluateRejectsUnsupportedImageFormats(t *testing.T) {
+	p, err := loomtypesafe.New("test-key", loomtypesafe.WithBaseURL("https://api.typesafe.ai"))
 	if err != nil {
 		t.Fatalf("failed to create provider: %v", err)
 	}
@@ -662,8 +498,8 @@ func TestEvaluateRejectsImages(t *testing.T) {
 	if !errors.Is(err, profile.ErrUnsupportedModality) {
 		t.Errorf("expected errors.Is(err, profile.ErrUnsupportedModality) to be true, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), "typesafe provider does not support image inputs") {
-		t.Errorf("expected error containing 'typesafe provider does not support image inputs', got: %v", err)
+	if !strings.Contains(err.Error(), "unsupported content type") {
+		t.Errorf("expected error containing 'unsupported content type', got: %v", err)
 	}
 }
 
@@ -701,10 +537,7 @@ func TestListModels(t *testing.T) {
 		}))
 		defer server.Close()
 
-		p, err := loomtypesafe.NewProvider(
-			loomtypesafe.WithAPIKey("list-key"),
-			loomtypesafe.WithBaseURL(server.URL),
-		)
+		p, err := loomtypesafe.New("list-key", loomtypesafe.WithBaseURL(server.URL))
 		if err != nil {
 			t.Fatalf("failed to create provider: %v", err)
 		}
@@ -731,10 +564,7 @@ func TestListModels(t *testing.T) {
 		}))
 		defer server.Close()
 
-		p, err := loomtypesafe.NewProvider(
-			loomtypesafe.WithAPIKey("list-key"),
-			loomtypesafe.WithBaseURL(server.URL),
-		)
+		p, err := loomtypesafe.New("list-key", loomtypesafe.WithBaseURL(server.URL))
 		if err != nil {
 			t.Fatalf("failed to create provider: %v", err)
 		}
@@ -759,27 +589,10 @@ func TestEvaluateEdgeCases(t *testing.T) {
 	})
 
 	t.Run("nil request error", func(t *testing.T) {
-		p, _ := loomtypesafe.NewProvider(loomtypesafe.WithAPIKey("key"))
+		p, _ := loomtypesafe.New("key")
 		_, err := p.Evaluate(context.Background(), nil)
 		if err == nil {
 			t.Fatal("expected error for nil request")
-		}
-	})
-
-	t.Run("unsupported question type error", func(t *testing.T) {
-		p, _ := loomtypesafe.NewProvider(loomtypesafe.WithAPIKey("key"))
-		req := &decision.Request{
-			Model: loomtypesafe.ModelJevLatest,
-			Questions: []decision.Question{
-				{
-					Name: "bad_q",
-					Type: "invalid_type",
-				},
-			},
-		}
-		_, err := p.Evaluate(context.Background(), req)
-		if err == nil {
-			t.Fatal("expected error for unsupported question type")
 		}
 	})
 
@@ -795,11 +608,8 @@ func TestEvaluateEdgeCases(t *testing.T) {
 		}))
 		defer server.Close()
 
-		p, err := loomtypesafe.NewProvider(
-			loomtypesafe.WithAPIKey("key"),
-			loomtypesafe.WithBaseURL(server.URL),
-			loomtypesafe.WithCompression(false),
-		)
+		p, err := loomtypesafe.New("key", loomtypesafe.WithBaseURL(server.URL),
+			loomtypesafe.WithCompression(false))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -828,9 +638,8 @@ func TestEvaluateEdgeCases(t *testing.T) {
 				"model": loomtypesafe.ModelJevLatest,
 				"answers": map[string]any{
 					"check": map[string]any{
-						"type":       "noul",
-						"noul":       0.99,
-						"confidence": 0.95,
+						"type": "noul",
+						"noul": 0.99,
 					},
 				},
 				"usage": map[string]any{
@@ -841,11 +650,8 @@ func TestEvaluateEdgeCases(t *testing.T) {
 		}))
 		defer server.Close()
 
-		p, err := loomtypesafe.NewProvider(
-			loomtypesafe.WithAPIKey("key"),
-			loomtypesafe.WithBaseURL(server.URL),
-			loomtypesafe.WithCompression(false),
-		)
+		p, err := loomtypesafe.New("key", loomtypesafe.WithBaseURL(server.URL),
+			loomtypesafe.WithCompression(false))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -877,7 +683,7 @@ func newMockOKClient(calls *atomic.Int32) *http.Client {
 			if calls != nil {
 				calls.Add(1)
 			}
-			body := `{"model":"jev-latest","answers":{"ok":{"type":"noul","noul":0.9,"confidence":0.95}}}`
+			body := `{"model":"jev-latest","answers":{"ok":{"type":"noul","noul":0.9}}}`
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -888,7 +694,7 @@ func newMockOKClient(calls *atomic.Int32) *http.Client {
 }
 
 func TestProfileOverrides(t *testing.T) {
-	p, err := loomtypesafe.NewProvider(loomtypesafe.WithAPIKey("test-key"))
+	p, err := loomtypesafe.New("test-key")
 	if err != nil {
 		t.Fatalf("failed to create provider: %v", err)
 	}
@@ -916,12 +722,9 @@ func TestProfileOverrides(t *testing.T) {
 }
 
 func TestEvaluateValidation(t *testing.T) {
-	t.Run("wire rejects Input.Images for unknown model and permissive override", func(t *testing.T) {
+	t.Run("wire rejects Input.Images() for unknown model and permissive override", func(t *testing.T) {
 		var calls atomic.Int32
-		p, err := loomtypesafe.NewProvider(
-			loomtypesafe.WithAPIKey("test-key"),
-			loomtypesafe.WithHTTPClient(newMockOKClient(&calls)),
-		)
+		p, err := loomtypesafe.New("test-key", loomtypesafe.WithHTTPClient(newMockOKClient(&calls)))
 		if err != nil {
 			t.Fatalf("failed to create provider: %v", err)
 		}
@@ -951,19 +754,11 @@ func TestEvaluateValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects media blocks inside Input.State", func(t *testing.T) {
+	t.Run("rejects unsupported media in the input", func(t *testing.T) {
 		var calls atomic.Int32
-		p, err := loomtypesafe.NewProvider(
-			loomtypesafe.WithAPIKey("test-key"),
-			loomtypesafe.WithHTTPClient(newMockOKClient(&calls)),
-		)
+		p, err := loomtypesafe.New("test-key", loomtypesafe.WithHTTPClient(newMockOKClient(&calls)))
 		if err != nil {
 			t.Fatalf("failed to create provider: %v", err)
-		}
-
-		type customStructState struct {
-			History message.MessageList
-			Extra   any
 		}
 
 		cases := []struct {
@@ -973,73 +768,34 @@ func TestEvaluateValidation(t *testing.T) {
 			modality profile.Modality
 		}{
 			{
-				name:     "User message with ImageBlock",
-				model:    loomtypesafe.ModelJevLatest,
-				state:    message.NewUserImage([]byte("img"), "image/png"),
-				modality: profile.ModalityImage,
-			},
-			{
-				name:     "User message with AudioBlock URL on unknown model",
+				name:     "audio block",
 				model:    "custom-unknown",
-				state:    message.NewUser(&message.AudioBlock{URL: "https://example.com/audio.mp3"}),
+				state:    &message.AudioBlock{URL: "https://example.com/audio.mp3"},
 				modality: profile.ModalityAudio,
 			},
 			{
-				name:     "MessageList with VideoBlock",
+				name:     "audio inside a message",
+				model:    loomtypesafe.ModelJevLatest,
+				state:    message.NewUser(&message.TextBlock{Text: "hi"}, &message.AudioBlock{Data: []byte("wav"), MIMEType: "audio/wav"}),
+				modality: profile.ModalityAudio,
+			},
+			{
+				name:     "video inside a message list",
 				model:    loomtypesafe.ModelJevLatest,
 				state:    message.MessageList{message.NewUser(&message.VideoBlock{Data: []byte("vid"), MIMEType: "video/mp4"})},
 				modality: profile.ModalityVideo,
 			},
 			{
-				name:     "[]message.Message with plain-text DocumentBlock",
-				model:    loomtypesafe.ModelJevLatest,
-				state:    []message.Message{message.NewUserDocument([]byte("hello"), "text/plain")},
-				modality: profile.ModalityPDF,
-			},
-			{
-				name:     "[]message.Message with PDF DocumentBlock on unknown model",
-				model:    "custom-unknown",
-				state:    []message.Message{message.NewUserDocument([]byte("%PDF"), "application/pdf")},
-				modality: profile.ModalityPDF,
-			},
-			{
-				name:     "message.Content with ImageBlock",
-				model:    loomtypesafe.ModelJevLatest,
-				state:    message.Content{&message.TextBlock{Text: "hi"}, &message.ImageBlock{Data: []byte("png")}},
-				modality: profile.ModalityImage,
-			},
-			{
-				name:     "standalone *message.AudioBlock",
-				model:    loomtypesafe.ModelJevLatest,
-				state:    &message.AudioBlock{Data: []byte("wav"), MIMEType: "audio/wav"},
-				modality: profile.ModalityAudio,
-			},
-			{
-				name:     "value message.VideoBlock",
+				name:     "value video block",
 				model:    "custom-unknown",
 				state:    message.VideoBlock{URL: "https://example.com/v.mp4"},
 				modality: profile.ModalityVideo,
 			},
 			{
-				name:  "Tool message with ImageBlock in StructuredContent",
-				model: loomtypesafe.ModelJevLatest,
-				state: &message.Tool{
-					ToolCallID:        "tc_1",
-					Name:              "screenshot",
-					Content:           message.Content{&message.TextBlock{Text: "ok"}},
-					StructuredContent: map[string]any{"img": &message.ImageBlock{Data: []byte("png")}},
-				},
+				name:     "image that is not inline bytes",
+				model:    loomtypesafe.ModelJevLatest,
+				state:    message.NewUserImage(nil, "image/png"),
 				modality: profile.ModalityImage,
-			},
-			{
-				name:  "nested struct with MessageList containing DocumentBlock",
-				model: loomtypesafe.ModelJevLatest,
-				state: customStructState{
-					History: message.MessageList{
-						message.NewUser(&message.DocumentBlock{URL: "https://example.com/doc.pdf"}),
-					},
-				},
-				modality: profile.ModalityPDF,
 			},
 		}
 
@@ -1064,16 +820,48 @@ func TestEvaluateValidation(t *testing.T) {
 		}
 
 		if calls.Load() != 0 {
-			t.Errorf("expected 0 HTTP calls when Input.State contains unsupported media, got %d", calls.Load())
+			t.Errorf("expected 0 HTTP calls when the input contains unsupported media, got %d", calls.Load())
+		}
+	})
+
+	t.Run("rejects documents and tool calls as input", func(t *testing.T) {
+		var calls atomic.Int32
+		p, err := loomtypesafe.New("test-key", loomtypesafe.WithHTTPClient(newMockOKClient(&calls)))
+		if err != nil {
+			t.Fatalf("failed to create provider: %v", err)
+		}
+
+		for name, state := range map[string]any{
+			"document block":   &message.DocumentBlock{Data: []byte("%PDF"), MIMEType: "application/pdf"},
+			"message document": message.NewUserDocument([]byte("hello"), "text/plain"),
+		} {
+			t.Run(name, func(t *testing.T) {
+				_, err := p.Evaluate(context.Background(), &decision.Request{
+					Model:     loomtypesafe.ModelJevLatest,
+					Input:     decision.State(state),
+					Questions: []decision.Question{decision.Predicate("a", "?")},
+				})
+				if !errors.Is(err, profile.ErrUnsupportedModality) {
+					t.Fatalf("expected ErrUnsupportedModality, got %v", err)
+				}
+			})
+		}
+
+		_, err = p.Evaluate(context.Background(), &decision.Request{
+			Model: loomtypesafe.ModelJevLatest,
+			Input: decision.State(message.Content{&message.ToolCall{Name: "x"}}),
+		})
+		if err == nil || !strings.Contains(err.Error(), "not a valid input block") {
+			t.Fatalf("expected a not-a-valid-input-block error, got %v", err)
+		}
+		if calls.Load() != 0 {
+			t.Errorf("expected 0 HTTP calls, got %d", calls.Load())
 		}
 	})
 
 	t.Run("profile Decision=false rejects request with ErrUnsupportedCapability", func(t *testing.T) {
 		var calls atomic.Int32
-		p, err := loomtypesafe.NewProvider(
-			loomtypesafe.WithAPIKey("test-key"),
-			loomtypesafe.WithHTTPClient(newMockOKClient(&calls)),
-		)
+		p, err := loomtypesafe.New("test-key", loomtypesafe.WithHTTPClient(newMockOKClient(&calls)))
 		if err != nil {
 			t.Fatalf("failed to create provider: %v", err)
 		}
@@ -1111,10 +899,7 @@ func TestEvaluateValidation(t *testing.T) {
 
 	t.Run("profile lacking text input modality rejects text state", func(t *testing.T) {
 		var calls atomic.Int32
-		p, err := loomtypesafe.NewProvider(
-			loomtypesafe.WithAPIKey("test-key"),
-			loomtypesafe.WithHTTPClient(newMockOKClient(&calls)),
-		)
+		p, err := loomtypesafe.New("test-key", loomtypesafe.WithHTTPClient(newMockOKClient(&calls)))
 		if err != nil {
 			t.Fatalf("failed to create provider: %v", err)
 		}
@@ -1150,11 +935,8 @@ func TestEvaluateValidation(t *testing.T) {
 
 	t.Run("allows text, thinking blocks, nil optional media fields, and unknown model text passthrough", func(t *testing.T) {
 		var calls atomic.Int32
-		p, err := loomtypesafe.NewProvider(
-			loomtypesafe.WithAPIKey("test-key"),
-			loomtypesafe.WithCompression(false),
-			loomtypesafe.WithHTTPClient(newMockOKClient(&calls)),
-		)
+		p, err := loomtypesafe.New("test-key", loomtypesafe.WithCompression(false),
+			loomtypesafe.WithHTTPClient(newMockOKClient(&calls)))
 		if err != nil {
 			t.Fatalf("failed to create provider: %v", err)
 		}

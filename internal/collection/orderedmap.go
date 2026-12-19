@@ -1,8 +1,12 @@
 package collection
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"iter"
+	"reflect"
 	"strings"
 )
 
@@ -23,6 +27,9 @@ func NewOrderedMap[K comparable, V any]() *OrderedMap[K, V] {
 // Set adds or updates a key-value pair.
 // If the key already exists, its value is updated but its position in the order is preserved.
 func (om *OrderedMap[K, V]) Set(key K, value V) {
+	if om.values == nil {
+		om.values = make(map[K]V)
+	}
 	if _, exists := om.values[key]; !exists {
 		om.keys = append(om.keys, key)
 	}
@@ -110,4 +117,78 @@ func (om *OrderedMap[K, V]) String() string {
 	}
 	s.WriteString("}")
 	return s.String()
+}
+
+func stringKey[K comparable](k K) (string, error) {
+	v := reflect.ValueOf(k)
+	if v.Kind() != reflect.String {
+		return "", fmt.Errorf("collection: OrderedMap JSON requires string keys, got %T", k)
+	}
+	return v.String(), nil
+}
+
+// MarshalJSON encodes the map as a JSON object whose members follow insertion
+// order. Keys must be of string kind.
+func (om OrderedMap[K, V]) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	for i, k := range om.keys {
+		name, err := stringKey(k)
+		if err != nil {
+			return nil, err
+		}
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		kb, err := json.Marshal(name)
+		if err != nil {
+			return nil, err
+		}
+		vb, err := json.Marshal(om.values[k])
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(kb)
+		buf.WriteByte(':')
+		buf.Write(vb)
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+// UnmarshalJSON decodes a JSON object, keeping the member order of the input.
+// A JSON null resets the map. Keys must be of string kind.
+func (om *OrderedMap[K, V]) UnmarshalJSON(data []byte) error {
+	*om = OrderedMap[K, V]{}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if tok == nil {
+		return nil
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return errors.New("collection: OrderedMap expects a JSON object")
+	}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		name, _ := keyTok.(string)
+		var key K
+		kv := reflect.ValueOf(&key).Elem()
+		if kv.Kind() != reflect.String {
+			return fmt.Errorf("collection: OrderedMap JSON requires string keys, got %T", key)
+		}
+		kv.SetString(name)
+		var value V
+		if err := dec.Decode(&value); err != nil {
+			return err
+		}
+		om.Set(key, value)
+	}
+	_, err = dec.Token()
+	return err
 }

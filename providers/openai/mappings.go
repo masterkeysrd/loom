@@ -4,8 +4,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/masterkeysrd/loom/llm"
 	"github.com/masterkeysrd/loom/message"
 	"github.com/masterkeysrd/loom/profile"
@@ -164,13 +167,17 @@ func toChatCompletionNewParams(request *llm.Request) (openai.ChatCompletionNewPa
 		}
 		// OpenAI requires name to be a-z, A-Z, 0-9, or contain underscores and dashes.
 		// For now we'll just use the name as is or a safe default.
+		strictSchema, err := strictResponseSchema(request.ResponseSchema)
+		if err != nil {
+			return openai.ChatCompletionNewParams{}, err
+		}
 		params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{
 			OfJSONSchema: &shared.ResponseFormatJSONSchemaParam{
 				JSONSchema: shared.ResponseFormatJSONSchemaJSONSchemaParam{
 					Name:        name,
 					Strict:      openai.Bool(true),
 					Description: openai.String(request.ResponseSchema.Description),
-					Schema:      request.ResponseSchema,
+					Schema:      strictSchema,
 				},
 			},
 		}
@@ -318,6 +325,63 @@ func chatAudioFormatToMIMEType(format string) string {
 		return "audio/aac"
 	default:
 		return "audio/" + strings.ToLower(strings.TrimSpace(format))
+	}
+}
+
+// strictResponseSchema returns schema as a map prepared for OpenAI strict
+// structured outputs, which require every object to set additionalProperties
+// to false and to list all of its properties as required. Objects that already
+// set additionalProperties keep it. The input schema is never modified.
+func strictResponseSchema(schema *jsonschema.Schema) (map[string]any, error) {
+	data, err := json.Marshal(schema)
+	if err != nil {
+		return nil, fmt.Errorf("openai: marshal response schema: %w", err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, fmt.Errorf("openai: decode response schema: %w", err)
+	}
+	makeSchemaStrict(out)
+	return out, nil
+}
+
+func makeSchemaStrict(node map[string]any) {
+	props, _ := node["properties"].(map[string]any)
+	if node["type"] == "object" || props != nil {
+		if _, set := node["additionalProperties"]; !set {
+			node["additionalProperties"] = false
+		}
+		if node["additionalProperties"] == false && len(props) > 0 {
+			node["required"] = slices.Sorted(maps.Keys(props))
+		}
+	}
+	for _, p := range props {
+		if child, ok := p.(map[string]any); ok {
+			makeSchemaStrict(child)
+		}
+	}
+	for _, key := range []string{"items", "additionalProperties", "not"} {
+		if child, ok := node[key].(map[string]any); ok {
+			makeSchemaStrict(child)
+		}
+	}
+	for _, key := range []string{"anyOf", "oneOf", "allOf", "prefixItems"} {
+		if list, ok := node[key].([]any); ok {
+			for _, item := range list {
+				if child, ok := item.(map[string]any); ok {
+					makeSchemaStrict(child)
+				}
+			}
+		}
+	}
+	for _, key := range []string{"$defs", "definitions"} {
+		if defs, ok := node[key].(map[string]any); ok {
+			for _, d := range defs {
+				if child, ok := d.(map[string]any); ok {
+					makeSchemaStrict(child)
+				}
+			}
+		}
 	}
 }
 

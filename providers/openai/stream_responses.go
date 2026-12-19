@@ -633,9 +633,10 @@ func EncodeResponsesRequest(request *llm.Request, opts ResponsesOptions, systemR
 		if name == "" {
 			name = "response"
 		}
-		var schemaMap map[string]any
-		data, _ := json.Marshal(request.ResponseSchema)
-		_ = json.Unmarshal(data, &schemaMap)
+		schemaMap, err := strictResponseSchema(request.ResponseSchema)
+		if err != nil {
+			return responses.ResponseNewParams{}, err
+		}
 
 		params.Text = responses.ResponseTextConfigParam{
 			Format: responses.ResponseFormatTextConfigUnionParam{
@@ -903,17 +904,14 @@ func EncodeResponsesRequest(request *llm.Request, opts ResponsesOptions, systemR
 			}
 
 		case *message.Tool:
-			toolStr, err := toToolStringWithModel(request.Model, m)
+			output, err := toFunctionCallOutput(request.Model, m)
 			if err != nil {
 				return responses.ResponseNewParams{}, err
 			}
-			outputStr := ensureValidContent(toolStr)
 			inputItems = append(inputItems, responses.ResponseInputItemUnionParam{
 				OfFunctionCallOutput: &responses.ResponseInputItemFunctionCallOutputParam{
 					CallID: openai.String(m.ToolCallID),
-					Output: responses.ResponseInputItemFunctionCallOutputOutputUnionParam{
-						OfString: openai.String(outputStr),
-					},
+					Output: output,
 				},
 			})
 			refNames := extractToolReferences(m.Content)
@@ -1191,6 +1189,86 @@ func imageFormatToMIMEType(format string, data []byte) string {
 		return http.DetectContentType(data)
 	}
 	return "image/png"
+}
+
+// toFunctionCallOutput builds the output of a function call from a tool
+// message. Text-only results stay a plain string. Results holding images or
+// documents become an ordered list of text, image and file parts, which the
+// Responses API accepts. Audio and video are rejected: the API has no output
+// part for them.
+func toFunctionCallOutput(model string, m *message.Tool) (responses.ResponseInputItemFunctionCallOutputOutputUnionParam, error) {
+	var out responses.ResponseInputItemFunctionCallOutputOutputUnionParam
+	hasMedia := false
+	for _, block := range m.Content {
+		switch block.(type) {
+		case *message.ImageBlock, *message.DocumentBlock:
+			hasMedia = true
+		case *message.AudioBlock:
+			return out, profile.NewUnsupportedModalityError("openai", model, profile.ModalityAudio, "openai tool messages do not support audio blocks")
+		case *message.VideoBlock:
+			return out, profile.NewUnsupportedModalityError("openai", model, profile.ModalityVideo, "openai tool messages do not support video blocks")
+		}
+	}
+	if !hasMedia {
+		toolStr, err := toToolStringWithModel(model, m)
+		if err != nil {
+			return out, err
+		}
+		out.OfString = openai.String(ensureValidContent(toolStr))
+		return out, nil
+	}
+
+	var items responses.ResponseFunctionCallOutputItemListParam
+	errorPrefix := ""
+	if m.IsError {
+		errorPrefix = "Error: "
+	}
+	for _, block := range m.Content {
+		switch b := block.(type) {
+		case *message.TextBlock:
+			if b == nil || b.Text == "" {
+				continue
+			}
+			items = append(items, responses.ResponseFunctionCallOutputItemUnionParam{
+				OfInputText: &responses.ResponseInputTextContentParam{Text: errorPrefix + b.Text},
+			})
+			errorPrefix = ""
+		case *message.ImageBlock:
+			if b == nil || (b.URL == "" && len(b.Data) == 0 && b.FileID == "") {
+				return out, profile.NewUnsupportedModalityError("openai", model, profile.ModalityImage, "image block is empty: missing data, url and file id")
+			}
+			img := responses.ResponseInputImageContentParam{}
+			switch {
+			case b.FileID != "":
+				img.FileID = openai.String(b.FileID)
+			case b.URL != "":
+				img.ImageURL = openai.String(b.URL)
+			default:
+				mime := b.MIMEType
+				if mime == "" {
+					mime = "image/jpeg"
+				}
+				img.ImageURL = openai.String("data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(b.Data))
+			}
+			items = append(items, responses.ResponseFunctionCallOutputItemUnionParam{OfInputImage: &img})
+		case *message.DocumentBlock:
+			if b == nil || (b.URL == "" && len(b.Data) == 0 && b.FileID == "") {
+				return out, profile.NewUnsupportedModalityError("openai", model, profile.ModalityPDF, "document block is empty: missing data, url and file id")
+			}
+			file := responses.ResponseInputFileContentParam{}
+			switch {
+			case b.FileID != "":
+				file.FileID = openai.String(b.FileID)
+			case b.URL != "":
+				file.FileURL = openai.String(b.URL)
+			default:
+				file.FileData = openai.String(base64.StdEncoding.EncodeToString(b.Data))
+			}
+			items = append(items, responses.ResponseFunctionCallOutputItemUnionParam{OfInputFile: &file})
+		}
+	}
+	out.OfResponseFunctionCallOutputItemArray = items
+	return out, nil
 }
 
 func toResponseUserInputItemWithModel(model string, m *message.User) (responses.ResponseInputItemUnionParam, error) {

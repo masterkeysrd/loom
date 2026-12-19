@@ -1560,6 +1560,9 @@ func TestModalityValidation_ResponsesAPIWire(t *testing.T) {
 			}
 		})
 
+		if tc.name == "image" || tc.name == "document" {
+			continue
+		}
 		t.Run("tool/"+tc.name, func(t *testing.T) {
 			_, err := EncodeResponsesRequest(&llm.Request{
 				Model: "gpt-4o",
@@ -2091,5 +2094,110 @@ func TestEncodeResponsesRequest_PreviousResponseIDFromImageOnlyTurn(t *testing.T
 				t.Errorf("expected 1 input item after pruning, got %d", len(params.Input.OfInputItemList))
 			}
 		})
+	}
+}
+
+func TestEncodeResponsesRequestStructuredOutputSchemaIsStrict(t *testing.T) {
+	schema := &jsonschema.Schema{
+		Type:       "object",
+		Properties: map[string]*jsonschema.Schema{"a": {Type: "string"}},
+	}
+	params, err := EncodeResponsesRequest(&llm.Request{
+		Model:          "gpt-5",
+		ResponseSchema: schema,
+		Messages:       []message.Message{message.NewUserText("hi")},
+	}, ResponsesOptions{}, responses.EasyInputMessageRoleSystem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := params.Text.Format.OfJSONSchema.Schema
+	if got["additionalProperties"] != false {
+		t.Errorf("schema = %#v", got)
+	}
+	if schema.AdditionalProperties != nil {
+		t.Error("the request schema must not be modified")
+	}
+}
+
+func TestEncodeResponsesRequestToolResultKeepsImagesAndDocuments(t *testing.T) {
+	params, err := EncodeResponsesRequest(&llm.Request{
+		Model: "gpt-5",
+		Messages: []message.Message{
+			message.NewUserText("look"),
+			&message.Tool{
+				ToolCallID: "call_1",
+				IsError:    true,
+				Content: message.Content{
+					&message.TextBlock{Text: "screenshot"},
+					&message.ImageBlock{Data: []byte("png"), MIMEType: "image/png"},
+					&message.ImageBlock{URL: "https://example.com/a.png"},
+					&message.ImageBlock{FileID: "file_img"},
+					&message.DocumentBlock{Data: []byte("pdf"), MIMEType: "application/pdf"},
+					&message.DocumentBlock{URL: "https://example.com/a.pdf"},
+					&message.DocumentBlock{FileID: "file_doc"},
+				},
+			},
+		},
+	}, ResponsesOptions{}, responses.EasyInputMessageRoleSystem)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out *responses.ResponseInputItemFunctionCallOutputParam
+	for _, item := range params.Input.OfInputItemList {
+		if item.OfFunctionCallOutput != nil {
+			out = item.OfFunctionCallOutput
+		}
+	}
+	if out == nil {
+		t.Fatal("no function_call_output item")
+	}
+	items := out.Output.OfResponseFunctionCallOutputItemArray
+	if len(items) != 7 {
+		t.Fatalf("expected 7 output parts, got %d", len(items))
+	}
+	if items[0].OfInputText == nil || items[0].OfInputText.Text != "Error: screenshot" {
+		t.Errorf("text part = %+v", items[0])
+	}
+	if got := items[1].OfInputImage.ImageURL.Value; got != "data:image/png;base64,"+base64.StdEncoding.EncodeToString([]byte("png")) {
+		t.Errorf("inline image = %q", got)
+	}
+	if items[2].OfInputImage.ImageURL.Value != "https://example.com/a.png" || items[3].OfInputImage.FileID.Value != "file_img" {
+		t.Errorf("image url/file parts = %+v %+v", items[2], items[3])
+	}
+	if items[4].OfInputFile.FileData.Value != base64.StdEncoding.EncodeToString([]byte("pdf")) ||
+		items[5].OfInputFile.FileURL.Value != "https://example.com/a.pdf" || items[6].OfInputFile.FileID.Value != "file_doc" {
+		t.Errorf("file parts = %+v %+v %+v", items[4], items[5], items[6])
+	}
+}
+
+func TestEncodeResponsesRequestToolResultTextStaysString(t *testing.T) {
+	params, err := EncodeResponsesRequest(&llm.Request{
+		Model:    "gpt-5",
+		Messages: []message.Message{&message.Tool{ToolCallID: "call_1", Content: message.Content{&message.TextBlock{Text: "done"}}}},
+	}, ResponsesOptions{}, responses.EasyInputMessageRoleSystem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := params.Input.OfInputItemList[0].OfFunctionCallOutput
+	if out == nil || out.Output.OfString.Value != "done" || len(out.Output.OfResponseFunctionCallOutputItemArray) != 0 {
+		t.Fatalf("output = %+v", out)
+	}
+}
+
+func TestEncodeResponsesRequestToolResultRejectsEmptyMediaAndAudio(t *testing.T) {
+	for name, block := range map[string]message.Block{
+		"empty image":    &message.ImageBlock{},
+		"empty document": &message.DocumentBlock{},
+	} {
+		_, err := EncodeResponsesRequest(&llm.Request{
+			Model: "gpt-5",
+			Messages: []message.Message{&message.Tool{ToolCallID: "c", Content: message.Content{
+				&message.ImageBlock{URL: "u"}, block,
+			}}},
+		}, ResponsesOptions{}, responses.EasyInputMessageRoleSystem)
+		if !errors.Is(err, profile.ErrUnsupportedModality) {
+			t.Errorf("%s: err = %v", name, err)
+		}
 	}
 }

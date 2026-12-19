@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -193,6 +194,113 @@ func TestToChatCompletionNewParamsStructuredOutput(t *testing.T) {
 	if !jsonSchema.Strict.Value {
 		t.Error("expected Strict to be true")
 	}
+}
+
+func TestStrictResponseSchemaClosesObjectsAndRequiresAllProperties(t *testing.T) {
+	zero := 0.0
+	one := 1.0
+	schema := &jsonschema.Schema{
+		Type: "object",
+		Properties: map[string]*jsonschema.Schema{
+			"name":  {Type: "string"},
+			"score": {Type: "number", Minimum: &zero, Maximum: &one},
+			"nested": {
+				Type:       "object",
+				Properties: map[string]*jsonschema.Schema{"flag": {Type: "boolean"}},
+			},
+			"list": {
+				Type: "array",
+				Items: &jsonschema.Schema{
+					Type:       "object",
+					Properties: map[string]*jsonschema.Schema{"id": {Type: "integer"}},
+				},
+			},
+			"either": {
+				AnyOf: []*jsonschema.Schema{
+					{Type: "object", Properties: map[string]*jsonschema.Schema{"a": {Type: "string"}}},
+					{Type: "null"},
+				},
+			},
+		},
+		Required: []string{"name"},
+		Defs: map[string]*jsonschema.Schema{
+			"item": {Type: "object", Properties: map[string]*jsonschema.Schema{"x": {Type: "string"}}},
+		},
+	}
+
+	got, err := strictResponseSchema(schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	closed := func(label string, node map[string]any, wantRequired ...string) {
+		t.Helper()
+		if node["additionalProperties"] != false {
+			t.Errorf("%s: additionalProperties = %v, want false", label, node["additionalProperties"])
+		}
+		if len(wantRequired) > 0 && !slices.Equal(toStrings(node["required"]), wantRequired) {
+			t.Errorf("%s: required = %v, want %v", label, node["required"], wantRequired)
+		}
+	}
+	props := got["properties"].(map[string]any)
+	closed("root", got, "either", "list", "name", "nested", "score")
+	closed("nested", props["nested"].(map[string]any), "flag")
+	closed("items", props["list"].(map[string]any)["items"].(map[string]any), "id")
+	closed("anyOf", props["either"].(map[string]any)["anyOf"].([]any)[0].(map[string]any), "a")
+	closed("$defs", got["$defs"].(map[string]any)["item"].(map[string]any), "x")
+
+	if _, ok := props["name"].(map[string]any)["additionalProperties"]; ok {
+		t.Error("non-object properties must not get additionalProperties")
+	}
+	if schema.AdditionalProperties != nil || len(schema.Required) != 1 {
+		t.Error("the input schema must not be modified")
+	}
+}
+
+func TestStrictResponseSchemaKeepsExplicitAdditionalProperties(t *testing.T) {
+	schema := &jsonschema.Schema{
+		Type:                 "object",
+		Properties:           map[string]*jsonschema.Schema{"a": {Type: "string"}},
+		AdditionalProperties: &jsonschema.Schema{Type: "string"},
+	}
+	got, err := strictResponseSchema(schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["additionalProperties"].(map[string]any); !ok {
+		t.Errorf("additionalProperties = %v, want the original schema", got["additionalProperties"])
+	}
+	if _, ok := got["required"]; ok {
+		t.Error("required must not be forced when the object stays open")
+	}
+}
+
+func TestChatStructuredOutputSchemaIsStrict(t *testing.T) {
+	schema := &jsonschema.Schema{
+		Type:       "object",
+		Properties: map[string]*jsonschema.Schema{"a": {Type: "string"}},
+	}
+	chat, err := toChatCompletionNewParams(&llm.Request{Model: "gpt-4o", ResponseSchema: schema})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatSchema, ok := chat.ResponseFormat.OfJSONSchema.JSONSchema.Schema.(map[string]any)
+	if !ok || chatSchema["additionalProperties"] != false {
+		t.Errorf("chat schema = %#v", chat.ResponseFormat.OfJSONSchema.JSONSchema.Schema)
+	}
+}
+
+func toStrings(v any) []string {
+	list, _ := v.([]string)
+	if list != nil {
+		return list
+	}
+	items, _ := v.([]any)
+	out := make([]string, len(items))
+	for i, item := range items {
+		out[i], _ = item.(string)
+	}
+	return out
 }
 
 func TestToAssistantChunkPopulatesResponseID(t *testing.T) {

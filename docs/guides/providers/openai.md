@@ -61,6 +61,8 @@ OpenAI's native JSON Schema enforcement is supported.
 model = model.WithStructuredOutput(myJsonSchema)
 ```
 
+Schemas are sent with `strict: true`, which OpenAI only accepts for closed objects. Loom therefore sets `additionalProperties: false` and lists every property as required on each object of your schema (including nested objects, array items, `anyOf`/`oneOf`/`allOf` branches and `$defs`) before sending it. Your schema value is not modified. An object that already sets `additionalProperties` keeps it, and is then sent as is, so OpenAI may reject it. Properties you declared optional become required, so model optional values as nullable types (for example `anyOf` with `null`).
+
 ### Prompt Caching
 
 OpenAI automatically caches prompt prefixes longer than 1024 tokens. Loom allows you to optimize this behavior using the `PromptCache` extension:
@@ -290,6 +292,10 @@ resp, err := model.Generate(ctx, []message.Message{
 ```
 
 Loom automatically routes the request to `/v1/responses`, sends the video as an `input_video_reference`, and adds the `video_read` tool. A video block without a file ID fails fast with `profile.ErrUnsupportedModality`.
+
+### Media in Tool Results
+
+On the Responses API, a tool result (`message.Tool`) can carry images and documents next to its text: they are sent as an ordered list of text, image and file parts in the `function_call_output`, by inline data, URL or file ID. Audio and video in a tool result fail with `profile.ErrUnsupportedModality`, and the Chat Completions API only accepts text in tool messages, so any media there fails the same way.
 
 ### Uploaded File IDs
 

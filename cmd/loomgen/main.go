@@ -6,8 +6,10 @@ import (
 	"flag"
 	"fmt"
 	"go/format"
+	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -27,23 +29,42 @@ func main() {
 			fmt.Printf("Error generating LLM profiles: %v\n", err)
 			os.Exit(1)
 		}
+	case "openapi-types":
+		if err := generateOpenAPITypes(); err != nil {
+			fmt.Printf("Error generating OpenAPI types: %v\n", err)
+			os.Exit(1)
+		}
 	default:
 		fmt.Printf("Unknown command: %s\n", args[1])
 		os.Exit(1)
 	}
 }
 
-func generateLLMProfiles() error {
-	const modelsDevURL = "https://models.dev/api.json?type=all"
+const (
+	sourceAPI     = "api"
+	sourceModels  = "models"
+	sourceCatalog = "catalog"
+)
 
+var modelsDevURLs = map[string]string{
+	sourceAPI:     "https://models.dev/api.json?type=all",
+	sourceModels:  "https://models.dev/models.json?type=all",
+	sourceCatalog: "https://models.dev/catalog.json?type=all",
+}
+
+func generateLLMProfiles() error {
 	flagSet := flag.NewFlagSet("llm-profiles", flag.ExitOnError)
 	var (
 		pkg      string
 		provider string
+		lab      string
+		source   string
 		output   string
 	)
 
-	flagSet.StringVar(&provider, "provider", "", "LLM provider (e.g., 'ollama', 'anthropic')")
+	flagSet.StringVar(&source, "source", sourceAPI, "models.dev source: 'api' (per provider), 'models' (canonical per lab) or 'catalog' (both)")
+	flagSet.StringVar(&provider, "provider", "", "LLM provider (e.g., 'ollama', 'anthropic'); used by -source=api and -source=catalog")
+	flagSet.StringVar(&lab, "lab", "", "canonical model lab (e.g., 'typesafe'); used by -source=models and -source=catalog")
 	flagSet.StringVar(&output, "out", "profiles.gen.go", "Output file name")
 	flagSet.StringVar(&pkg, "pkg", os.Getenv("GOPACKAGE"), "Target package name")
 
@@ -51,13 +72,21 @@ func generateLLMProfiles() error {
 		return err
 	}
 
-	if provider == "" || pkg == "" {
+	if pkg == "" {
 		flagSet.Usage()
-		return fmt.Errorf("missing required flags: -provider and -pkg")
+		return fmt.Errorf("missing required flag: -pkg")
+	}
+	if err := validateSelection(source, provider, lab); err != nil {
+		flagSet.Usage()
+		return err
 	}
 
-	fmt.Printf("Fetching profiles for %q from models.dev...\n", provider)
-	req, err := http.NewRequest(http.MethodGet, modelsDevURL, nil)
+	target := provider
+	if lab != "" {
+		target = lab
+	}
+	fmt.Printf("Fetching profiles for %q from models.dev (%s)...\n", target, source)
+	req, err := http.NewRequest(http.MethodGet, modelsDevURLs[source], nil)
 	if err != nil {
 		return fmt.Errorf("request creation failed: %w", err)
 	}
@@ -67,36 +96,20 @@ func generateLLMProfiles() error {
 		return fmt.Errorf("fetch failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-
-	var all map[string]providerEntry
-	if err := json.NewDecoder(resp.Body).Decode(&all); err != nil {
-		return fmt.Errorf("decode failed: %w", err)
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("fetch failed: unexpected status %s", resp.Status)
 	}
 
-	data, ok := all[provider]
-	if !ok {
-		return fmt.Errorf("provider %q not found", provider)
+	models, err := selectModels(resp.Body, source, provider, lab)
+	if err != nil {
+		return err
 	}
 
-	// Prepare data for template
 	type templateData struct {
 		Package string
 		Models  []modelEntry
 	}
-
-	tData := templateData{
-		Package: pkg,
-		Models:  make([]modelEntry, 0, len(data.Models)),
-	}
-
-	for _, m := range data.Models {
-		tData.Models = append(tData.Models, m)
-	}
-
-	// Sort models by ID for deterministic output
-	sort.Slice(tData.Models, func(i, j int) bool {
-		return tData.Models[i].ID < tData.Models[j].ID
-	})
+	tData := templateData{Package: pkg, Models: models}
 
 	buf := &bytes.Buffer{}
 	if err := profileTemplate.Execute(buf, tData); err != nil {
@@ -119,6 +132,117 @@ func generateLLMProfiles() error {
 	}
 
 	return f.Close()
+}
+
+func validateSelection(source, provider, lab string) error {
+	switch source {
+	case sourceAPI:
+		if provider == "" {
+			return fmt.Errorf("-source=api requires -provider")
+		}
+		if lab != "" {
+			return fmt.Errorf("-source=api does not accept -lab")
+		}
+	case sourceModels:
+		if lab == "" {
+			return fmt.Errorf("-source=models requires -lab")
+		}
+		if provider != "" {
+			return fmt.Errorf("-source=models does not accept -provider")
+		}
+	case sourceCatalog:
+		if (provider == "") == (lab == "") {
+			return fmt.Errorf("-source=catalog requires exactly one of -provider or -lab")
+		}
+	default:
+		return fmt.Errorf("unknown -source %q (want api, models or catalog)", source)
+	}
+	return nil
+}
+
+type catalogEntry struct {
+	Providers map[string]providerEntry `json:"providers"`
+	Models    map[string]modelEntry    `json:"models"`
+}
+
+// selectModels decodes a models.dev payload of the given source and returns the
+// requested provider or lab models sorted by ID. Lab models drop the "<lab>/"
+// prefix from their IDs so they match the identifiers the provider accepts.
+func selectModels(r io.Reader, source, provider, lab string) ([]modelEntry, error) {
+	var models []modelEntry
+
+	switch source {
+	case sourceAPI:
+		var all map[string]providerEntry
+		if err := json.NewDecoder(r).Decode(&all); err != nil {
+			return nil, fmt.Errorf("decode failed: %w", err)
+		}
+		data, ok := all[provider]
+		if !ok {
+			return nil, fmt.Errorf("provider %q not found", provider)
+		}
+		models = collectProviderModels(data)
+
+	case sourceModels:
+		var all map[string]modelEntry
+		if err := json.NewDecoder(r).Decode(&all); err != nil {
+			return nil, fmt.Errorf("decode failed: %w", err)
+		}
+		models = collectLabModels(all, lab)
+
+	case sourceCatalog:
+		var cat catalogEntry
+		if err := json.NewDecoder(r).Decode(&cat); err != nil {
+			return nil, fmt.Errorf("decode failed: %w", err)
+		}
+		if provider != "" {
+			data, ok := cat.Providers[provider]
+			if !ok {
+				return nil, fmt.Errorf("provider %q not found", provider)
+			}
+			models = collectProviderModels(data)
+		} else {
+			models = collectLabModels(cat.Models, lab)
+		}
+
+	default:
+		return nil, fmt.Errorf("unknown -source %q", source)
+	}
+
+	if len(models) == 0 {
+		target := provider
+		if lab != "" {
+			target = lab
+		}
+		return nil, fmt.Errorf("no models found for %q", target)
+	}
+
+	sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
+	return models, nil
+}
+
+func collectProviderModels(data providerEntry) []modelEntry {
+	models := make([]modelEntry, 0, len(data.Models))
+	for _, m := range data.Models {
+		models = append(models, m)
+	}
+	return models
+}
+
+func collectLabModels(all map[string]modelEntry, lab string) []modelEntry {
+	prefix := lab + "/"
+	var models []modelEntry
+	for key, m := range all {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		m.ID = strings.TrimPrefix(m.ID, prefix)
+		if m.ID == "" {
+			m.ID = strings.TrimPrefix(key, prefix)
+		}
+		models = append(models, m)
+	}
+	return models
 }
 
 type providerEntry struct {
@@ -354,7 +478,10 @@ func formatModality(m string) string {
 
 func printCommand() string {
 	var cmd strings.Builder
-	for _, arg := range os.Args {
+	for i, arg := range os.Args {
+		if i == 0 {
+			arg = filepath.Base(arg)
+		}
 		if strings.Contains(arg, " ") {
 			fmt.Fprintf(&cmd, "%q ", arg)
 		} else {

@@ -149,7 +149,7 @@ func TestProviderEmbedRoundTrip(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := NewProvider(context.Background(), &genai.ClientConfig{
+	p, err := New(context.Background(), &genai.ClientConfig{
 		APIKey:     "test-api-key",
 		Backend:    genai.BackendGeminiAPI,
 		HTTPClient: server.Client(),
@@ -229,7 +229,7 @@ func TestProviderEmbedErrors(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := NewProvider(context.Background(), &genai.ClientConfig{
+	p, err := New(context.Background(), &genai.ClientConfig{
 		APIKey:     "test-api-key",
 		Backend:    genai.BackendGeminiAPI,
 		HTTPClient: server.Client(),

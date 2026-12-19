@@ -27,13 +27,13 @@ func newTestGenAIProvider(t *testing.T, handler http.HandlerFunc) *Provider {
 			return rec.Result(), nil
 		}),
 	}
-	p, err := NewProvider(context.Background(), &genai.ClientConfig{
+	p, err := New(context.Background(), &genai.ClientConfig{
 		APIKey:     "test-api-key",
 		Backend:    genai.BackendGeminiAPI,
 		HTTPClient: httpClient,
 	})
 	if err != nil {
-		t.Fatalf("NewProvider failed: %v", err)
+		t.Fatalf("New failed: %v", err)
 	}
 	return p
 }

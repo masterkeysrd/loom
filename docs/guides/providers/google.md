@@ -22,7 +22,7 @@ import (
 )
 
 ctx := context.Background()
-provider, err := loomgenai.NewDefaultProvider(ctx)
+provider, err := loomgenai.NewDefault(ctx)
 if err != nil {
     // handle error
 }
@@ -33,7 +33,7 @@ if err != nil {
 }
 ```
 
-> **Note.** Providers created through `NewProvider`/`NewDefaultProvider` pin Gemini
+> **Note.** Providers created through `New`/`NewDefault` pin Gemini
 > Developer API requests to `v1beta` unless `HTTPOptions.APIVersion` or the
 > `GOOGLE_GENAI_API_VERSION` environment variable is set explicitly. This keeps
 > `-latest` model aliases (such as `gemini-flash-lite-latest`), context caching, and
@@ -41,6 +41,20 @@ if err != nil {
 > `v1` from v1.78.0 onward. Vertex AI / Enterprise clients (configured explicitly or
 > via `GOOGLE_GENAI_USE_VERTEXAI` / `GOOGLE_GENAI_USE_ENTERPRISE`) keep the SDK
 > default (`v1beta1`) when no version is set.
+
+### Provider-wide defaults
+
+`New(ctx, clientConfig, opts...)` takes the SDK `*genai.ClientConfig` (or `nil` for environment credentials) plus functional options that set defaults applied to every `Stream` call. Request-level extensions always win, and the input request is never mutated.
+
+```go
+provider, err := loomgenai.NewDefault(ctx,
+    loomgenai.WithMediaResolution(genai.MediaResolutionLow),
+    loomgenai.WithServiceTier(genai.ServiceTierFlex),
+    loomgenai.WithImageDefaults(loomgenai.ImageGeneration{AspectRatio: "16:9"}),
+)
+```
+
+`WithImageDefaults` and `WithAudioDefaults` only fill unset fields of an `ImageGeneration` / `AudioGeneration` extension the request already carries; they never enable media output on their own. `WithConfig(Config{...})` replaces all defaults at once.
 
 ## 3. Advanced Features
 
@@ -345,7 +359,7 @@ import (
 )
 
 ctx := context.Background()
-provider, err := loomgenai.NewDefaultProvider(ctx)
+provider, err := loomgenai.NewDefault(ctx)
 if err != nil {
     log.Fatal(err)
 }
@@ -379,7 +393,7 @@ import (
 )
 
 ctx := context.Background()
-provider, err := loomgenai.NewDefaultProvider(ctx)
+provider, err := loomgenai.NewDefault(ctx)
 if err != nil {
     log.Fatal(err)
 }
@@ -416,7 +430,7 @@ import (
 )
 
 ctx := context.Background()
-provider, err := loomgenai.NewDefaultProvider(ctx)
+provider, err := loomgenai.NewDefault(ctx)
 if err != nil {
     log.Fatal(err)
 }

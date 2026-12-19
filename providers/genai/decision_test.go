@@ -155,6 +155,68 @@ func TestToCreateDecisionRequest_MultimodalImageInput(t *testing.T) {
 	}
 }
 
+func TestToCreateDecisionRequest_BlocksAndInstructions(t *testing.T) {
+	structured, _ := message.NewStructured(map[string]any{"role": "admin"})
+	req := &decision.Request{
+		Model: "gemini-3-flash",
+		Input: decision.Of(
+			&message.TextBlock{Text: "context"},
+			structured,
+			&message.ImageBlock{Data: []byte("png"), MIMEType: "image/png"},
+		),
+		Questions: []decision.Question{
+			decision.Predicate("p", "").WithInstructions(
+				&message.TextBlock{Text: "Is"},
+				structured,
+			),
+		},
+	}
+	got, err := toCreateDecisionRequest(req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	contents := got.Input.ArrayOfDecisionInputContent
+	if len(contents) != 3 || contents[0].TextContent == nil || contents[0].TextContent.Text != "context" {
+		t.Fatalf("input contents = %+v", contents)
+	}
+	if contents[1].TextContent == nil || contents[1].TextContent.Text != `{"role":"admin"}` {
+		t.Errorf("structured input must be compact JSON text, got %+v", contents[1])
+	}
+	if contents[2].ImageContent == nil {
+		t.Errorf("image content missing: %+v", contents[2])
+	}
+
+	instr := got.Questions["p"].NoulQuestion.Instructions.Str
+	if instr == nil || !strings.HasPrefix(*instr, "Is\n{") {
+		t.Errorf("instructions = %v", instr)
+	}
+}
+
+func TestToCreateDecisionRequest_RejectsUnsupportedBlocks(t *testing.T) {
+	cases := map[string]*decision.Request{
+		"audio input": {
+			Model:     "gemini-3-flash",
+			Input:     decision.Of(&message.TextBlock{Text: "x"}, &message.AudioBlock{Data: []byte("a")}, &message.ImageBlock{URL: "u"}),
+			Questions: []decision.Question{decision.Predicate("p", "?")},
+		},
+		"image in instructions": {
+			Model: "gemini-3-flash",
+			Input: decision.Text("x"),
+			Questions: []decision.Question{
+				decision.Predicate("p", "").WithInstructions(&message.ImageBlock{URL: "u"}),
+			},
+		},
+	}
+	for name, req := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := toCreateDecisionRequest(req); !errors.Is(err, profile.ErrUnsupportedModality) {
+				t.Fatalf("expected ErrUnsupportedModality, got %v", err)
+			}
+		})
+	}
+}
+
 func TestToCreateDecisionRequest_Questions(t *testing.T) {
 	req := &decision.Request{
 		Model: "gemini-2.5-flash",
@@ -257,7 +319,7 @@ func TestToCreateDecisionRequest_Errors(t *testing.T) {
 		{name: "no_questions", req: &decision.Request{Model: "gemini-2.5-flash", Input: decision.Text("x")}},
 		{name: "empty_question_name", req: &decision.Request{Model: "gemini-2.5-flash", Input: decision.Text("x"), Questions: []decision.Question{decision.Predicate("", "q")}}},
 		{name: "duplicate_question_name", req: &decision.Request{Model: "gemini-2.5-flash", Input: decision.Text("x"), Questions: []decision.Question{decision.Predicate("q", "q1"), decision.Predicate("q", "q2")}}},
-		{name: "unsupported_question_type", req: &decision.Request{Model: "gemini-2.5-flash", Input: decision.Text("x"), Questions: []decision.Question{{Name: "bad", Type: decision.QuestionType("unknown")}}}},
+		{name: "unsupported_question_type", req: &decision.Request{Model: "gemini-2.5-flash", Input: decision.Text("x"), Questions: []decision.Question{decision.Box("bad", "the thing")}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -356,7 +418,7 @@ func TestProvider_Evaluate_RoundTrip(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := NewProvider(context.Background(), &genai.ClientConfig{
+	p, err := New(context.Background(), &genai.ClientConfig{
 		APIKey:     "test-api-key",
 		Backend:    genai.BackendGeminiAPI,
 		HTTPClient: server.Client(),
@@ -365,7 +427,7 @@ func TestProvider_Evaluate_RoundTrip(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("NewProvider failed: %v", err)
+		t.Fatalf("New failed: %v", err)
 	}
 
 	sw := &captureStreamWriter{}
@@ -393,11 +455,11 @@ func TestProvider_Evaluate_RoundTrip(t *testing.T) {
 	}
 
 	// Predicate
-	ansSafe, ok := resp.Answer("is_safe")
+	ansSafe, ok := resp.Predicate("is_safe")
 	if !ok {
 		t.Fatal("missing answer for 'is_safe'")
 	}
-	if ansSafe.Type != decision.QuestionPredicate || ansSafe.Probability != 0.95 || ansSafe.Confidence != 0.95 {
+	if ansSafe.Probability != 0.95 || ansSafe.Confidence != 0.95 {
 		t.Errorf("unexpected predicate answer: %+v", ansSafe)
 	}
 	if !ansSafe.Passed(0.9) {
@@ -405,11 +467,11 @@ func TestProvider_Evaluate_RoundTrip(t *testing.T) {
 	}
 
 	// Choice
-	ansIntent, ok := resp.Answer("intent")
+	ansIntent, ok := resp.Choice("intent")
 	if !ok {
 		t.Fatal("missing answer for 'intent'")
 	}
-	if ansIntent.Type != decision.QuestionChoice || ansIntent.Choice != "buy" || ansIntent.Confidence != 0.88 {
+	if ansIntent.Choice != "buy" || ansIntent.Confidence != 0.88 {
 		t.Errorf("unexpected choice answer: %+v", ansIntent)
 	}
 	if len(ansIntent.ChoiceProbabilities) != 2 || ansIntent.ChoiceProbabilities[0].Value != "buy" || ansIntent.Prob("support") != 0.12 {
@@ -417,11 +479,11 @@ func TestProvider_Evaluate_RoundTrip(t *testing.T) {
 	}
 
 	// Score
-	ansQuality, ok := resp.Answer("quality")
+	ansQuality, ok := resp.Score("quality")
 	if !ok {
 		t.Fatal("missing answer for 'quality'")
 	}
-	if ansQuality.Type != decision.QuestionScore || ansQuality.Score != 1.75 || ansQuality.Confidence != 0.80 {
+	if ansQuality.Score != 1.75 || ansQuality.Confidence != 0.80 {
 		t.Errorf("unexpected score answer: %+v", ansQuality)
 	}
 	if len(ansQuality.ScoreProbabilities) != 3 {
@@ -480,7 +542,7 @@ func TestProvider_Evaluate_PromptFeedbackBlocked(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := NewProvider(context.Background(), &genai.ClientConfig{
+	p, err := New(context.Background(), &genai.ClientConfig{
 		APIKey:     "test-api-key",
 		Backend:    genai.BackendGeminiAPI,
 		HTTPClient: server.Client(),
@@ -489,7 +551,7 @@ func TestProvider_Evaluate_PromptFeedbackBlocked(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("NewProvider failed: %v", err)
+		t.Fatalf("New failed: %v", err)
 	}
 
 	req := &decision.Request{
@@ -507,17 +569,18 @@ func TestProvider_Evaluate_PromptFeedbackBlocked(t *testing.T) {
 	}
 
 	for _, q := range req.Questions {
-		ans, ok := resp.Answer(q.Name)
+		name := q.Meta().Name
+		ans, ok := resp.Answer(name)
 		if !ok {
-			t.Fatalf("expected refused answer for %q", q.Name)
+			t.Fatalf("expected refused answer for %q", name)
 		}
-		if !ans.Refused {
-			t.Errorf("expected Refused=true for %q", q.Name)
+		if !ans.Meta().Refused {
+			t.Errorf("expected Refused=true for %q", name)
 		}
-		if ans.Type != q.Type {
-			t.Errorf("expected type %s for %q, got %s", q.Type, q.Name, ans.Type)
+		if ans.Kind() != q.Kind() {
+			t.Errorf("expected type %s for %q, got %s", q.Kind(), name, ans.Kind())
 		}
-		if ans.Passed(0.5) {
+		if pa, ok := ans.(decision.PredicateAnswer); ok && pa.Passed(0.5) {
 			t.Errorf("expected Passed(0.5) to be false when refused")
 		}
 	}
@@ -532,7 +595,7 @@ func TestProvider_Evaluate_ServerError(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := NewProvider(context.Background(), &genai.ClientConfig{
+	p, err := New(context.Background(), &genai.ClientConfig{
 		APIKey:     "test-api-key",
 		Backend:    genai.BackendGeminiAPI,
 		HTTPClient: server.Client(),
@@ -541,7 +604,7 @@ func TestProvider_Evaluate_ServerError(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("NewProvider failed: %v", err)
+		t.Fatalf("New failed: %v", err)
 	}
 
 	_, err = p.Evaluate(context.Background(), &decision.Request{
@@ -565,12 +628,12 @@ func TestProvider_Evaluate_NilProviderOrClient(t *testing.T) {
 		t.Error("expected error for nil client")
 	}
 
-	p3, err := NewProvider(context.Background(), &genai.ClientConfig{
+	p3, err := New(context.Background(), &genai.ClientConfig{
 		APIKey:  "test-api-key",
 		Backend: genai.BackendGeminiAPI,
 	})
 	if err != nil {
-		t.Fatalf("NewProvider failed: %v", err)
+		t.Fatalf("New failed: %v", err)
 	}
 	if _, err := p3.Evaluate(context.Background(), nil); err == nil {
 		t.Error("expected error for nil request")
@@ -578,12 +641,12 @@ func TestProvider_Evaluate_NilProviderOrClient(t *testing.T) {
 }
 
 func TestValidateDecisionModalities(t *testing.T) {
-	p, err := NewProvider(context.Background(), &genai.ClientConfig{
+	p, err := New(context.Background(), &genai.ClientConfig{
 		APIKey:  "test-api-key",
 		Backend: genai.BackendGeminiAPI,
 	})
 	if err != nil {
-		t.Fatalf("NewProvider failed: %v", err)
+		t.Fatalf("New failed: %v", err)
 	}
 	ctx := context.Background()
 
@@ -704,11 +767,111 @@ func TestToDecisionResponse_ScoreLegendFallbackAndUsage(t *testing.T) {
 	if got.Metrics != nil {
 		t.Errorf("expected nil metrics when Usage is nil, got %+v", got.Metrics)
 	}
-	ans, ok := got.Answer("q")
+	ans, ok := got.Score("q")
 	if !ok {
 		t.Fatal("missing answer 'q'")
 	}
 	if strings.Join([]string{ans.ScoreProbabilities[0].Label, ans.ScoreProbabilities[1].Label}, ",") != "low,high" {
 		t.Errorf("expected legend fallback labels [low, high], got %+v", ans.ScoreProbabilities)
+	}
+}
+
+func TestToCreateDecisionRequest_AudioAndVideoInput(t *testing.T) {
+	req := &decision.Request{
+		Model: "gemini-2.5-flash",
+		Input: decision.Of(
+			&message.TextBlock{Text: "review the recording"},
+			&message.AudioBlock{Data: []byte("wav-bytes"), MIMEType: "audio/wav"},
+			&message.AudioBlock{URL: "https://example.com/a.mp3", MIMEType: "audio/mp3"},
+			&message.VideoBlock{Data: []byte("mp4-bytes"), MIMEType: "video/mp4"},
+			&message.VideoBlock{URL: "https://example.com/v.mp4"},
+		),
+		Questions: []decision.Question{decision.Predicate("q", "ok?")},
+	}
+	got, err := toCreateDecisionRequest(req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	parts := got.Input.ArrayOfDecisionInputContent
+	if len(parts) != 5 {
+		t.Fatalf("expected 5 input parts, got %d", len(parts))
+	}
+	if a := parts[1].AudioContent; a == nil || a.Data == nil || *a.Data != base64.StdEncoding.EncodeToString([]byte("wav-bytes")) || a.MimeType == nil || string(*a.MimeType) != "audio/wav" {
+		t.Errorf("unexpected inline audio: %+v", parts[1])
+	}
+	if a := parts[2].AudioContent; a == nil || a.URI == nil || *a.URI != "https://example.com/a.mp3" {
+		t.Errorf("unexpected audio url: %+v", parts[2])
+	}
+	if v := parts[3].VideoContent; v == nil || v.Data == nil || v.MimeType == nil || string(*v.MimeType) != "video/mp4" {
+		t.Errorf("unexpected inline video: %+v", parts[3])
+	}
+	if v := parts[4].VideoContent; v == nil || v.URI == nil || v.MimeType != nil {
+		t.Errorf("unexpected video url: %+v", parts[4])
+	}
+}
+
+func TestToCreateDecisionRequest_RejectsInvalidAudioAndVideo(t *testing.T) {
+	cases := map[string]message.InputBlock{
+		"audio without mime": &message.AudioBlock{Data: []byte("x")},
+		"audio file id":      &message.AudioBlock{FileID: "f"},
+		"audio empty":        &message.AudioBlock{},
+		"video without mime": &message.VideoBlock{Data: []byte("x")},
+		"video file id":      &message.VideoBlock{FileID: "f"},
+		"video empty":        &message.VideoBlock{},
+	}
+	for name, block := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := toCreateDecisionRequest(&decision.Request{
+				Model:     "gemini-2.5-flash",
+				Input:     decision.Of(block),
+				Questions: []decision.Question{decision.Predicate("q", "ok?")},
+			})
+			if !errors.Is(err, profile.ErrUnsupportedModality) {
+				t.Fatalf("err = %v, want ErrUnsupportedModality", err)
+			}
+		})
+	}
+}
+
+func TestToCreateDecisionRequest_RejectsAudioVideoInInstructions(t *testing.T) {
+	for _, b := range []message.InputBlock{&message.AudioBlock{URL: "u"}, &message.VideoBlock{URL: "u"}} {
+		_, err := toCreateDecisionRequest(&decision.Request{
+			Model:     "gemini-2.5-flash",
+			Input:     decision.Text("x"),
+			Questions: []decision.Question{decision.Predicate("q", "").WithInstructions(b)},
+		})
+		if !errors.Is(err, profile.ErrUnsupportedModality) {
+			t.Fatalf("%T: err = %v, want ErrUnsupportedModality", b, err)
+		}
+	}
+}
+
+func TestToCreateDecisionRequest_DocumentInput(t *testing.T) {
+	got, err := toCreateDecisionRequest(&decision.Request{
+		Model: "gemini-2.5-flash",
+		Input: decision.Of(
+			&message.TextBlock{Text: "review"},
+			&message.DocumentBlock{Data: []byte("pdf"), MIMEType: "application/pdf"},
+			&message.DocumentBlock{URL: "https://example.com/a.pdf"},
+		),
+		Questions: []decision.Question{decision.Predicate("q", "ok?")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := got.Input.ArrayOfDecisionInputContent
+	if len(parts) != 3 || parts[1].DocumentContent == nil || parts[1].DocumentContent.Data == nil ||
+		parts[2].DocumentContent == nil || parts[2].DocumentContent.URI == nil {
+		t.Fatalf("parts = %+v", parts)
+	}
+	for _, b := range []message.InputBlock{&message.DocumentBlock{Data: []byte("x")}, &message.DocumentBlock{FileID: "f"}, &message.DocumentBlock{}} {
+		_, err := toCreateDecisionRequest(&decision.Request{Model: "gemini-2.5-flash", Input: decision.Of(b), Questions: []decision.Question{decision.Predicate("q", "ok?")}})
+		if !errors.Is(err, profile.ErrUnsupportedModality) {
+			t.Errorf("%+v: err = %v", b, err)
+		}
+	}
+	_, err = toCreateDecisionRequest(&decision.Request{Model: "gemini-2.5-flash", Input: decision.Text("x"), Questions: []decision.Question{decision.Predicate("q", "").WithInstructions(&message.DocumentBlock{URL: "u"})}})
+	if !errors.Is(err, profile.ErrUnsupportedModality) {
+		t.Errorf("instructions: err = %v", err)
 	}
 }

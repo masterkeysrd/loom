@@ -21,7 +21,7 @@ import (
 func main() {
 	ctx := context.Background()
 
-	provider, err := loomopenai.NewDefaultProvider() // reads OPENAI_API_KEY
+	provider, err := loomopenai.NewDefault() // reads OPENAI_API_KEY
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -80,7 +80,7 @@ model = model.WithExtension(loomopenai.ImageOptions{
 **Google Imagen (`loomgenai.ImagenOptions`)** — see [Google Gemini Provider](./providers/google.md):
 
 ```go
-genaiProvider, _ := loomgenai.NewDefaultProvider(ctx) // GOOGLE_API_KEY or GEMINI_API_KEY
+genaiProvider, _ := loomgenai.NewDefault(ctx) // GOOGLE_API_KEY or GEMINI_API_KEY
 seed := int32(42)
 
 imagenModel, _ := image.NewModel(genaiProvider, "imagen-4.0-generate-001", &image.ModelConfig{

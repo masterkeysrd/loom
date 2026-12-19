@@ -23,7 +23,7 @@ import (
 
 func main() {
 	ctx := context.Background()
-	provider, err := loomgenai.NewDefaultProvider(ctx)
+	provider, err := loomgenai.NewDefault(ctx)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -111,7 +111,7 @@ Pass provider-specific settings implementing `live.Extension` via `model.WithExt
 
 ```go
 // Google Gemini Live (gemini-3.1-flash-live-preview) — LiveExtensionID = "google-genai.live"
-geminiProvider, _ := loomgenai.NewDefaultProvider(ctx)
+geminiProvider, _ := loomgenai.NewDefault(ctx)
 geminiModel, _ := live.NewModel(geminiProvider, "gemini-3.1-flash-live-preview", nil)
 geminiModel = geminiModel.WithExtension(loomgenai.LiveOptions{
 	LanguageCode:             "en-US",
@@ -123,7 +123,7 @@ geminiModel = geminiModel.WithExtension(loomgenai.LiveOptions{
 })
 
 // OpenAI Realtime (gpt-realtime) — RealtimeExtensionID = "openai.realtime"
-openaiProvider, _ := loomopenai.NewDefaultProvider()
+openaiProvider, _ := loomopenai.NewDefault()
 openaiModel, _ := live.NewModel(openaiProvider, "gpt-realtime", &live.ModelConfig{
 	Config: live.SessionConfig{
 		Modalities:   []profile.Modality{profile.ModalityText, profile.ModalityAudio},

@@ -130,20 +130,19 @@ func (AudioGeneration) ExtensionID() string { return AudioGenerationExtensionID 
 //go:generate loomgen llm-profiles -provider=google -out=profiles.gen.go -pkg=loomgenai
 type Provider struct {
 	client    *genai.Client
+	defaults  Config
 	overrides sync.Map
 }
 
-// NewDefaultProvider creates a Google GenAI provider with default configuration, sourcing credentials from the environment.
-func NewDefaultProvider(ctx context.Context) (*Provider, error) {
-	return NewProvider(ctx, &genai.ClientConfig{
-		HTTPClient: &http.Client{
-			Transport: otelhttp.NewTransport(http.DefaultTransport),
-		},
-	})
+// NewDefault creates a Google GenAI provider sourcing credentials from the
+// environment. It is equivalent to [New] with a nil client config.
+func NewDefault(ctx context.Context, opts ...Option) (*Provider, error) {
+	return New(ctx, nil, opts...)
 }
 
-// NewProvider creates a Google GenAI provider with the given configuration. The config can be used to customize credentials,
-// timeouts, and other client options.
+// New creates a Google GenAI provider with the given client configuration
+// (credentials, timeouts, and other SDK client options; nil sources everything
+// from the environment) and provider-wide defaults set through opts.
 //
 // Unless the config or GOOGLE_GENAI_API_VERSION specifies an API version,
 // Gemini Developer API requests are pinned to the v1beta API. The SDK defaults
@@ -151,7 +150,7 @@ func NewDefaultProvider(ctx context.Context) (*Provider, error) {
 // model aliases; pinning v1beta preserves that behavior. Vertex AI / Enterprise
 // clients (explicit or via GOOGLE_GENAI_USE_VERTEXAI / GOOGLE_GENAI_USE_ENTERPRISE)
 // keep the SDK default when no version is set.
-func NewProvider(ctx context.Context, config *genai.ClientConfig) (*Provider, error) {
+func New(ctx context.Context, config *genai.ClientConfig, opts ...Option) (*Provider, error) {
 	var cfg genai.ClientConfig
 	if config != nil {
 		cfg = *config
@@ -169,7 +168,7 @@ func NewProvider(ctx context.Context, config *genai.ClientConfig) (*Provider, er
 		return nil, fmt.Errorf("genai: create client: %w", err)
 	}
 
-	return &Provider{client: client}, nil
+	return &Provider{client: client, defaults: newConfig(opts)}, nil
 }
 
 func shouldPinGeminiV1Beta(cfg *genai.ClientConfig) bool {
@@ -212,6 +211,7 @@ func (p *Provider) Name() string {
 // streaming call, and returns an iterator that yields [message.AssistantChunk]
 // values as tokens arrive from the Google GenAI API.
 func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.StreamResponse, error) {
+	request = p.applyDefaults(request)
 	if err := p.validateLLMRequest(request); err != nil {
 		return nil, fmt.Errorf("genai: build request: %w", err)
 	}

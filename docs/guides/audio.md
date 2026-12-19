@@ -95,7 +95,7 @@ Use `audio.ClipURL("https://example.com/audio.mp3", "audio/mpeg")` for remote UR
 Attach OpenAI-specific parameters via `WithExtension` or `Extensions` using `loomopenai.SpeechOptions` (`/v1/audio/speech`) and `loomopenai.TranscriptionOptions` (`/v1/audio/transcriptions`). See the [OpenAI Provider guide](./providers/openai.md) for authentication, formats, and model profiles.
 
 ```go
-provider, err := loomopenai.NewDefaultProvider()
+provider, err := loomopenai.NewDefault()
 
 // TTS: custom VoiceID and SSE streaming with token usage metrics
 tts, _ := audio.NewSpeechModel(provider, "gpt-4o-mini-tts", &audio.SpeechModelConfig{
@@ -132,7 +132,7 @@ resp, err := stt.Invoke(ctx, req)
 Wrap audio-capable `*llm.Model` instances (such as Gemini TTS, Lyria 3, or Gemini STT) behind `*audio.SpeechModel` and `*audio.TranscriptionModel` using `audio.SpeechFromLLM` and `audio.TranscriptionFromLLM` (or `NewSpeechLLMProvider` / `NewTranscriptionLLMProvider`). See the [Google Gemini Provider guide](./providers/google.md) for setup and `AudioGeneration` options.
 
 ```go
-genaiProvider, err := loomgenai.NewDefaultProvider(ctx)
+genaiProvider, err := loomgenai.NewDefault(ctx)
 
 // 1. Speech synthesis with Gemini TTS
 ttsLLM, _ := llm.NewModel(genaiProvider, "gemini-3.1-flash-tts-preview", nil)

@@ -305,7 +305,7 @@ func buildImageModel(ctx context.Context, opts options) (*image.Model, string, e
 
 	switch opts.provider {
 	case "openai":
-		p, err := loomopenai.NewDefaultProvider()
+		p, err := loomopenai.NewDefault()
 		if err != nil {
 			return nil, "", fmt.Errorf("init openai provider: %w", err)
 		}
@@ -320,7 +320,7 @@ func buildImageModel(ctx context.Context, opts options) (*image.Model, string, e
 		return m, modelID, nil
 
 	case "genai":
-		p, err := loomgenai.NewDefaultProvider(ctx)
+		p, err := loomgenai.NewDefault(ctx)
 		if err != nil {
 			return nil, "", fmt.Errorf("init genai provider: %w", err)
 		}
@@ -342,7 +342,7 @@ func buildImageModel(ctx context.Context, opts options) (*image.Model, string, e
 func buildModel(ctx context.Context, opts options) (*llm.Model, string, error) {
 	switch opts.provider {
 	case "genai":
-		p, err := loomgenai.NewDefaultProvider(ctx)
+		p, err := loomgenai.NewDefault(ctx)
 		if err != nil {
 			return nil, "", fmt.Errorf("init genai provider: %w", err)
 		}
@@ -367,7 +367,7 @@ func buildModel(ctx context.Context, opts options) (*llm.Model, string, error) {
 		return m, modelID, nil
 
 	case "openai":
-		p, err := loomopenai.NewDefaultProvider()
+		p, err := loomopenai.NewDefault()
 		if err != nil {
 			return nil, "", fmt.Errorf("init openai provider: %w", err)
 		}
@@ -391,10 +391,9 @@ func buildModel(ctx context.Context, opts options) (*llm.Model, string, error) {
 		if opts.prod {
 			baseURL = loomantigravity.DefaultBaseURL
 		}
-		p, err := loomantigravity.NewProvider(&loomantigravity.Config{
-			TokenSource: tokenSource,
-			BaseURL:     baseURL,
-		})
+		p, err := loomantigravity.New(tokenSource, loomantigravity.WithConfig(loomantigravity.Config{
+			BaseURL: baseURL,
+		}))
 		if err != nil {
 			return nil, "", fmt.Errorf("init antigravity provider: %w", err)
 		}
@@ -525,7 +524,7 @@ func codexProvider(ctx context.Context) (*loomcodex.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return loomcodex.NewProvider(source, nil)
+	return loomcodex.New(source)
 }
 
 func writeCodexSession(path string, session codexSession) error {

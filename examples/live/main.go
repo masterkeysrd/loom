@@ -174,7 +174,7 @@ func buildLiveModel(ctx context.Context, cfg cliConfig, inputAudio *wavAudio) (*
 
 	switch providerName {
 	case "genai":
-		p, err := loomgenai.NewDefaultProvider(ctx)
+		p, err := loomgenai.NewDefault(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -187,7 +187,7 @@ func buildLiveModel(ctx context.Context, cfg cliConfig, inputAudio *wavAudio) (*
 		}
 
 	case "openai":
-		p, err := loomopenai.NewDefaultProvider()
+		p, err := loomopenai.NewDefault()
 		if err != nil {
 			return nil, err
 		}

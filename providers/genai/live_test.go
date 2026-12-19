@@ -44,7 +44,7 @@ func newLiveTestServer(t *testing.T, handler func(t *testing.T, conn *websocket.
 	}))
 	t.Cleanup(ts.Close)
 
-	p, err := NewProvider(context.Background(), &genai.ClientConfig{
+	p, err := New(context.Background(), &genai.ClientConfig{
 		Backend:    genai.BackendGeminiAPI,
 		APIKey:     "test-api-key",
 		HTTPClient: ts.Client(),
@@ -53,7 +53,7 @@ func newLiveTestServer(t *testing.T, handler func(t *testing.T, conn *websocket.
 		},
 	})
 	if err != nil {
-		t.Fatalf("NewProvider failed: %v", err)
+		t.Fatalf("New failed: %v", err)
 	}
 	return ts, p
 }
@@ -346,7 +346,7 @@ func TestConnectLive_VertexExplicitVADSignal(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	p, err := NewProvider(context.Background(), &genai.ClientConfig{
+	p, err := New(context.Background(), &genai.ClientConfig{
 		Backend:    genai.BackendVertexAI,
 		APIKey:     "test-vertex-key",
 		HTTPClient: ts.Client(),
@@ -355,7 +355,7 @@ func TestConnectLive_VertexExplicitVADSignal(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("NewProvider failed: %v", err)
+		t.Fatalf("New failed: %v", err)
 	}
 
 	transport, err := p.ConnectLive(context.Background(), &live.ConnectRequest{

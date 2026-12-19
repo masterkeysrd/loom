@@ -43,14 +43,14 @@ func newAPIVersionTestProvider(t *testing.T, config *genai.ClientConfig, capture
 	}
 	config.APIKey = "test-api-key"
 	config.HTTPClient = httpClient
-	p, err := NewProvider(context.Background(), config)
+	p, err := New(context.Background(), config)
 	if err != nil {
-		t.Fatalf("NewProvider failed: %v", err)
+		t.Fatalf("New failed: %v", err)
 	}
 	return p
 }
 
-func TestNewProviderPinsV1BetaAPIVersion(t *testing.T) {
+func TestNewPinsV1BetaAPIVersion(t *testing.T) {
 	tests := []struct {
 		name           string
 		env            map[string]string
@@ -145,7 +145,7 @@ func TestNewProviderPinsV1BetaAPIVersion(t *testing.T) {
 	}
 }
 
-func TestNewProviderDoesNotMutateConfigAndHandlesNil(t *testing.T) {
+func TestNewDoesNotMutateConfigAndHandlesNil(t *testing.T) {
 	clearGenAIEnv(t)
 	t.Setenv("GEMINI_API_KEY", "env-test-key")
 
@@ -153,9 +153,9 @@ func TestNewProviderDoesNotMutateConfigAndHandlesNil(t *testing.T) {
 		APIKey:  "caller-key",
 		Backend: genai.BackendGeminiAPI,
 	}
-	p, err := NewProvider(context.Background(), cfg)
+	p, err := New(context.Background(), cfg)
 	if err != nil {
-		t.Fatalf("NewProvider failed: %v", err)
+		t.Fatalf("New failed: %v", err)
 	}
 	if cfg.HTTPOptions.APIVersion != "" {
 		t.Fatalf("expected caller cfg.HTTPOptions.APIVersion to remain empty, got %q", cfg.HTTPOptions.APIVersion)
@@ -167,9 +167,9 @@ func TestNewProviderDoesNotMutateConfigAndHandlesNil(t *testing.T) {
 		t.Fatalf("client APIVersion = %q, want v1beta", got)
 	}
 
-	pNil, err := NewProvider(context.Background(), nil)
+	pNil, err := New(context.Background(), nil)
 	if err != nil {
-		t.Fatalf("NewProvider(nil) failed: %v", err)
+		t.Fatalf("New(nil) failed: %v", err)
 	}
 	if got := pNil.client.ClientConfig().HTTPOptions.APIVersion; got != "v1beta" {
 		t.Fatalf("nil-config client APIVersion = %q, want v1beta", got)

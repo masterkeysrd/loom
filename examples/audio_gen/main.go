@@ -159,7 +159,7 @@ func runChat(ctx context.Context, cfg cliConfig) error {
 func buildModel(ctx context.Context, cfg cliConfig) (*llm.Model, error) {
 	switch strings.ToLower(strings.TrimSpace(cfg.provider)) {
 	case "genai":
-		p, err := loomgenai.NewDefaultProvider(ctx)
+		p, err := loomgenai.NewDefault(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -187,7 +187,7 @@ func buildModel(ctx context.Context, cfg cliConfig) (*llm.Model, error) {
 		return m, nil
 
 	case "openai":
-		p, err := loomopenai.NewDefaultProvider()
+		p, err := loomopenai.NewDefault()
 		if err != nil {
 			return nil, err
 		}
@@ -290,7 +290,7 @@ func buildSpeechModel(ctx context.Context, cfg cliConfig) (*audio.SpeechModel, e
 
 	switch strings.ToLower(strings.TrimSpace(cfg.provider)) {
 	case "openai":
-		p, err := loomopenai.NewDefaultProvider()
+		p, err := loomopenai.NewDefault()
 		if err != nil {
 			return nil, err
 		}
@@ -316,7 +316,7 @@ func buildSpeechModel(ctx context.Context, cfg cliConfig) (*audio.SpeechModel, e
 		})
 
 	case "genai":
-		p, err := loomgenai.NewDefaultProvider(ctx)
+		p, err := loomgenai.NewDefault(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -597,7 +597,7 @@ func buildTranscriptionModel(ctx context.Context, cfg cliConfig) (*audio.Transcr
 
 	switch strings.ToLower(strings.TrimSpace(cfg.provider)) {
 	case "openai":
-		p, err := loomopenai.NewDefaultProvider()
+		p, err := loomopenai.NewDefault()
 		if err != nil {
 			return nil, err
 		}
@@ -608,7 +608,7 @@ func buildTranscriptionModel(ctx context.Context, cfg cliConfig) (*audio.Transcr
 		return audio.NewTranscriptionModel(p, modelID, txCfg)
 
 	case "genai":
-		p, err := loomgenai.NewDefaultProvider(ctx)
+		p, err := loomgenai.NewDefault(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -670,11 +670,11 @@ func newAntigravityProvider(ctx context.Context, tokenFile string, prod bool) (*
 		}
 	}
 
-	agCfg := &loomantigravity.Config{TokenSource: tokenSource}
+	var opts []loomantigravity.Option
 	if prod {
-		agCfg.BaseURL = loomantigravity.DefaultBaseURL
+		opts = append(opts, loomantigravity.WithBaseURL(loomantigravity.DefaultBaseURL))
 	}
-	return loomantigravity.NewProvider(agCfg)
+	return loomantigravity.New(tokenSource, opts...)
 }
 
 func loadInputAttachment(path string) (message.Block, error) {

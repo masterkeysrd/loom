@@ -3,7 +3,6 @@ package loomgenai
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -85,69 +84,73 @@ func toCreateDecisionRequest(req *decision.Request) (decisions.CreateDecisionReq
 		return decisions.CreateDecisionRequest{}, fmt.Errorf("at least one decision question is required")
 	}
 
-	var stateText string
-	switch v := req.Input.State.(type) {
-	case string:
-		stateText = v
-	case nil:
-		stateText = ""
-	default:
-		data, err := json.Marshal(v)
-		if err != nil {
-			return decisions.CreateDecisionRequest{}, fmt.Errorf("marshal input state to JSON: %w", err)
-		}
-		stateText = string(data)
-	}
-
+	content := req.Input.Content()
 	var input decisions.Input
-	if len(req.Input.Images) == 0 {
-		input = decisions.NewInput(stateText)
+	if !decision.HasMedia(content) {
+		input = decisions.NewInput(compactInputText(content))
 	} else {
-		contents := make([]decisions.DecisionInputContent, 0, 1+len(req.Input.Images))
-		if stateText != "" {
-			contents = append(contents, decisions.NewDecisionInputContent(interactions.TextContent{
-				Text: stateText,
-			}))
-		}
-		for _, img := range req.Input.Images {
-			var imgContent interactions.ImageContent
-			if img.URL != "" {
-				url := img.URL
-				imgContent.URI = &url
-				if img.MIMEType != "" {
-					mt := interactions.ImageContentMimeType(img.MIMEType)
-					imgContent.MimeType = &mt
+		contents := make([]decisions.DecisionInputContent, 0, len(content))
+		for _, block := range content {
+			switch b := block.(type) {
+			case *message.TextBlock:
+				if b.Text != "" {
+					contents = append(contents, decisions.NewDecisionInputContent(interactions.TextContent{Text: b.Text}))
 				}
-			} else if len(img.Data) > 0 {
-				encoded := base64.StdEncoding.EncodeToString(img.Data)
-				imgContent.Data = &encoded
-				mimeType := img.MIMEType
-				if mimeType == "" {
-					mimeType = "image/png"
+			case *message.StructuredBlock:
+				contents = append(contents, decisions.NewDecisionInputContent(interactions.TextContent{Text: string(b.Value)}))
+			case *message.ImageBlock:
+				imgContent, err := decisionImageContent(req.Model, b)
+				if err != nil {
+					return decisions.CreateDecisionRequest{}, err
 				}
-				mt := interactions.ImageContentMimeType(mimeType)
-				imgContent.MimeType = &mt
-			} else {
-				return decisions.CreateDecisionRequest{}, profile.NewUnsupportedModalityError(providerName, req.Model, profile.ModalityImage, "image block is empty: missing both data and url")
+				contents = append(contents, decisions.NewDecisionInputContent(imgContent))
+			case *message.AudioBlock:
+				audio, err := decisionAudioContent(req.Model, b)
+				if err != nil {
+					return decisions.CreateDecisionRequest{}, err
+				}
+				contents = append(contents, decisions.NewDecisionInputContent(audio))
+			case *message.VideoBlock:
+				video, err := decisionVideoContent(req.Model, b)
+				if err != nil {
+					return decisions.CreateDecisionRequest{}, err
+				}
+				contents = append(contents, decisions.NewDecisionInputContent(video))
+			case *message.DocumentBlock:
+				doc, err := decisionDocumentContent(req.Model, b)
+				if err != nil {
+					return decisions.CreateDecisionRequest{}, err
+				}
+				contents = append(contents, decisions.NewDecisionInputContent(doc))
+			default:
+				return decisions.CreateDecisionRequest{}, decisionUnsupportedBlock(req.Model, block)
 			}
-			contents = append(contents, decisions.NewDecisionInputContent(imgContent))
 		}
 		input = decisions.NewInput(contents)
 	}
 
 	questions := make(map[string]decisions.Question, len(req.Questions))
-	for _, q := range req.Questions {
-		if q.Name == "" {
+	for i, question := range req.Questions {
+		if question == nil {
+			return decisions.CreateDecisionRequest{}, fmt.Errorf("question %d cannot be nil", i)
+		}
+		name := question.Meta().Name
+		if name == "" {
 			return decisions.CreateDecisionRequest{}, fmt.Errorf("question name cannot be empty")
 		}
-		if _, exists := questions[q.Name]; exists {
-			return decisions.CreateDecisionRequest{}, fmt.Errorf("duplicate question name: %q", q.Name)
+		if _, exists := questions[name]; exists {
+			return decisions.CreateDecisionRequest{}, fmt.Errorf("duplicate question name: %q", name)
 		}
 
-		switch q.Type {
-		case decision.QuestionPredicate:
+		instructions, err := decisionInstructions(req.Model, question.Meta().Instructions)
+		if err != nil {
+			return decisions.CreateDecisionRequest{}, fmt.Errorf("question %q: %w", name, err)
+		}
+
+		switch q := question.(type) {
+		case decision.PredicateQuestion:
 			nq := decisions.NoulQuestion{
-				Instructions: decisions.NewNoulQuestionInstructions(q.Instructions),
+				Instructions: decisions.NewNoulQuestionInstructions(instructions),
 			}
 			if q.TrueDescription != "" || q.FalseDescription != "" {
 				criteria := &decisions.NoulCriteria{}
@@ -161,19 +164,19 @@ func toCreateDecisionRequest(req *decision.Request) (decisions.CreateDecisionReq
 				}
 				nq.Criteria = criteria
 			}
-			questions[q.Name] = decisions.NewQuestion(nq)
+			questions[name] = decisions.NewQuestion(nq)
 
-		case decision.QuestionChoice:
+		case decision.ChoiceQuestion:
 			criteria := make(map[string]string, len(q.Choices))
 			for _, c := range q.Choices {
 				criteria[c.Value] = c.Description
 			}
-			questions[q.Name] = decisions.NewQuestion(decisions.ChoiceQuestion{
-				Instructions: decisions.NewChoiceQuestionInstructions(q.Instructions),
+			questions[name] = decisions.NewQuestion(decisions.ChoiceQuestion{
+				Instructions: decisions.NewChoiceQuestionInstructions(instructions),
 				Criteria:     criteria,
 			})
 
-		case decision.QuestionScore:
+		case decision.ScoreQuestion:
 			criteria := make([]string, len(q.Levels))
 			for i, l := range q.Levels {
 				switch {
@@ -185,13 +188,13 @@ func toCreateDecisionRequest(req *decision.Request) (decisions.CreateDecisionReq
 					criteria[i] = l.Label
 				}
 			}
-			questions[q.Name] = decisions.NewQuestion(decisions.ScoreQuestion{
-				Instructions: decisions.NewScoreQuestionInstructions(q.Instructions),
+			questions[name] = decisions.NewQuestion(decisions.ScoreQuestion{
+				Instructions: decisions.NewScoreQuestionInstructions(instructions),
 				Criteria:     criteria,
 			})
 
 		default:
-			return decisions.CreateDecisionRequest{}, fmt.Errorf("unsupported question type: %s", q.Type)
+			return decisions.CreateDecisionRequest{}, fmt.Errorf("unsupported question type: %s", question.Kind())
 		}
 	}
 
@@ -206,7 +209,7 @@ func toDecisionResponse(req *decision.Request, res *decisions.CreateDecisionResp
 	questionByName := make(map[string]decision.Question)
 	if req != nil {
 		for _, q := range req.Questions {
-			questionByName[q.Name] = q
+			questionByName[q.Meta().Name] = q
 		}
 	}
 
@@ -216,52 +219,43 @@ func toDecisionResponse(req *decision.Request, res *decisions.CreateDecisionResp
 	for name, ans := range res.Answers {
 		switch {
 		case ans.NoulAnswer != nil:
-			answers[name] = decision.Answer{
-				Name:        name,
-				Type:        decision.QuestionPredicate,
+			answers[name] = decision.PredicateAnswer{
+				AnswerMeta:  decision.AnswerMeta{Name: name, Confidence: ans.NoulAnswer.Confidence},
 				Probability: ans.NoulAnswer.Noul,
-				Confidence:  ans.NoulAnswer.Confidence,
 			}
 
 		case ans.ChoiceAnswer != nil:
-			answers[name] = decision.Answer{
-				Name:                name,
-				Type:                decision.QuestionChoice,
+			cq, _ := questionByName[name].(decision.ChoiceQuestion)
+			answers[name] = decision.ChoiceAnswer{
+				AnswerMeta:          decision.AnswerMeta{Name: name, Confidence: ans.ChoiceAnswer.Confidence},
 				Choice:              ans.ChoiceAnswer.Choice,
-				Confidence:          ans.ChoiceAnswer.Confidence,
-				ChoiceProbabilities: toChoiceProbabilities(questionByName[name], ans.ChoiceAnswer.Probabilities),
+				ChoiceProbabilities: toChoiceProbabilities(cq.Choices, ans.ChoiceAnswer.Probabilities),
 			}
 
 		case ans.ScoreAnswer != nil:
-			answers[name] = decision.Answer{
-				Name:               name,
-				Type:               decision.QuestionScore,
+			sq, _ := questionByName[name].(decision.ScoreQuestion)
+			answers[name] = decision.ScoreAnswer{
+				AnswerMeta:         decision.AnswerMeta{Name: name, Confidence: ans.ScoreAnswer.Confidence},
 				Score:              ans.ScoreAnswer.Score,
-				Confidence:         ans.ScoreAnswer.Confidence,
-				ScoreProbabilities: toScoreProbabilities(questionByName[name], ans.ScoreAnswer.Probabilities, ans.ScoreAnswer.Legend),
+				ScoreProbabilities: toScoreProbabilities(sq.Levels, ans.ScoreAnswer.Probabilities, ans.ScoreAnswer.Legend),
 			}
 
 		default:
 			var qType decision.QuestionType
 			if q, ok := questionByName[name]; ok {
-				qType = q.Type
+				qType = q.Kind()
 			}
-			answers[name] = decision.Answer{
-				Name:    name,
-				Type:    qType,
-				Refused: blocked,
-			}
+			answers[name] = decision.NewAnswer(qType, name, blocked)
 		}
 	}
 
 	if blocked && req != nil {
 		for _, q := range req.Questions {
-			if _, ok := answers[q.Name]; !ok {
-				answers[q.Name] = decision.Answer{
-					Name:    q.Name,
-					Type:    q.Type,
-					Refused: true,
-				}
+			if q == nil {
+				continue
+			}
+			if _, ok := answers[q.Meta().Name]; !ok {
+				answers[q.Meta().Name] = decision.RefusedAnswer(q)
 			}
 		}
 	}
@@ -309,13 +303,13 @@ func toDecisionResponse(req *decision.Request, res *decisions.CreateDecisionResp
 	}
 }
 
-func toChoiceProbabilities(q decision.Question, probs map[string]float64) []decision.OptionProbability {
+func toChoiceProbabilities(choices []decision.Option, probs map[string]float64) []decision.OptionProbability {
 	if len(probs) == 0 {
 		return nil
 	}
 	seen := make(map[string]bool, len(probs))
 	out := make([]decision.OptionProbability, 0, len(probs))
-	for _, c := range q.Choices {
+	for _, c := range choices {
 		if p, ok := probs[c.Value]; ok {
 			out = append(out, decision.OptionProbability{
 				Value:       c.Value,
@@ -340,7 +334,7 @@ func toChoiceProbabilities(q decision.Question, probs map[string]float64) []deci
 	return out
 }
 
-func toScoreProbabilities(q decision.Question, probs map[string]float64, legend map[string]string) []decision.LevelProbability {
+func toScoreProbabilities(levels []decision.Level, probs map[string]float64, legend map[string]string) []decision.LevelProbability {
 	if len(probs) == 0 {
 		return nil
 	}
@@ -348,8 +342,8 @@ func toScoreProbabilities(q decision.Question, probs map[string]float64, legend 
 	for k, p := range probs {
 		idx, err := strconv.Atoi(k)
 		label := ""
-		if err == nil && idx >= 0 && idx < len(q.Levels) && q.Levels[idx].Label != "" {
-			label = q.Levels[idx].Label
+		if err == nil && idx >= 0 && idx < len(levels) && levels[idx].Label != "" {
+			label = levels[idx].Label
 		} else if legendLabel, ok := legend[k]; ok && legendLabel != "" {
 			label = legendLabel
 		} else {
@@ -374,43 +368,176 @@ func (p *Provider) validateDecisionRequestProfile(req *decision.Request) error {
 	if p == nil || req == nil {
 		return nil
 	}
+	if err := req.Input.Err(); err != nil {
+		return err
+	}
 	prof, ok := p.lookupProfile(req.Model)
 	if !ok {
 		return nil
 	}
-	if len(req.Input.Images) > 0 && prof.HasInputModalities() && !prof.SupportsInputModality(profile.ModalityImage) {
-		return profile.NewUnsupportedModalityError(p.Name(), req.Model, profile.ModalityImage, "model profile does not list image input modality")
+	if err := prof.ValidateContentModalities(p.Name(), req.Model, req.Input.Content()); err != nil {
+		return err
 	}
-	return validateDecisionStateModalities(p.Name(), req.Model, prof, req.Input.State)
-}
-
-func validateDecisionStateModalities(providerName, model string, prof profile.Profile, state any) error {
-	if state == nil || !prof.HasInputModalities() {
-		return nil
-	}
-	switch s := state.(type) {
-	case string:
-		if s != "" && !prof.SupportsInputModality(profile.ModalityText) {
-			return profile.NewUnsupportedModalityError(providerName, model, profile.ModalityText, "model profile does not list text input modality")
+	for i, q := range req.Questions {
+		if q == nil {
+			return fmt.Errorf("genai: question %d cannot be nil", i)
 		}
-	case message.Message:
-		if s != nil {
-			return prof.ValidateContentModalities(providerName, model, s.GetContent())
-		}
-	case []message.Message:
-		return prof.ValidateMessagesModalities(providerName, model, s)
-	case message.Content:
-		return prof.ValidateContentModalities(providerName, model, s)
-	case []message.Block:
-		return prof.ValidateContentModalities(providerName, model, message.Content(s))
-	case message.Block:
-		if s != nil {
-			return prof.ValidateContentModalities(providerName, model, message.Content{s})
-		}
-	default:
-		if !prof.SupportsInputModality(profile.ModalityText) {
-			return profile.NewUnsupportedModalityError(providerName, model, profile.ModalityText, "model profile does not list text input modality")
+		if err := prof.ValidateContentModalities(p.Name(), req.Model, q.Meta().Instructions); err != nil {
+			return fmt.Errorf("question %q instructions: %w", q.Meta().Name, err)
 		}
 	}
 	return nil
+}
+
+// compactInputText joins text blocks and the compact JSON of structured blocks
+// with newlines, the string form sent when the input has no media.
+func compactInputText(content message.Content) string {
+	parts := make([]string, 0, len(content))
+	for _, b := range content {
+		switch x := b.(type) {
+		case *message.TextBlock:
+			parts = append(parts, x.Text)
+		case *message.StructuredBlock:
+			parts = append(parts, string(x.Value))
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func decisionImageContent(model string, img *message.ImageBlock) (interactions.ImageContent, error) {
+	var imgContent interactions.ImageContent
+	if img == nil {
+		return imgContent, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityImage, "image block is nil")
+	}
+	switch {
+	case img.URL != "":
+		url := img.URL
+		imgContent.URI = &url
+		if img.MIMEType != "" {
+			mt := interactions.ImageContentMimeType(img.MIMEType)
+			imgContent.MimeType = &mt
+		}
+	case len(img.Data) > 0:
+		encoded := base64.StdEncoding.EncodeToString(img.Data)
+		imgContent.Data = &encoded
+		mimeType := img.MIMEType
+		if mimeType == "" {
+			mimeType = "image/png"
+		}
+		mt := interactions.ImageContentMimeType(mimeType)
+		imgContent.MimeType = &mt
+	default:
+		return imgContent, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityImage, "image block is empty: missing both data and url")
+	}
+	return imgContent, nil
+}
+
+func decisionAudioContent(model string, audio *message.AudioBlock) (interactions.AudioContent, error) {
+	var out interactions.AudioContent
+	if audio == nil {
+		return out, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityAudio, "audio block is nil")
+	}
+	switch {
+	case audio.URL != "":
+		url := audio.URL
+		out.URI = &url
+	case len(audio.Data) > 0:
+		if audio.MIMEType == "" {
+			return out, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityAudio, "audio data requires a MIME type")
+		}
+		encoded := base64.StdEncoding.EncodeToString(audio.Data)
+		out.Data = &encoded
+	case audio.FileID != "":
+		return out, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityAudio, "the genai decision API accepts audio by URL or inline data, not by file ID")
+	default:
+		return out, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityAudio, "audio block is empty: missing both data and url")
+	}
+	if audio.MIMEType != "" {
+		mt := interactions.AudioContentMimeType(audio.MIMEType)
+		out.MimeType = &mt
+	}
+	return out, nil
+}
+
+func decisionVideoContent(model string, video *message.VideoBlock) (interactions.VideoContent, error) {
+	var out interactions.VideoContent
+	if video == nil {
+		return out, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityVideo, "video block is nil")
+	}
+	switch {
+	case video.URL != "":
+		url := video.URL
+		out.URI = &url
+	case len(video.Data) > 0:
+		if video.MIMEType == "" {
+			return out, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityVideo, "video data requires a MIME type")
+		}
+		encoded := base64.StdEncoding.EncodeToString(video.Data)
+		out.Data = &encoded
+	case video.FileID != "":
+		return out, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityVideo, "the genai decision API accepts video by URL or inline data, not by file ID")
+	default:
+		return out, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityVideo, "video block is empty: missing both data and url")
+	}
+	if video.MIMEType != "" {
+		mt := interactions.VideoContentMimeType(video.MIMEType)
+		out.MimeType = &mt
+	}
+	return out, nil
+}
+
+func decisionDocumentContent(model string, doc *message.DocumentBlock) (interactions.DocumentContent, error) {
+	var out interactions.DocumentContent
+	if doc == nil {
+		return out, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityPDF, "document block is nil")
+	}
+	switch {
+	case doc.URL != "":
+		url := doc.URL
+		out.URI = &url
+	case len(doc.Data) > 0:
+		if doc.MIMEType == "" {
+			return out, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityPDF, "document data requires a MIME type")
+		}
+		encoded := base64.StdEncoding.EncodeToString(doc.Data)
+		out.Data = &encoded
+	case doc.FileID != "":
+		return out, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityPDF, "the genai decision API accepts documents by URL or inline data, not by file ID")
+	default:
+		return out, profile.NewUnsupportedModalityError(providerName, model, profile.ModalityPDF, "document block is empty: missing both data and url")
+	}
+	if doc.MIMEType != "" {
+		mt := interactions.DocumentContentMimeType(doc.MIMEType)
+		out.MimeType = &mt
+	}
+	return out, nil
+}
+
+func decisionUnsupportedBlock(model string, block message.Block) error {
+	switch block.(type) {
+	case *message.AudioBlock:
+		return profile.NewUnsupportedModalityError(providerName, model, profile.ModalityAudio, "the genai decision API accepts only text in question instructions; pass audio in the input")
+	case *message.VideoBlock:
+		return profile.NewUnsupportedModalityError(providerName, model, profile.ModalityVideo, "the genai decision API accepts only text in question instructions; pass video in the input")
+	case *message.DocumentBlock:
+		return profile.NewUnsupportedModalityError(providerName, model, profile.ModalityPDF, "the genai decision API accepts only text in question instructions; pass documents in the input")
+	default:
+		return fmt.Errorf("genai: unsupported content block %T", block)
+	}
+}
+
+// decisionInstructions renders question instructions as text. The decision API
+// accepts only text instructions, so media is rejected and structured data is
+// sent as its JSON text.
+func decisionInstructions(model string, content message.Content) (string, error) {
+	for _, block := range content {
+		switch block.(type) {
+		case *message.TextBlock, *message.StructuredBlock:
+		case *message.ImageBlock:
+			return "", profile.NewUnsupportedModalityError(providerName, model, profile.ModalityImage, "the genai decision API accepts only text in question instructions; pass images in the input")
+		default:
+			return "", decisionUnsupportedBlock(model, block)
+		}
+	}
+	return decision.RenderText(content), nil
 }

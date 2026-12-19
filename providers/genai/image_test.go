@@ -37,7 +37,7 @@ func newTestVertexGenAIProvider(t *testing.T, handler http.HandlerFunc) (*Provid
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
-	p, err := NewProvider(context.Background(), &genai.ClientConfig{
+	p, err := New(context.Background(), &genai.ClientConfig{
 		Backend:    genai.BackendVertexAI,
 		HTTPClient: server.Client(),
 		HTTPOptions: genai.HTTPOptions{
@@ -45,7 +45,7 @@ func newTestVertexGenAIProvider(t *testing.T, handler http.HandlerFunc) (*Provid
 		},
 	})
 	if err != nil {
-		t.Fatalf("NewProvider failed: %v", err)
+		t.Fatalf("New failed: %v", err)
 	}
 	return p, server
 }

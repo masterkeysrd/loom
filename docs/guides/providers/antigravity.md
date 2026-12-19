@@ -244,6 +244,10 @@ model = model.WithExtension(loomantigravity.AudioGeneration{
 
 Use `MultiSpeaker: []loomantigravity.SpeakerVoice{{Speaker: "Joe", Voice: "Kore"}, {Speaker: "Jane", Voice: "Puck"}}` for multi-speaker dialogue. Streamed audio chunks are decoded into `*message.AudioBlock` values, coalesced by `AssistantAggregator`, and accessible via `resp.Audio()` on the aggregated `*message.Assistant` (along with any `thought_signature` metadata in `Extras`). Pass the assistant message back in subsequent turns for multi-turn audio replay on Gemini models; Claude models do not support `*message.AudioBlock` in assistant history and reject it with `profile.ErrUnsupportedModality`.
 
+### Media in Tool Results
+
+On Gemini models, a tool result (`message.Tool`) can carry images, audio, video and documents next to its text. They are sent as `parts` of the function response, as inline bytes or a file URI, and video needs a `MIMEType`. Claude models only accept text in tool results and reject media with `profile.ErrUnsupportedModality`. Google does not publish a schema for this endpoint, so the `parts` field follows the standard Gemini function response format and has not been verified against the live service.
+
 ### Video Input
 
 Gemini models on Antigravity accept `*message.VideoBlock` in user messages as inline bytes or a file URI, and only when the backend reports video support for the model. Every video block needs a `MIMEType` (for example `video/mp4`); a missing one fails before the request is sent with `profile.ErrUnsupportedModality`.

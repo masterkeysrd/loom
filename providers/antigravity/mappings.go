@@ -479,6 +479,49 @@ func toAssistantPartsForModel(content message.Content, model string) ([]sdk.Part
 	return parts, nil
 }
 
+// splitToolResultMedia separates the media blocks of a tool result from its
+// other blocks and converts them to function response parts.
+func splitToolResultMedia(content message.Content, model string) (message.Content, []sdk.FunctionResponsePart, error) {
+	var rest message.Content
+	var parts []sdk.FunctionResponsePart
+	for _, block := range content {
+		modality, _, isMedia := mediaBlockModality(block)
+		if !isMedia {
+			rest = append(rest, block)
+			continue
+		}
+		var data []byte
+		var url, mimeType string
+		switch v := block.(type) {
+		case *message.ImageBlock:
+			if v != nil {
+				data, url, mimeType = v.Data, v.URL, v.MIMEType
+			}
+		case *message.AudioBlock:
+			if v != nil {
+				data, url, mimeType = v.Data, v.URL, v.MIMEType
+			}
+		case *message.VideoBlock:
+			if v != nil {
+				if strings.TrimSpace(v.MIMEType) == "" && (len(v.Data) > 0 || v.URL != "") {
+					return nil, nil, profile.NewUnsupportedModalityError("antigravity", model, modality, "video block requires a MIME type (for example \"video/mp4\")")
+				}
+				data, url, mimeType = v.Data, v.URL, v.MIMEType
+			}
+		case *message.DocumentBlock:
+			if v != nil {
+				data, url, mimeType = v.Data, v.URL, v.MIMEType
+			}
+		}
+		part, err := mediaPart(model, modality, data, url, mimeType)
+		if err != nil {
+			return nil, nil, err
+		}
+		parts = append(parts, sdk.FunctionResponsePart{InlineData: part.InlineData, FileData: part.FileData})
+	}
+	return rest, parts, nil
+}
+
 func toFunctionResponsePart(msg *message.Tool, model string) (sdk.Part, error) {
 	response := make(map[string]any)
 	textKey := "output"
@@ -486,8 +529,17 @@ func toFunctionResponsePart(msg *message.Tool, model string) (sdk.Part, error) {
 		textKey = "error"
 	}
 
+	var mediaParts []sdk.FunctionResponsePart
 	if len(msg.Content) > 0 {
-		text, err := extractPlainText(msg.Content, model, "tool")
+		textContent := msg.Content
+		if !isClaudeModel(model) {
+			var err error
+			textContent, mediaParts, err = splitToolResultMedia(msg.Content, model)
+			if err != nil {
+				return sdk.Part{}, err
+			}
+		}
+		text, err := extractPlainText(textContent, model, "tool")
 		if err != nil {
 			return sdk.Part{}, err
 		}
@@ -508,6 +560,7 @@ func toFunctionResponsePart(msg *message.Tool, model string) (sdk.Part, error) {
 			ID:       msg.ToolCallID,
 			Name:     msg.Name,
 			Response: response,
+			Parts:    mediaParts,
 		},
 	}, nil
 }

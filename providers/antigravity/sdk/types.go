@@ -103,9 +103,17 @@ func (c FunctionCall) MarshalJSON() ([]byte, error) {
 
 // FunctionResponse represents the result of a tool execution sent back to the model.
 type FunctionResponse struct {
-	ID       string         `json:"id,omitempty"`
-	Name     string         `json:"name"`
-	Response map[string]any `json:"response"`
+	ID       string                 `json:"id,omitempty"`
+	Name     string                 `json:"name"`
+	Response map[string]any         `json:"response"`
+	Parts    []FunctionResponsePart `json:"parts,omitempty"`
+}
+
+// FunctionResponsePart is a media part of a function response, carried either
+// as inline bytes or as a file reference.
+type FunctionResponsePart struct {
+	InlineData *Blob     `json:"inlineData,omitempty"`
+	FileData   *FileData `json:"fileData,omitempty"`
 }
 
 // GenerationConfig holds knobs for controlling the generation process.

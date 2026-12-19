@@ -109,9 +109,28 @@ func TestToGenerateContentRequest_RejectsMediaInSystemAndToolAndAssistant(t *tes
 					},
 				},
 			}
-			_, err := toGenerateContentRequest(req)
-			if !errors.Is(err, profile.ErrUnsupportedModality) {
-				t.Fatalf("expected ErrUnsupportedModality for tool %s, got: %v", mb.name, err)
+			wire, err := toGenerateContentRequest(req)
+			if err != nil {
+				t.Fatalf("expected tool %s result to be sent as a function response part, got: %v", mb.name, err)
+			}
+			var fr *sdk.FunctionResponse
+			for _, c := range wire.Contents {
+				for _, p := range c.Parts {
+					if p.FunctionResponse != nil {
+						fr = p.FunctionResponse
+					}
+				}
+			}
+			if fr == nil || len(fr.Parts) != 1 || (fr.Parts[0].InlineData == nil && fr.Parts[0].FileData == nil) {
+				t.Fatalf("expected one media part in the function response, got %+v", fr)
+			}
+			if fr.Response["output"] != "ok" {
+				t.Errorf("text output = %v, want ok", fr.Response["output"])
+			}
+
+			req.Model = "claude-sonnet-4-6"
+			if _, err := toGenerateContentRequest(req); !errors.Is(err, profile.ErrUnsupportedModality) {
+				t.Fatalf("expected ErrUnsupportedModality for Claude tool %s, got: %v", mb.name, err)
 			}
 		})
 	}
@@ -253,8 +272,15 @@ func TestToCountTokensRequest_RejectsMediaInSystemAndTool(t *testing.T) {
 	_, err = ToCountTokensRequest(message.MessageList{
 		&message.Tool{ToolCallID: "1", Name: "t", Content: message.Content{&message.DocumentBlock{URL: "https://example.com/a.pdf"}}},
 	})
+	if err != nil {
+		t.Fatalf("expected a tool result with a document to be counted, got: %v", err)
+	}
+
+	_, err = ToCountTokensRequest(message.MessageList{
+		&message.Tool{ToolCallID: "1", Name: "t", Content: message.Content{&message.VideoBlock{URL: "https://example.com/a.mp4"}}},
+	})
 	if !errors.Is(err, profile.ErrUnsupportedModality) {
-		t.Fatalf("expected ErrUnsupportedModality in ToCountTokensRequest tool, got: %v", err)
+		t.Fatalf("expected ErrUnsupportedModality for a tool result video without a MIME type, got: %v", err)
 	}
 }
 

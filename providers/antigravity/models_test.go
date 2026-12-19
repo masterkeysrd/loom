@@ -56,11 +56,10 @@ func TestModelLister_ListAndGetModel(t *testing.T) {
 		}),
 	}
 
-	p, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("test-token"),
-		BaseURL:     "https://antigravity.test",
-		HTTPClient:  httpClient,
-	})
+	p, err := New(auth.StaticTokenSource("test-token"), WithConfig(Config{
+		BaseURL:    "https://antigravity.test",
+		HTTPClient: httpClient,
+	}))
 	if err != nil {
 		t.Fatalf("NewProvider failed: %v", err)
 	}

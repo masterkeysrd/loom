@@ -65,11 +65,10 @@ func TestStreamGrounding(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	provider, err := NewProvider(&Config{
+	provider, err := New(auth.StaticTokenSource("test"), WithConfig(Config{
 		BaseURL:          srv.URL,
-		TokenSource:      auth.StaticTokenSource("test"),
 		CompanionProject: "test",
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

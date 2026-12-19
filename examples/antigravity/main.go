@@ -128,11 +128,10 @@ func main() {
 		fmt.Printf("[Using Daily Canary Endpoint: %s]\n", baseURL)
 	}
 
-	provider, err := loomantigravity.NewProvider(&loomantigravity.Config{
-		TokenSource: tokenSource,
+	provider, err := loomantigravity.New(tokenSource, loomantigravity.WithConfig(loomantigravity.Config{
 		BaseURL:     baseURL,
 		RawProfiles: rawFlag,
-	})
+	}))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error initializing provider: %v\n", err)
 		os.Exit(1)

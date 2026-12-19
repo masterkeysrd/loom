@@ -362,15 +362,14 @@ func TestValidateModalityAndCapability_StreamProfileAndWireChecks(t *testing.T) 
 
 	// 1. Cold cache: no override / no SyncProfiles -> must NOT call fetchAvailableModels for profile validation.
 	// Unlisted model with valid wire image + tools passes through.
-	pCold, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("tok"),
-		BaseURL:     "https://antigravity.test",
-		HTTPClient:  httpClient,
+	pCold, err := New(auth.StaticTokenSource("tok"), WithConfig(Config{
+		BaseURL:    "https://antigravity.test",
+		HTTPClient: httpClient,
 		// Custom resolver avoids ensureAvailableModels network dependency checks.
 		Resolver: func(model string, req sdk.GenerateContentRequest, _ map[string]bool) (string, sdk.GenerateContentRequest) {
 			return model, req
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewProvider failed: %v", err)
 	}
@@ -473,14 +472,13 @@ func TestValidateModalityAndCapability_StreamProfileAndWireChecks(t *testing.T) 
 
 	// 3. Discovered profiles via SyncProfiles + Alias resolution:
 	//    gemini-3.8-flash supports images (true) but NOT video (false).
-	pSynced, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("tok"),
-		BaseURL:     "https://antigravity.test",
-		HTTPClient:  httpClient,
+	pSynced, err := New(auth.StaticTokenSource("tok"), WithConfig(Config{
+		BaseURL:    "https://antigravity.test",
+		HTTPClient: httpClient,
 		Aliases: map[string]string{
 			"fast": "gemini-3.8-flash-low",
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewProvider synced failed: %v", err)
 	}

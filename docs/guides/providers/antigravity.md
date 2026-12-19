@@ -90,9 +90,7 @@ func main() {
 
     // 1. Initialize token source & provider
     tokenSource := auth.EnvTokenSource("ANTIGRAVITY_TOKEN", "GOOGLE_ACCESS_TOKEN")
-    provider, err := loomantigravity.NewProvider(&loomantigravity.Config{
-        TokenSource: tokenSource,
-    })
+    provider, err := loomantigravity.New(tokenSource)
     if err != nil {
         log.Fatal(err)
     }
@@ -180,17 +178,32 @@ Antigravity discovers available models dynamically at runtime directly from Goog
 - **Compact View (`RawProfiles: false`, default)**: Groups `-tiered` and `-low`/`-medium`/`-high` endpoints by canonical family across `ListModels(ctx)`, `GetModel(ctx, id)`, `ListProfiles()`, and `GetProfile()`, surfacing `ReasoningOptions` and family limits.
 - **Raw View (`RawProfiles: true`)**: Exposes all raw backend endpoints and variants.
 - **`llm.ModelLister` Support**: Call `provider.ListModels(ctx)` or `provider.GetModel(ctx, "gemini-3.8-flash")` for explicit, `context`-aware live discovery with error propagation.
-- **Custom Aliases & Resolvers**: Map custom shorthand names (e.g. `"fast" -> "gemini-3.8-flash-low"`) or inject a custom `ModelResolver` function in `loomantigravity.Config`.
+- **Custom Aliases & Resolvers**: Map custom shorthand names (e.g. `"fast" -> "gemini-3.8-flash-low"`) or inject a custom `ModelResolver` via `loomantigravity.WithResolver`.
 
 ```go
-provider, _ := loomantigravity.NewProvider(&loomantigravity.Config{
-    TokenSource: tokenSource,
-    Aliases: map[string]string{
-        "fast": "gemini-3.8-flash-low",
+provider, _ := loomantigravity.New(tokenSource,
+    loomantigravity.WithAliases(map[string]string{
+        "fast":  "gemini-3.8-flash-low",
         "smart": "gemini-2.5-pro",
-    },
-})
+    }),
+)
 ```
+
+### Provider-Wide Defaults
+
+`loomantigravity.New(tokenSource, opts...)` is configured entirely through options (or `WithConfig(loomantigravity.Config{...})` for the whole struct). Request behavior defaults are set the same way:
+
+```go
+provider, _ := loomantigravity.New(tokenSource,
+    loomantigravity.WithMediaResolution(loomantigravity.MediaResolutionLow),
+    loomantigravity.WithImageDefaults(loomantigravity.ImageGeneration{ImageSize: "2K", AspectRatio: "16:9"}),
+    loomantigravity.WithAudioDefaults(loomantigravity.AudioGeneration{Voice: "Kore", LanguageCode: "en-US"}),
+)
+```
+
+- `WithMediaResolution` applies to every request without a `MediaResolution` extension (skipped for Claude models).
+- `WithImageDefaults` / `WithAudioDefaults` only fill unset fields of an `ImageGeneration` / `AudioGeneration` extension that the request already carries. They never switch a text request into image or audio output.
+- A request or model extension always overrides the provider default. `Session` is per request and has no provider default.
 
 ### Sticky Session Affinity & Prompt Correlation (`loomantigravity.Session`)
 

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"slices"
@@ -188,45 +187,6 @@ const (
 	DefaultQuotaCacheTTL = 30 * time.Second
 )
 
-// Config configures an Antigravity Provider instance.
-type Config struct {
-	SignatureTrace io.Writer
-	TokenSource    oauth2.TokenSource
-	BaseURL        string
-
-	// ProjectID sets an explicit Google Cloud user billing project sent via the
-	// X-Goog-User-Project HTTP header. Leave empty for standard Antigravity accounts,
-	// where CompanionProject is auto-discovered via /v1internal:loadCodeAssist.
-	ProjectID string
-
-	// CompanionProject overrides the Cloud AI Companion project sent in the JSON
-	// request body ("project" field). When empty, the client automatically discovers
-	// it once per token via POST /v1internal:loadCodeAssist without setting
-	// X-Goog-User-Project.
-	CompanionProject string
-
-	HTTPClient      *http.Client
-	UserAgent       string
-	ProfileCacheTTL time.Duration
-
-	// QuotaCacheTTL controls how long model quotas are cached.
-	// Defaults to DefaultQuotaCacheTTL (30 seconds).
-	// Set to a negative duration (e.g. -1) to disable caching and always query live.
-	QuotaCacheTTL time.Duration
-
-	// RawProfiles, if true, serves raw backend model endpoints and aliases without
-	// compacting effort variants into canonical model families.
-	// When false (default), ListProfiles() returns a clean, compacted catalog of models
-	// with reasoning effort configured dynamically at request time via WithThinkingEffort().
-	RawProfiles bool
-
-	// Aliases maps custom model names to backend model IDs (e.g. "fast" -> "gemini-3.8-flash-low").
-	Aliases map[string]string
-
-	// Resolver overrides the default heuristic model resolver.
-	Resolver ModelResolver
-}
-
 // Provider represents the Antigravity (Cloud Code) LLM provider for Loom.
 type Provider struct {
 	signatures  *signatureTracer
@@ -234,6 +194,7 @@ type Provider struct {
 	tokenSource oauth2.TokenSource
 	aliases     map[string]string
 	resolver    ModelResolver
+	defaults    Config
 
 	availableInitMu sync.Mutex
 	availableMu     sync.RWMutex
@@ -253,34 +214,33 @@ type Provider struct {
 	cachedQuotas     QuotaSnapshot
 }
 
-// NewProvider creates a Provider with custom configuration.
-func NewProvider(cfg *Config) (*Provider, error) {
-	if cfg == nil {
-		return nil, fmt.Errorf("antigravity: config cannot be nil")
-	}
-	if cfg.TokenSource == nil {
+// New creates a Provider that authenticates with tokenSource. Behavior is
+// customized with [Option] values such as [WithBaseURL] or [WithMediaResolution].
+func New(tokenSource oauth2.TokenSource, opts ...Option) (*Provider, error) {
+	if tokenSource == nil {
 		return nil, fmt.Errorf("antigravity: TokenSource is required")
 	}
+	cfg := newConfig(opts)
 
-	var opts []sdk.ClientOption
+	var clientOpts []sdk.ClientOption
 	if cfg.BaseURL != "" {
-		opts = append(opts, sdk.WithBaseURL(cfg.BaseURL))
+		clientOpts = append(clientOpts, sdk.WithBaseURL(cfg.BaseURL))
 	}
 	if cfg.HTTPClient != nil {
-		opts = append(opts, sdk.WithHTTPClient(cfg.HTTPClient))
+		clientOpts = append(clientOpts, sdk.WithHTTPClient(cfg.HTTPClient))
 	} else {
-		opts = append(opts, sdk.WithHTTPClient(&http.Client{
+		clientOpts = append(clientOpts, sdk.WithHTTPClient(&http.Client{
 			Transport: otelhttp.NewTransport(http.DefaultTransport),
 		}))
 	}
 	if cfg.ProjectID != "" {
-		opts = append(opts, sdk.WithProjectID(cfg.ProjectID))
+		clientOpts = append(clientOpts, sdk.WithProjectID(cfg.ProjectID))
 	}
 	if cfg.CompanionProject != "" {
-		opts = append(opts, sdk.WithCompanionProject(cfg.CompanionProject))
+		clientOpts = append(clientOpts, sdk.WithCompanionProject(cfg.CompanionProject))
 	}
 	if cfg.UserAgent != "" {
-		opts = append(opts, sdk.WithUserAgent(cfg.UserAgent))
+		clientOpts = append(clientOpts, sdk.WithUserAgent(cfg.UserAgent))
 	}
 
 	cacheTTL := cfg.ProfileCacheTTL
@@ -299,13 +259,14 @@ func NewProvider(cfg *Config) (*Provider, error) {
 		maps.Copy(aliases, cfg.Aliases)
 	}
 
-	client := sdk.NewClient(cfg.TokenSource, opts...)
+	client := sdk.NewClient(tokenSource, clientOpts...)
 	return &Provider{
 		signatures:      newSignatureTracer(cfg.SignatureTrace),
 		client:          client,
-		tokenSource:     cfg.TokenSource,
+		tokenSource:     tokenSource,
 		aliases:         aliases,
 		resolver:        cfg.Resolver,
+		defaults:        cfg,
 		availableModels: make(map[string]bool),
 		cacheTTL:        cacheTTL,
 		cached:          make(map[string]profile.Profile),
@@ -351,6 +312,8 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 	if request == nil {
 		return nil, fmt.Errorf("antigravity: request cannot be nil")
 	}
+
+	request = p.applyDefaults(request)
 
 	if err := p.validateRequestProfile(request); err != nil {
 		return nil, err

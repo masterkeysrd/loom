@@ -75,11 +75,8 @@ func TestNewOAuthConfig(t *testing.T) {
 	}
 }
 
-func TestNewProvider_Validation(t *testing.T) {
-	if _, err := NewProvider(nil); err == nil {
-		t.Fatal("expected error for nil config")
-	}
-	if _, err := NewProvider(&Config{}); err == nil {
+func TestNew_Validation(t *testing.T) {
+	if _, err := New(nil); err == nil {
 		t.Fatal("expected error for missing TokenSource")
 	}
 }
@@ -142,10 +139,9 @@ func TestProvider_Stream(t *testing.T) {
 	defer server.Close()
 
 	// 2. Initialize Provider
-	p, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("test-bearer-token"),
-		BaseURL:     server.URL,
-	})
+	p, err := New(auth.StaticTokenSource("test-bearer-token"), WithConfig(Config{
+		BaseURL: server.URL,
+	}))
 	if err != nil {
 		t.Fatalf("failed to create provider: %v", err)
 	}
@@ -257,12 +253,11 @@ func newReplayTransportForTarget(t *testing.T, target string) *replayTransport {
 		_, _ = fmt.Fprint(response, "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n")
 		return response.Result(), nil
 	})}
-	p, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("test-token"),
-		ProjectID:   "test-project",
-		Aliases:     map[string]string{"reviewer": target},
-		HTTPClient:  client,
-	})
+	p, err := New(auth.StaticTokenSource("test-token"), WithConfig(Config{
+		ProjectID:  "test-project",
+		Aliases:    map[string]string{"reviewer": target},
+		HTTPClient: client,
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -681,10 +676,9 @@ func TestProfiles(t *testing.T) {
 	server := newMockModelsServer(t)
 	defer server.Close()
 
-	p, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("dummy"),
-		BaseURL:     server.URL,
-	})
+	p, err := New(auth.StaticTokenSource("dummy"), WithConfig(Config{
+		BaseURL: server.URL,
+	}))
 	if err != nil {
 		t.Fatalf("create provider: %v", err)
 	}
@@ -744,10 +738,9 @@ func TestDynamicProfilesCache(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("dummy-token"),
-		BaseURL:     server.URL,
-	})
+	p, err := New(auth.StaticTokenSource("dummy-token"), WithConfig(Config{
+		BaseURL: server.URL,
+	}))
 	if err != nil {
 		t.Fatalf("failed to create provider: %v", err)
 	}
@@ -798,11 +791,10 @@ func TestRawVsCompactProfiles(t *testing.T) {
 	defer server.Close()
 
 	// Compact view (default)
-	pCompact, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("dummy"),
+	pCompact, err := New(auth.StaticTokenSource("dummy"), WithConfig(Config{
 		BaseURL:     server.URL,
 		RawProfiles: false,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("create compact provider: %v", err)
 	}
@@ -826,11 +818,10 @@ func TestRawVsCompactProfiles(t *testing.T) {
 	}
 
 	// Raw view
-	pRaw, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("dummy"),
+	pRaw, err := New(auth.StaticTokenSource("dummy"), WithConfig(Config{
 		BaseURL:     server.URL,
 		RawProfiles: true,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("create raw provider: %v", err)
 	}
@@ -854,12 +845,11 @@ func TestRawVsCompactProfiles(t *testing.T) {
 
 func TestCustomAliasesAndResolver(t *testing.T) {
 	// 1. Test custom Aliases map
-	p, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("dummy"),
+	p, err := New(auth.StaticTokenSource("dummy"), WithConfig(Config{
 		Aliases: map[string]string{
 			"fast": "gemini-3.8-flash-low",
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
@@ -874,13 +864,12 @@ func TestCustomAliasesAndResolver(t *testing.T) {
 
 	// 2. Test custom Resolver override
 	customResolverCalled := false
-	pCustom, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("dummy"),
+	pCustom, err := New(auth.StaticTokenSource("dummy"), WithConfig(Config{
 		Resolver: func(model string, r sdk.GenerateContentRequest, avail map[string]bool) (string, sdk.GenerateContentRequest) {
 			customResolverCalled = true
 			return "my-custom-backend-model", r
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewProvider custom: %v", err)
 	}
@@ -895,10 +884,9 @@ func TestQuotas(t *testing.T) {
 	server := newMockModelsServer(t)
 	defer server.Close()
 
-	p, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("dummy"),
-		BaseURL:     server.URL,
-	})
+	p, err := New(auth.StaticTokenSource("dummy"), WithConfig(Config{
+		BaseURL: server.URL,
+	}))
 	if err != nil {
 		t.Fatalf("create provider: %v", err)
 	}
@@ -1027,10 +1015,9 @@ func TestQuotaSummaryMultiWindow(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("dummy"),
-		BaseURL:     server.URL,
-	})
+	p, err := New(auth.StaticTokenSource("dummy"), WithConfig(Config{
+		BaseURL: server.URL,
+	}))
 	if err != nil {
 		t.Fatalf("create provider: %v", err)
 	}
@@ -1099,11 +1086,10 @@ func TestQuotaCache(t *testing.T) {
 	ctx := context.Background()
 
 	// Provider with default short TTL (cached)
-	pCached, err := NewProvider(&Config{
-		TokenSource:   auth.StaticTokenSource("dummy"),
+	pCached, err := New(auth.StaticTokenSource("dummy"), WithConfig(Config{
 		BaseURL:       server.URL,
 		QuotaCacheTTL: 10 * time.Second,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("create provider: %v", err)
 	}
@@ -1116,11 +1102,10 @@ func TestQuotaCache(t *testing.T) {
 
 	// Provider with QuotaCacheTTL = -1 (always direct live fetch)
 	fetchCount = 0
-	pDirect, err := NewProvider(&Config{
-		TokenSource:   auth.StaticTokenSource("dummy"),
+	pDirect, err := New(auth.StaticTokenSource("dummy"), WithConfig(Config{
 		BaseURL:       server.URL,
 		QuotaCacheTTL: -1,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("create direct provider: %v", err)
 	}
@@ -1379,10 +1364,9 @@ func TestCountTokens(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("token-123"),
-		BaseURL:     server.URL,
-	})
+	p, err := New(auth.StaticTokenSource("token-123"), WithConfig(Config{
+		BaseURL: server.URL,
+	}))
 	if err != nil {
 		t.Fatalf("failed to create provider: %v", err)
 	}
@@ -1407,10 +1391,9 @@ func TestCountTokens_Fallback(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("token-123"),
-		BaseURL:     server.URL,
-	})
+	p, err := New(auth.StaticTokenSource("token-123"), WithConfig(Config{
+		BaseURL: server.URL,
+	}))
 	if err != nil {
 		t.Fatalf("failed to create provider: %v", err)
 	}
@@ -1675,10 +1658,9 @@ func TestLoadCodeAssist_CompanionProjectAndHeaders(t *testing.T) {
 	ts.token.Store("token-acct-1")
 
 	// 1. Consumer account: auto-discovers companion project, omits X-Goog-User-Project
-	p, err := NewProvider(&Config{
-		TokenSource: ts,
-		BaseURL:     server.URL,
-	})
+	p, err := New(ts, WithConfig(Config{
+		BaseURL: server.URL,
+	}))
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
@@ -1747,12 +1729,11 @@ func TestLoadCodeAssist_CompanionProjectAndHeaders(t *testing.T) {
 	}
 
 	// 3. Explicit billing ProjectID + CompanionProject separation
-	pBilling, err := NewProvider(&Config{
-		TokenSource:      auth.StaticTokenSource("token-billing"),
+	pBilling, err := New(auth.StaticTokenSource("token-billing"), WithConfig(Config{
 		BaseURL:          server.URL,
 		ProjectID:        "my-billing-project",
 		CompanionProject: "explicit-companion-proj",
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewProvider billing: %v", err)
 	}
@@ -1831,10 +1812,9 @@ func TestResolveModel_ColdCacheAndNoEffortFallback(t *testing.T) {
 	ts := &dynamicTokenSource{}
 	ts.token.Store("expired-token")
 
-	p, err := NewProvider(&Config{
-		TokenSource: ts,
-		BaseURL:     server.URL,
-	})
+	p, err := New(ts, WithConfig(Config{
+		BaseURL: server.URL,
+	}))
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
@@ -2043,10 +2023,9 @@ func TestCompactedPerEffortProfilesAndQuotas(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("tok"),
-		BaseURL:     server.URL,
-	})
+	p, err := New(auth.StaticTokenSource("tok"), WithConfig(Config{
+		BaseURL: server.URL,
+	}))
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
@@ -2137,10 +2116,9 @@ func TestSessionExtensionWiring(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("tok"),
-		BaseURL:     server.URL,
-	})
+	p, err := New(auth.StaticTokenSource("tok"), WithConfig(Config{
+		BaseURL: server.URL,
+	}))
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
@@ -2455,10 +2433,9 @@ func TestImageGeneration_StreamAndMultiTurnReplay(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("tok"),
-		BaseURL:     server.URL,
-	})
+	p, err := New(auth.StaticTokenSource("tok"), WithConfig(Config{
+		BaseURL: server.URL,
+	}))
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
@@ -2624,10 +2601,9 @@ func TestAudioGeneration_StreamCoalesceAndMultiTurnReplay(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := NewProvider(&Config{
-		TokenSource: auth.StaticTokenSource("tok"),
-		BaseURL:     server.URL,
-	})
+	p, err := New(auth.StaticTokenSource("tok"), WithConfig(Config{
+		BaseURL: server.URL,
+	}))
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}

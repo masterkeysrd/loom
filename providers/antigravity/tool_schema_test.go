@@ -43,12 +43,13 @@ func TestStreamToolSchema(t *testing.T) {
 				_, _ = fmt.Fprint(rec, "data: {\"response\":{\"candidates\":[{\"finishReason\":\"STOP\"}]}}\n\n")
 				return rec.Result(), nil
 			})}
-			p, err := NewProvider(&Config{
-				TokenSource: auth.StaticTokenSource("token"), HTTPClient: client, CompanionProject: "project",
+			p, err := New(auth.StaticTokenSource("token"), WithConfig(Config{
+				HTTPClient:       client,
+				CompanionProject: "project",
 				Resolver: func(_ string, req sdk.GenerateContentRequest, _ map[string]bool) (string, sdk.GenerateContentRequest) {
 					return tc.target, req
 				},
-			})
+			}))
 			if err != nil {
 				t.Fatal(err)
 			}

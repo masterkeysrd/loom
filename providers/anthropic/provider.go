@@ -84,26 +84,30 @@ func (t ToolSearch) ExtensionID() string {
 //go:generate loomgen llm-profiles -provider=anthropic -out=profiles.gen.go -pkg=loomanthropic
 type Provider struct {
 	client    *anthropic.Client
+	config    Config
 	overrides sync.Map
 }
 
-// NewDefaultProvider creates a [Provider] using the Anthropic client configured
+// NewDefault creates a [Provider] using the Anthropic client configured
 // from the ANTHROPIC_API_KEY environment variable.
-func NewDefaultProvider() (*Provider, error) {
+func NewDefault(opts ...Option) (*Provider, error) {
 	httpClient := &http.Client{
 		Transport: otelhttp.NewTransport(http.DefaultTransport),
 	}
 	client := anthropic.NewClient(option.WithHTTPClient(httpClient))
 	return &Provider{
 		client: &client,
+		config: newConfig(opts),
 	}, nil
 }
 
-// NewProvider creates a [Provider] using the provided Anthropic client. This can be used to
+// New creates a [Provider] using the provided Anthropic client. This can be used to
 // share a client across multiple providers, or to use a client with custom configuration.
-func NewProvider(client *anthropic.Client) *Provider {
+// Options set provider-wide defaults such as prompt caching and tool search.
+func New(client *anthropic.Client, opts ...Option) *Provider {
 	return &Provider{
 		client: client,
+		config: newConfig(opts),
 	}
 }
 
@@ -129,6 +133,8 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 	if request == nil {
 		return nil, fmt.Errorf("failed to convert chat request: request is nil")
 	}
+
+	request = p.config.applyDefaults(request)
 
 	if prof, ok := p.GetProfile(request.Model); ok {
 		if err := prof.ValidateMessagesModalities(p.Name(), request.Model, request.Messages); err != nil {

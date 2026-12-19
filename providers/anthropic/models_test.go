@@ -35,7 +35,7 @@ func newTestAnthropicProvider(t *testing.T, handler http.HandlerFunc) *Provider 
 		option.WithHTTPClient(httpClient),
 		option.WithMaxRetries(0),
 	)
-	return NewProvider(&client)
+	return New(&client)
 }
 
 func TestListModels_PaginationAndEnrichment(t *testing.T) {

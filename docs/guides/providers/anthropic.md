@@ -20,7 +20,7 @@ import (
     "github.com/masterkeysrd/loom/providers/anthropic"
 )
 
-provider, err := loomanthropic.NewDefaultProvider()
+provider, err := loomanthropic.NewDefault()
 if err != nil {
     // handle error
 }
@@ -82,6 +82,19 @@ You can mark specific messages in the conversation as cache checkpoints using **
 msg := message.NewUserText("Analyze this 500-page PDF...").
     WithExtension(&loomanthropic.MessageCache{Enabled: true})
 ```
+
+### Provider-Wide Defaults
+
+Prompt caching and tool search can also be set once when the provider is created, so every model built from it inherits them. A call or model extension for the same setting always overrides the provider default.
+
+```go
+provider, err := loomanthropic.NewDefault(
+    loomanthropic.WithPromptCaching(loomanthropic.PromptCaching{CacheHeader: true}),
+    loomanthropic.WithToolSearch(loomanthropic.ToolSearchBM25),
+)
+```
+
+`New(client, opts...)` accepts the same options, and `WithConfig(loomanthropic.Config{...})` sets the whole configuration at once. The tool search default is skipped for models that don't support it.
 
 ### Server-Side Tool Search & Deferred Tools
 

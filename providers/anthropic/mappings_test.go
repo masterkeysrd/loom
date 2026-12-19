@@ -593,7 +593,7 @@ func TestToMessageNewParams_MidConversationToolAddition(t *testing.T) {
 		option.WithAPIKey("test-key"),
 		option.WithHTTPClient(httpClient),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 	streamRes, err := p.Stream(context.Background(), req)
 	if err != nil {
 		t.Fatalf("Stream: %v", err)
@@ -1915,7 +1915,7 @@ func TestStream_ProfileAndWireValidation(t *testing.T) {
 			option.WithHTTPClient(httpClient),
 			option.WithMaxRetries(0),
 		)
-		return NewProvider(&client)
+		return New(&client)
 	}
 
 	t.Run("known profile rejects unsupported audio modality before HTTP call", func(t *testing.T) {

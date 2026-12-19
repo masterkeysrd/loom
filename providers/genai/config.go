@@ -2,7 +2,11 @@ package loomgenai
 
 import (
 	"maps"
+	"net/url"
+	"os"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/masterkeysrd/loom/llm"
 	"google.golang.org/genai"
@@ -58,6 +62,47 @@ func WithImageDefaults(d ImageGeneration) Option { return func(c *Config) { c.Im
 
 // WithAudioDefaults sets provider-wide defaults for [AudioGeneration] fields.
 func WithAudioDefaults(d AudioGeneration) Option { return func(c *Config) { c.AudioDefaults = &d } }
+
+var genAIVersionSegment = regexp.MustCompile(`^v[0-9]+((alpha|beta)[0-9]*)?$`)
+
+// splitGenAIEndpoint moves a trailing API version segment (such as /v1beta or
+// /v1) from the base URL into the API version. The SDK appends the version to
+// the base URL itself, so a base URL that already ends with one would produce
+// paths like /v1beta/v1beta/models. The base URL comes from the config or,
+// when unset, from GOOGLE_GEMINI_BASE_URL / GOOGLE_VERTEX_BASE_URL. An API
+// version set in the config or in GOOGLE_GENAI_API_VERSION is kept.
+func splitGenAIEndpoint(cfg *genai.ClientConfig) {
+	raw := cfg.HTTPOptions.BaseURL
+	if raw == "" {
+		key := "GOOGLE_GEMINI_BASE_URL"
+		if isVertexBackend(cfg.Backend) {
+			key = "GOOGLE_VERTEX_BASE_URL"
+		}
+		raw = os.Getenv(key)
+	}
+	if raw == "" {
+		return
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return
+	}
+	trimmed := strings.TrimRight(u.Path, "/")
+	i := strings.LastIndex(trimmed, "/")
+	if i < 0 {
+		return
+	}
+	version := trimmed[i+1:]
+	if !genAIVersionSegment.MatchString(version) {
+		return
+	}
+	u.Path = trimmed[:i]
+	u.RawPath = ""
+	cfg.HTTPOptions.BaseURL = u.String()
+	if cfg.HTTPOptions.APIVersion == "" && os.Getenv("GOOGLE_GENAI_API_VERSION") == "" {
+		cfg.HTTPOptions.APIVersion = version
+	}
+}
 
 func newConfig(opts []Option) Config {
 	var cfg Config

@@ -160,6 +160,7 @@ func New(ctx context.Context, config *genai.ClientConfig, opts ...Option) (*Prov
 			Transport: otelhttp.NewTransport(http.DefaultTransport),
 		}
 	}
+	splitGenAIEndpoint(&cfg)
 	if shouldPinGeminiV1Beta(&cfg) {
 		cfg.HTTPOptions.APIVersion = "v1beta"
 	}

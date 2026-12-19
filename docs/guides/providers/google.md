@@ -42,6 +42,8 @@ if err != nil {
 > via `GOOGLE_GENAI_USE_VERTEXAI` / `GOOGLE_GENAI_USE_ENTERPRISE`) keep the SDK
 > default (`v1beta1`) when no version is set.
 
+> **Custom endpoints.** A base URL that ends with an API version, such as `https://proxy.example.com/v1beta`, is split: the version moves to `HTTPOptions.APIVersion` and the base URL keeps the rest, because the SDK appends the version itself. This applies to `HTTPOptions.BaseURL`, `GOOGLE_GEMINI_BASE_URL` and `GOOGLE_VERTEX_BASE_URL`. An explicit `APIVersion` or `GOOGLE_GENAI_API_VERSION` wins over the suffix.
+
 ### Provider-wide defaults
 
 `New(ctx, clientConfig, opts...)` takes the SDK `*genai.ClientConfig` (or `nil` for environment credentials) plus functional options that set defaults applied to every `Stream` call. Request-level extensions always win, and the input request is never mutated.

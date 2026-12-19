@@ -556,3 +556,22 @@ func TestAudioGeneration_ExtensionAndStreamRoundTrip(t *testing.T) {
 		}
 	})
 }
+
+func TestNewSplitsVersionSuffixFromBaseURL(t *testing.T) {
+	t.Setenv("GOOGLE_GENAI_API_VERSION", "")
+	t.Setenv("GOOGLE_GEMINI_BASE_URL", "")
+	t.Setenv("GOOGLE_GENAI_USE_VERTEXAI", "")
+	t.Setenv("GOOGLE_GENAI_USE_ENTERPRISE", "")
+	cfg := &genai.ClientConfig{APIKey: "k", HTTPOptions: genai.HTTPOptions{BaseURL: "https://proxy.example.com/v1"}}
+	p, err := New(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := p.client.ClientConfig().HTTPOptions
+	if got.BaseURL != "https://proxy.example.com" || got.APIVersion != "v1" {
+		t.Fatalf("client options = %+v", got)
+	}
+	if cfg.HTTPOptions.BaseURL != "https://proxy.example.com/v1" {
+		t.Error("the caller's config must not be modified")
+	}
+}

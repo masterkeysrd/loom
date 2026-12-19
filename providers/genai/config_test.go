@@ -117,3 +117,146 @@ func TestApplyDefaultsNilRequest(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestSplitGenAIEndpoint(t *testing.T) {
+	tests := []struct {
+		name        string
+		cfg         genai.ClientConfig
+		env         map[string]string
+		wantBase    string
+		wantVersion string
+	}{
+		{
+			name: "no base url",
+		},
+		{
+			name: "plain host",
+			cfg: genai.ClientConfig{
+				HTTPOptions: genai.HTTPOptions{
+					BaseURL: "https://proxy.example.com",
+				},
+			},
+			wantBase: "https://proxy.example.com",
+		},
+		{
+			name: "v1beta suffix",
+			cfg: genai.ClientConfig{
+				HTTPOptions: genai.HTTPOptions{
+					BaseURL: "https://proxy.example.com/v1beta",
+				},
+			},
+			wantBase:    "https://proxy.example.com",
+			wantVersion: "v1beta",
+		},
+		{
+			name: "v1 suffix with slash",
+			cfg: genai.ClientConfig{
+				HTTPOptions: genai.HTTPOptions{
+					BaseURL: "https://proxy.example.com/gemini/v1/",
+				},
+			},
+			wantBase:    "https://proxy.example.com/gemini",
+			wantVersion: "v1",
+		},
+		{
+			name: "numbered beta",
+			cfg: genai.ClientConfig{
+				HTTPOptions: genai.HTTPOptions{
+					BaseURL: "https://h/v1beta1",
+				},
+			},
+			wantBase:    "https://h",
+			wantVersion: "v1beta1",
+		},
+		{
+			name: "explicit version wins",
+			cfg: genai.ClientConfig{
+				HTTPOptions: genai.HTTPOptions{
+					BaseURL:    "https://h/v1beta",
+					APIVersion: "v1",
+				},
+			},
+			wantBase:    "https://h",
+			wantVersion: "v1",
+		},
+		{
+			name: "env version wins",
+			cfg: genai.ClientConfig{
+				HTTPOptions: genai.HTTPOptions{
+					BaseURL: "https://h/v1beta",
+				},
+			},
+			env: map[string]string{
+				"GOOGLE_GENAI_API_VERSION": "v1alpha",
+			},
+			wantBase: "https://h",
+		},
+		{
+			name: "non version last segment",
+			cfg: genai.ClientConfig{
+				HTTPOptions: genai.HTTPOptions{
+					BaseURL: "https://h/v1/projects/p/locations/l",
+				},
+			},
+			wantBase: "https://h/v1/projects/p/locations/l",
+		},
+		{
+			name: "query is kept",
+			cfg: genai.ClientConfig{
+				HTTPOptions: genai.HTTPOptions{
+					BaseURL: "https://h/v1beta?key=1",
+				},
+			},
+			wantBase:    "https://h?key=1",
+			wantVersion: "v1beta",
+		},
+		{
+			name: "gemini env base url",
+			env: map[string]string{
+				"GOOGLE_GEMINI_BASE_URL": "https://env.example.com/v1beta",
+			},
+			wantBase:    "https://env.example.com",
+			wantVersion: "v1beta",
+		},
+		{
+			name: "vertex env base url",
+			cfg: genai.ClientConfig{
+				Backend: genai.BackendVertexAI,
+			},
+			env: map[string]string{
+				"GOOGLE_VERTEX_BASE_URL": "https://v.example.com/v1",
+			},
+			wantBase:    "https://v.example.com",
+			wantVersion: "v1",
+		},
+		{
+			name: "vertex ignores gemini env",
+			cfg: genai.ClientConfig{
+				Backend: genai.BackendVertexAI,
+			},
+			env: map[string]string{
+				"GOOGLE_GEMINI_BASE_URL": "https://env.example.com/v1beta",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("GOOGLE_GENAI_API_VERSION", "")
+			t.Setenv("GOOGLE_GEMINI_BASE_URL", "")
+			t.Setenv("GOOGLE_VERTEX_BASE_URL", "")
+			t.Setenv("GOOGLE_GENAI_USE_VERTEXAI", "")
+			t.Setenv("GOOGLE_GENAI_USE_ENTERPRISE", "")
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			cfg := tt.cfg
+			splitGenAIEndpoint(&cfg)
+			if cfg.HTTPOptions.BaseURL != tt.wantBase {
+				t.Errorf("BaseURL = %q, want %q", cfg.HTTPOptions.BaseURL, tt.wantBase)
+			}
+			if cfg.HTTPOptions.APIVersion != tt.wantVersion {
+				t.Errorf("APIVersion = %q, want %q", cfg.HTTPOptions.APIVersion, tt.wantVersion)
+			}
+		})
+	}
+}

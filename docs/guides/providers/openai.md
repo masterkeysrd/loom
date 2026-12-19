@@ -20,7 +20,7 @@ The OpenAI provider uses the `OPENAI_API_KEY` environment variable for authentic
 export OPENAI_API_KEY='your-api-key-here'
 ```
 
-> **Note (`openai-go/v4`):** Authenticated OpenAI requests require HTTPS (including custom `OPENAI_BASE_URL` values). For local loopback HTTP endpoints in development or tests, construct a custom `openai.NewClient(...)` with `option.WithUnsafeAllowHTTP()` and pass it to `loomopenai.NewProvider`.
+> **Note (`openai-go/v4`):** Authenticated OpenAI requests require HTTPS (including custom `OPENAI_BASE_URL` values). For local loopback HTTP endpoints in development or tests, construct a custom `openai.NewClient(...)` with `option.WithUnsafeAllowHTTP()` and pass it to `loomopenai.New`.
 
 ## 3. Basic Usage
 
@@ -31,7 +31,7 @@ import (
 )
 
 // Create the provider
-provider, err := loomopenai.NewDefaultProvider()
+provider, err := loomopenai.NewDefault()
 if err != nil {
     // handle error
 }
@@ -107,14 +107,25 @@ You can enable the Responses API either globally or per-request:
 
 ```go
 // 1. Explicit opt-in at provider level:
-provider, err := loomopenai.NewDefaultProvider(
-    loomopenai.WithResponsesAPI(true), // or loomopenai.WithAPIMode(loomopenai.APIModeResponses)
+provider, err := loomopenai.NewDefault(
+    loomopenai.WithAPIMode(loomopenai.APIModeResponses),
 )
 
 // 2. Or automatic feature-triggered routing:
 // Loom automatically routes to /v1/responses whenever Responses features
 // (such as WebSearch, FileSearch, or conversation continuation) are used:
 model = model.WithExtension(loomopenai.WithWebSearch())
+```
+
+#### Provider-Wide Defaults
+
+Prompt caching and built-in Responses tools can also be set once when the provider is created. A request that carries its own `PromptCache` or `ResponsesOptions` extension replaces the matching default entirely.
+
+```go
+provider, err := loomopenai.NewDefault(
+    loomopenai.WithPromptCache(loomopenai.PromptCache{Retention: "24h"}),
+    loomopenai.WithResponsesOptions(loomopenai.WithWebSearch()),
+)
 ```
 
 ### State Management & Message Pruning (`use_previous_response_id`)
@@ -330,7 +341,7 @@ import (
 )
 
 // 1. Create OpenAI provider
-provider, err := loomopenai.NewDefaultProvider()
+provider, err := loomopenai.NewDefault()
 if err != nil {
     log.Fatal(err)
 }
@@ -369,7 +380,7 @@ import (
     loomopenai "github.com/masterkeysrd/loom/providers/openai"
 )
 
-provider, err := loomopenai.NewDefaultProvider()
+provider, err := loomopenai.NewDefault()
 if err != nil {
     log.Fatal(err)
 }
@@ -405,7 +416,7 @@ import (
     loomopenai "github.com/masterkeysrd/loom/providers/openai"
 )
 
-provider, err := loomopenai.NewDefaultProvider()
+provider, err := loomopenai.NewDefault()
 if err != nil {
     log.Fatal(err)
 }

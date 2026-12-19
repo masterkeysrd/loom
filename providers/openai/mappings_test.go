@@ -566,7 +566,7 @@ func TestChatCompletionsAudioStreamingRoundTrip(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test"),
 	)
-	prov := NewProvider(&client, WithAPIMode(APIModeResponses))
+	prov := New(&client, WithAPIMode(APIModeResponses))
 
 	streamResp, err := prov.Stream(t.Context(), &llm.Request{
 		Model: "gpt-audio",

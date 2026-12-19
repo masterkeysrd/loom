@@ -121,7 +121,7 @@ func TestProvider_GenerateImages_GenerateRoundTrip(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	compression := 85
 	frameCount := 6
@@ -258,7 +258,7 @@ func TestProvider_GenerateImages_URLResponse(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	resp, err := p.GenerateImages(context.Background(), &image.Request{
 		Model: "dall-e-3",
@@ -394,7 +394,7 @@ func TestProvider_GenerateImages_EditSingleAndMask(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	compression := 90
 	ctx, span := tracer.Start(context.Background(), "images_edit_test")
@@ -525,7 +525,7 @@ func TestProvider_GenerateImages_EditMultipleImages(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	resp, err := p.GenerateImages(context.Background(), &image.Request{
 		Model: "gpt-image-2",
@@ -556,7 +556,7 @@ func TestProvider_GenerateImages_EditMultipleImages(t *testing.T) {
 
 func TestProvider_GenerateImages_ValidationErrors(t *testing.T) {
 	client := openai.NewClient(option.WithAPIKey("test-key"))
-	p := NewProvider(&client)
+	p := New(&client)
 	ctx := context.Background()
 
 	t.Run("nil provider", func(t *testing.T) {
@@ -678,7 +678,7 @@ func TestProvider_GenerateImages_DoesNotBlockOutputModalityClientSide(t *testing
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	// gpt-4o profile only lists ModalityText in Outputs; client-side validation must not reject it.
 	resp, err := p.GenerateImages(context.Background(), &image.Request{
@@ -714,7 +714,7 @@ func TestProvider_GenerateImages_APIError(t *testing.T) {
 		option.WithAPIKey("test-key"),
 		option.WithMaxRetries(0),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	_, err := p.GenerateImages(context.Background(), &image.Request{
 		Model: "gpt-image-2",
@@ -765,7 +765,7 @@ func TestProvider_ImageNewModelIntegration(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	model, err := image.NewModel(p, "gpt-image-2", &image.ModelConfig{
 		Output: image.OutputConfig{

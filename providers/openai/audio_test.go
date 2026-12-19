@@ -128,7 +128,7 @@ func TestProvider_SynthesizeSpeech_RawStreamingAndInvoke(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	speed := 1.25
 	model, err := audio.NewSpeechModel(p, "gpt-4o-mini-tts", &audio.SpeechModelConfig{
@@ -211,7 +211,7 @@ func TestProvider_SynthesizeSpeech_MultiChunkStreamCopySafety(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	spStream, err := p.SynthesizeSpeech(context.Background(), &audio.SpeechRequest{
 		Model: "tts-1",
@@ -269,7 +269,7 @@ func TestProvider_SynthesizeSpeech_SSEWithVoiceID(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	model, err := audio.NewSpeechModel(p, "gpt-4o-mini-tts", nil)
 	if err != nil {
@@ -342,7 +342,7 @@ func TestProvider_TranscribeAudio_Streaming(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	temp := 0.2
 	model, err := audio.NewTranscriptionModel(p, "gpt-4o-transcribe", nil)
@@ -424,7 +424,7 @@ func TestProvider_TranscribeAudio_StreamingDoneWithoutDeltas(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 	model, err := audio.NewTranscriptionModel(p, "gpt-transcribe", nil)
 	if err != nil {
 		t.Fatalf("NewTranscriptionModel failed: %v", err)
@@ -481,7 +481,7 @@ func TestProvider_TranscribeAudio_NonStreamingVerboseJSON(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	model, err := audio.NewTranscriptionModel(p, "gpt-transcribe", &audio.TranscriptionModelConfig{
 		Config: audio.TranscriptionConfig{
@@ -556,7 +556,7 @@ func TestProvider_TranscribeAudio_DiarizedJSON(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	model, err := audio.NewTranscriptionModel(p, "gpt-4o-transcribe-diarize", &audio.TranscriptionModelConfig{
 		Config: audio.TranscriptionConfig{
@@ -606,7 +606,7 @@ func TestProvider_TranscribeAudio_PlainTextFormat(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 	model, err := audio.NewTranscriptionModel(p, "gpt-transcribe", nil)
 	if err != nil {
 		t.Fatalf("NewTranscriptionModel failed: %v", err)
@@ -635,7 +635,7 @@ func TestProvider_TranscribeAudio_TranslationDeprecated(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	model, err := audio.NewTranscriptionModel(p, "gpt-transcribe", &audio.TranscriptionModelConfig{
 		Config: audio.TranscriptionConfig{
@@ -686,7 +686,7 @@ func TestProvider_AudioSpanAttributes(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	runSpan := func(name string, fn func(context.Context)) {
 		ctx, span := tracer.Start(context.Background(), name)
@@ -755,7 +755,7 @@ func TestProvider_AudioSpanAttributes(t *testing.T) {
 
 func TestProvider_AudioValidationAndErrors(t *testing.T) {
 	client := openai.NewClient(option.WithAPIKey("test-key"))
-	p := NewProvider(&client)
+	p := New(&client)
 	ctx := context.Background()
 
 	t.Run("nil provider speech", func(t *testing.T) {
@@ -850,7 +850,7 @@ func TestProvider_SynthesizeSpeech_DoesNotBlockOutputModalityClientSide(t *testi
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 	p.OverrideProfile("text-only-output-profile", profile.Profile{
 		ID: "text-only-output-profile",
 		Modalities: profile.Modalities{
@@ -894,7 +894,7 @@ func TestProvider_AudioAPIErrorClassification(t *testing.T) {
 		option.WithAPIKey("test-key"),
 		option.WithMaxRetries(0),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	t.Run("speech api error", func(t *testing.T) {
 		_, err := p.SynthesizeSpeech(context.Background(), &audio.SpeechRequest{

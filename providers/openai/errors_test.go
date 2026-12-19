@@ -25,7 +25,7 @@ func newErrorTestProvider(t *testing.T, handler http.HandlerFunc, opts ...Option
 		option.WithAPIKey("test"),
 		option.WithMaxRetries(0),
 	)
-	return NewProvider(&client, opts...)
+	return New(&client, opts...)
 }
 
 func drain(t *testing.T, p *Provider, model string) error {

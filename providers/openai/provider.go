@@ -46,36 +46,30 @@ func (p PromptCache) ExtensionID() string {
 //
 //go:generate loomgen llm-profiles -provider=openai -out=profiles.gen.go -pkg=loomopenai
 type Provider struct {
-	client         *openai.Client
-	overrides      sync.Map
-	defaultAPIMode APIMode
+	client    *openai.Client
+	config    Config
+	overrides sync.Map
 }
 
-// NewDefaultProvider creates a [Provider] using the OpenAI client configured
+// NewDefault creates a [Provider] using the OpenAI client configured
 // from the OPENAI_API_KEY environment variable.
-func NewDefaultProvider(opts ...Option) (*Provider, error) {
+func NewDefault(opts ...Option) (*Provider, error) {
 	httpClient := &http.Client{
 		Transport: otelhttp.NewTransport(http.DefaultTransport),
 	}
 	client := openai.NewClient(option.WithHTTPClient(httpClient))
-	p := &Provider{
+	return &Provider{
 		client: &client,
-	}
-	for _, opt := range opts {
-		opt(p)
-	}
-	return p, nil
+		config: newConfig(opts),
+	}, nil
 }
 
-// NewProvider creates a [Provider] using the provided OpenAI client.
-func NewProvider(client *openai.Client, opts ...Option) *Provider {
-	p := &Provider{
+// New creates a [Provider] using the provided OpenAI client.
+func New(client *openai.Client, opts ...Option) *Provider {
+	return &Provider{
 		client: client,
+		config: newConfig(opts),
 	}
-	for _, opt := range opts {
-		opt(p)
-	}
-	return p
 }
 
 // Name returns "openai", uniquely identifying this provider in a [llm.Registry].
@@ -85,12 +79,12 @@ func (p *Provider) Name() string {
 
 // SupportsDeferredTools reports whether the OpenAI provider supports deferred tools for the model.
 func (p *Provider) SupportsDeferredTools(model string) bool {
-	return p.defaultAPIMode != APIModeChatCompletions && modelSupportsToolSearch(model)
+	return p.config.APIMode != APIModeChatCompletions && modelSupportsToolSearch(model)
 }
 
 // SupportsInlineTools reports whether the OpenAI provider natively supports mid-conversation inline tool definitions for the model.
 func (p *Provider) SupportsInlineTools(model string) bool {
-	return p.defaultAPIMode != APIModeChatCompletions && modelSupportsToolSearch(model)
+	return p.config.APIMode != APIModeChatCompletions && modelSupportsToolSearch(model)
 }
 
 var responsesAPIOnlyPrefixes = []string{
@@ -238,19 +232,19 @@ func (p *Provider) shouldUseResponsesAPI(req *llm.Request) (bool, ResponsesOptio
 	}
 
 	// Feature-based trigger: deferred tools, tool reference blocks, or tool definition blocks require Responses API
-	if p.defaultAPIMode != APIModeChatCompletions && (hasDeferredTools(req) || hasToolReferenceBlock(req) || hasToolDefinitionBlock(req)) {
+	if p.config.APIMode != APIModeChatCompletions && (hasDeferredTools(req) || hasToolReferenceBlock(req) || hasToolDefinitionBlock(req)) {
 		return true, opts
 	}
 
-	if p.defaultAPIMode != APIModeChatCompletions && hasUploadedFileInput(req) {
+	if p.config.APIMode != APIModeChatCompletions && hasUploadedFileInput(req) {
 		return true, opts
 	}
 
 	// 3. Explicit provider-level mode
-	if p.defaultAPIMode == APIModeResponses {
+	if p.config.APIMode == APIModeResponses {
 		return true, opts
 	}
-	if p.defaultAPIMode == APIModeChatCompletions {
+	if p.config.APIMode == APIModeChatCompletions {
 		return false, opts
 	}
 
@@ -269,6 +263,7 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 	if request == nil {
 		return nil, fmt.Errorf("openai: request cannot be nil")
 	}
+	request = p.config.applyDefaults(request)
 	if err := p.validateChatRequestProfile(request); err != nil {
 		return nil, err
 	}

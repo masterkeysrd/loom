@@ -89,7 +89,7 @@ func TestShouldUseResponsesAPI_Video(t *testing.T) {
 	if use, _ := (&Provider{}).shouldUseResponsesAPI(req); !use {
 		t.Error("expected video input to route to the Responses API by default")
 	}
-	if use, _ := (&Provider{defaultAPIMode: APIModeChatCompletions}).shouldUseResponsesAPI(req); use {
+	if use, _ := (&Provider{config: Config{APIMode: APIModeChatCompletions}}).shouldUseResponsesAPI(req); use {
 		t.Error("expected explicit chat completions mode to be respected")
 	}
 	plain := &llm.Request{Model: "gpt-4o", Messages: []message.Message{message.NewUserText("hi")}}

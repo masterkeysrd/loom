@@ -462,7 +462,7 @@ func TestResponsesMismatchedSnapshotAndBadRange(t *testing.T) {
 
 func TestShouldUseResponsesAPI(t *testing.T) {
 	defaultProv := &Provider{}
-	responsesProv := &Provider{defaultAPIMode: APIModeResponses}
+	responsesProv := &Provider{config: Config{APIMode: APIModeResponses}}
 
 	// 1. Default without extensions should be false
 	req := &llm.Request{Model: "gpt-4o"}
@@ -619,7 +619,7 @@ func TestShouldUseResponsesAPI(t *testing.T) {
 	}
 
 	// 9. Explicit provider-level APIModeChatCompletions overrides model preference
-	chatOnlyProv := &Provider{defaultAPIMode: APIModeChatCompletions}
+	chatOnlyProv := &Provider{config: Config{APIMode: APIModeChatCompletions}}
 	use, _ = chatOnlyProv.shouldUseResponsesAPI(&llm.Request{Model: "gpt-5.4-pro"})
 	if use {
 		t.Errorf("expected APIModeChatCompletions to override model preference")
@@ -648,7 +648,7 @@ func TestShouldUseResponsesAPI(t *testing.T) {
 	if !use {
 		t.Errorf("expected auto-routing to responses API when tool has DeferLoading: true")
 	}
-	// But if defaultAPIMode is APIModeChatCompletions, it should not route to responses
+	// But if APIMode is APIModeChatCompletions, it should not route to responses
 	use, _ = chatOnlyProv.shouldUseResponsesAPI(reqDeferred)
 	if use {
 		t.Errorf("expected APIModeChatCompletions to not route to responses even with DeferLoading: true")
@@ -727,7 +727,7 @@ func TestShouldUseResponsesAPI(t *testing.T) {
 		t.Errorf("expected auto-routing to responses API when *ResponsesOptions has ImageGeneration set")
 	}
 
-	// 15. AudioOutput forces Chat Completions even when defaultAPIMode == APIModeResponses
+	// 15. AudioOutput forces Chat Completions even when APIMode == APIModeResponses
 	reqAudioOut := &llm.Request{
 		Model: "gpt-audio",
 		Extensions: map[string]llm.Extension{
@@ -740,7 +740,7 @@ func TestShouldUseResponsesAPI(t *testing.T) {
 	}
 	use, _ = responsesProv.shouldUseResponsesAPI(reqAudioOut)
 	if use {
-		t.Errorf("expected AudioOutput to route to Chat Completions even when defaultAPIMode is APIModeResponses")
+		t.Errorf("expected AudioOutput to route to Chat Completions even when APIMode is APIModeResponses")
 	}
 
 	reqAudioOutPtr := &llm.Request{
@@ -751,7 +751,7 @@ func TestShouldUseResponsesAPI(t *testing.T) {
 	}
 	use, _ = responsesProv.shouldUseResponsesAPI(reqAudioOutPtr)
 	if use {
-		t.Errorf("expected *AudioOutput to route to Chat Completions even when defaultAPIMode is APIModeResponses")
+		t.Errorf("expected *AudioOutput to route to Chat Completions even when APIMode is APIModeResponses")
 	}
 
 	// Explicit ResponsesOptions{Enabled: true} still overrides AudioOutput
@@ -1646,7 +1646,7 @@ func TestModalityValidation_ResponsesAPIWire(t *testing.T) {
 	})
 
 	t.Run("responses_provider_unknown_model_passthrough", func(t *testing.T) {
-		p := &Provider{defaultAPIMode: APIModeResponses}
+		p := &Provider{config: Config{APIMode: APIModeResponses}}
 		resp, err := p.Stream(context.Background(), &llm.Request{
 			Model: "custom-responses-model",
 			Messages: []message.Message{

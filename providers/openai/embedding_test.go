@@ -146,7 +146,7 @@ func TestProvider_Embed_RoundTrip(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	ctx, span := tracer.Start(context.Background(), "embed_test")
 	dims := 3
@@ -216,7 +216,7 @@ func TestProvider_Embed_Errors(t *testing.T) {
 	defer server.Close()
 
 	client := openai.NewClient(option.WithBaseURL(server.URL), option.WithUnsafeAllowHTTP(), option.WithAPIKey("test"))
-	p3 := NewProvider(&client)
+	p3 := New(&client)
 
 	if _, err := p3.Embed(context.Background(), nil); err == nil {
 		t.Error("expected error for nil request")
@@ -232,7 +232,7 @@ func TestProvider_Embed_Errors(t *testing.T) {
 
 func TestValidateEmbeddingModalitiesAndCapabilities(t *testing.T) {
 	client := openai.NewClient(option.WithAPIKey("test"))
-	p := NewProvider(&client)
+	p := New(&client)
 	ctx := context.Background()
 
 	mediaBlocks := []struct {

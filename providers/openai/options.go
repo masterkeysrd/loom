@@ -200,24 +200,3 @@ func WithStrictTools(strict bool) ResponsesOptions {
 		StrictTools: strict,
 	}
 }
-
-// Option configures a Provider.
-type Option func(*Provider)
-
-// WithAPIMode sets the default API mode for the Provider (ChatCompletions or Responses).
-func WithAPIMode(mode APIMode) Option {
-	return func(p *Provider) {
-		p.defaultAPIMode = mode
-	}
-}
-
-// WithResponsesAPI enables or disables the Responses API globally as the default for the Provider.
-func WithResponsesAPI(enabled bool) Option {
-	return func(p *Provider) {
-		if enabled {
-			p.defaultAPIMode = APIModeResponses
-		} else {
-			p.defaultAPIMode = APIModeChatCompletions
-		}
-	}
-}

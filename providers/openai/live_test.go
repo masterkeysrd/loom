@@ -110,7 +110,7 @@ func (m *mockRealtimeServer) newProvider() *Provider {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test-key"),
 	)
-	return NewProvider(&client)
+	return New(&client)
 }
 
 func (m *mockRealtimeServer) waitConn(t *testing.T) *websocket.Conn {
@@ -185,13 +185,13 @@ func TestConnectLiveValidation(t *testing.T) {
 		t.Fatal("expected error for nil provider")
 	}
 
-	p := NewProvider(nil)
+	p := New(nil)
 	if _, err := p.ConnectLive(ctx, &live.ConnectRequest{Model: "gpt-realtime"}); err == nil {
 		t.Fatal("expected error for nil client")
 	}
 
 	client := openai.NewClient(option.WithAPIKey("test-key"))
-	p = NewProvider(&client)
+	p = New(&client)
 	if _, err := p.ConnectLive(ctx, nil); err == nil {
 		t.Fatal("expected error for nil request")
 	}

@@ -133,6 +133,113 @@ func TestToDecisionNewParams_MultimodalImageInput(t *testing.T) {
 	}
 }
 
+func TestToDecisionNewParams_StructuredAndMediaParts(t *testing.T) {
+	object, _ := message.NewStructured(map[string]any{"role": "admin"})
+	scalar, _ := message.NewStructured(42)
+	req := &decision.Request{
+		Model: "gpt-6-luna",
+		Input: decision.Of(
+			&message.TextBlock{Text: "context"},
+			object,
+			scalar,
+			&message.ImageBlock{URL: "https://example.com/a.png"},
+		),
+		Questions: []decision.Question{decision.Predicate("p", "ok?")},
+	}
+	params, err := toDecisionNewParams(req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	msgs := params.Input.OfDecisionInputMessageArray
+	if len(msgs) != 1 {
+		t.Fatalf("messages = %d", len(msgs))
+	}
+	parts := msgs[0].Content.OfParts
+	if len(parts) != 4 {
+		t.Fatalf("parts = %d", len(parts))
+	}
+	if parts[0].OfInputText == nil || parts[0].OfInputText.Text != "context" {
+		t.Errorf("part 0 = %+v", parts[0])
+	}
+	if parts[1].OfInputJSON == nil || parts[1].OfInputJSON.Data.OfAnyMap["role"] != "admin" {
+		t.Errorf("an object must be a native JSON part, got %+v", parts[1])
+	}
+	if parts[2].OfInputText == nil || parts[2].OfInputText.Text != "42" {
+		t.Errorf("a scalar must fall back to text, got %+v", parts[2])
+	}
+	if parts[3].OfInputImage == nil || parts[3].OfInputImage.ImageURL != "https://example.com/a.png" {
+		t.Errorf("part 3 = %+v", parts[3])
+	}
+}
+
+func TestToDecisionNewParams_InstructionsWithMedia(t *testing.T) {
+	object, _ := message.NewStructured([]map[string]any{{"id": 1}})
+	req := &decision.Request{
+		Model: "gpt-6-luna",
+		Input: decision.Text("photo"),
+		Questions: []decision.Question{
+			decision.Predicate("same", "").WithInstructions(
+				&message.TextBlock{Text: "Is it the person in"},
+				&message.ImageBlock{Data: []byte("png"), MIMEType: "image/png"},
+				object,
+			).WithCriteria("same person", ""),
+			decision.Choice("plain", "pick one", decision.Opt("a", "")),
+		},
+	}
+	params, err := toDecisionNewParams(req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	parts := params.Questions[0].OfPredicate.Instructions.OfDecisionQuestionInputPartArray
+	if len(parts) != 4 {
+		t.Fatalf("instruction parts = %d", len(parts))
+	}
+	wantURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("png"))
+	if parts[1].OfInputImage == nil || parts[1].OfInputImage.ImageURL != wantURL {
+		t.Errorf("image part = %+v", parts[1])
+	}
+	if parts[2].OfInputJSON == nil || len(parts[2].OfInputJSON.Data.OfArrayOfValues) != 1 {
+		t.Errorf("an array of objects must be a native JSON part, got %+v", parts[2])
+	}
+	if last := parts[3].OfInputText; last == nil || !strings.Contains(last.Text, "True: same person") {
+		t.Errorf("criteria must follow the instruction parts, got %+v", parts[3])
+	}
+
+	if got := params.Questions[1].OfChoice.Instructions.OfString.Value; got != "pick one" {
+		t.Errorf("text-only instructions must stay a string, got %q", got)
+	}
+}
+
+func TestToDecisionNewParams_RejectsAudioAndVideo(t *testing.T) {
+	for name, block := range map[string]message.InputBlock{
+		"audio": &message.AudioBlock{Data: []byte("a")},
+		"video": &message.VideoBlock{Data: []byte("v")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := toDecisionNewParams(&decision.Request{
+				Model:     "gpt-6-luna",
+				Input:     decision.Of(&message.TextBlock{Text: "x"}, block),
+				Questions: []decision.Question{decision.Predicate("p", "?")},
+			})
+			if !errors.Is(err, profile.ErrUnsupportedModality) {
+				t.Fatalf("expected ErrUnsupportedModality, got %v", err)
+			}
+		})
+	}
+
+	_, err := toDecisionNewParams(&decision.Request{
+		Model: "gpt-6-luna",
+		Input: decision.Text("x"),
+		Questions: []decision.Question{
+			decision.Predicate("p", "").WithInstructions(&message.AudioBlock{Data: []byte("a")}),
+		},
+	})
+	if !errors.Is(err, profile.ErrUnsupportedModality) {
+		t.Fatalf("expected audio in instructions to be rejected, got %v", err)
+	}
+}
+
 func TestToDecisionNewParams_Questions(t *testing.T) {
 	req := &decision.Request{
 		Model: "gpt-6-luna",
@@ -224,7 +331,7 @@ func TestToDecisionNewParams_UnsupportedQuestionType(t *testing.T) {
 		Model: "gpt-6-luna",
 		Input: decision.Text("test"),
 		Questions: []decision.Question{
-			{Name: "bad", Type: decision.QuestionType("unknown")},
+			decision.Box("bad", "the thing"),
 		},
 	}
 	_, err := toDecisionNewParams(req)
@@ -317,7 +424,7 @@ func TestProvider_Evaluate_RoundTrip(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	ctx, span := tracer.Start(context.Background(), "evaluate_test")
 
@@ -344,12 +451,9 @@ func TestProvider_Evaluate_RoundTrip(t *testing.T) {
 	}
 
 	// 1. Predicate answer
-	ansSafe, ok := resp.Answer("is_safe")
+	ansSafe, ok := resp.Predicate("is_safe")
 	if !ok {
 		t.Fatalf("missing answer for 'is_safe'")
-	}
-	if ansSafe.Type != decision.QuestionPredicate {
-		t.Errorf("expected type predicate, got %s", ansSafe.Type)
 	}
 	if ansSafe.Probability != 0.95 {
 		t.Errorf("expected probability 0.95, got %f", ansSafe.Probability)
@@ -359,12 +463,9 @@ func TestProvider_Evaluate_RoundTrip(t *testing.T) {
 	}
 
 	// 2. Choice answer
-	ansIntent, ok := resp.Answer("intent")
+	ansIntent, ok := resp.Choice("intent")
 	if !ok {
 		t.Fatalf("missing answer for 'intent'")
-	}
-	if ansIntent.Type != decision.QuestionChoice {
-		t.Errorf("expected type choice, got %s", ansIntent.Type)
 	}
 	if ansIntent.Choice != "buy" {
 		t.Errorf("expected choice 'buy', got %q", ansIntent.Choice)
@@ -380,12 +481,9 @@ func TestProvider_Evaluate_RoundTrip(t *testing.T) {
 	}
 
 	// 3. Score answer
-	ansQuality, ok := resp.Answer("quality")
+	ansQuality, ok := resp.Score("quality")
 	if !ok {
 		t.Fatalf("missing answer for 'quality'")
-	}
-	if ansQuality.Type != decision.QuestionScore {
-		t.Errorf("expected type score, got %s", ansQuality.Type)
 	}
 	if ansQuality.Score != 2.0 {
 		t.Errorf("expected score 2.0, got %f", ansQuality.Score)
@@ -406,11 +504,11 @@ func TestProvider_Evaluate_RoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing answer for 'refused_q'")
 	}
-	if !ansRefused.Refused {
+	if !ansRefused.Meta().Refused {
 		t.Errorf("expected Refused to be true")
 	}
-	if ansRefused.Type != decision.QuestionPredicate {
-		t.Errorf("expected type predicate from request question type matching, got %s", ansRefused.Type)
+	if ansRefused.Kind() != decision.QuestionPredicate {
+		t.Errorf("expected type predicate from request question type matching, got %s", ansRefused.Kind())
 	}
 
 	// Metrics
@@ -452,7 +550,7 @@ func TestProvider_Evaluate_Error(t *testing.T) {
 		option.WithUnsafeAllowHTTP(),
 		option.WithAPIKey("test"),
 	)
-	p := NewProvider(&client)
+	p := New(&client)
 
 	req := &decision.Request{
 		Model: "gpt-6-luna",
@@ -482,7 +580,7 @@ func TestProvider_Evaluate_NilProviderOrClient(t *testing.T) {
 	}
 
 	client := openai.NewClient(option.WithAPIKey("test"))
-	p3 := NewProvider(&client)
+	p3 := New(&client)
 	_, err = p3.Evaluate(context.Background(), nil)
 	if err == nil {
 		t.Errorf("expected error for nil request")
@@ -491,7 +589,7 @@ func TestProvider_Evaluate_NilProviderOrClient(t *testing.T) {
 
 func TestProvider_GetProfile_GPT6LunaDecisionOverride(t *testing.T) {
 	client := openai.NewClient(option.WithAPIKey("test"))
-	p := NewProvider(&client)
+	p := New(&client)
 
 	profile, ok := p.GetProfile("gpt-6-luna")
 	if !ok {
@@ -507,7 +605,7 @@ func TestProvider_GetProfile_GPT6LunaDecisionOverride(t *testing.T) {
 
 func TestValidateDecisionModalities(t *testing.T) {
 	client := openai.NewClient(option.WithAPIKey("test"))
-	p := NewProvider(&client)
+	p := New(&client)
 	ctx := context.Background()
 
 	t.Run("wire_empty_image_rejected", func(t *testing.T) {
@@ -605,4 +703,15 @@ func TestValidateDecisionModalities(t *testing.T) {
 			t.Fatalf("expected unknown model profile check to pass through, got %v", err)
 		}
 	})
+}
+
+func TestToDecisionNewParams_RejectsDocuments(t *testing.T) {
+	_, err := toDecisionNewParams(&decision.Request{
+		Model:     "gpt-6-luna",
+		Input:     decision.Of(&message.DocumentBlock{URL: "u"}),
+		Questions: []decision.Question{decision.Predicate("q", "ok?")},
+	})
+	if !errors.Is(err, profile.ErrUnsupportedModality) {
+		t.Fatalf("err = %v", err)
+	}
 }

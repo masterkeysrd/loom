@@ -23,12 +23,12 @@ export ANTHROPIC_API_KEY='...'
 - **macOS Keychain & Multi-account directories:** On macOS, `claude auth login` stores OAuth credentials in the macOS Keychain keyed by `CLAUDE_CONFIG_DIR`. To use an existing login or run multiple accounts concurrently (e.g., personal + work), set `SpawnedStdio.ConfigDir` explicitly per `Provider`:
 
 ```go
-personal, _ := loomclaudecode.NewDefaultProvider(
+personal, _ := loomclaudecode.New(
     loomclaudecode.WithRuntime(loomclaudecode.SpawnedStdio{
         ConfigDir: filepath.Join(home, ".claude"),
     }),
 )
-work, _ := loomclaudecode.NewDefaultProvider(
+work, _ := loomclaudecode.New(
     loomclaudecode.WithRuntime(loomclaudecode.SpawnedStdio{
         ConfigDir: filepath.Join(home, ".claude-work"),
     }),
@@ -43,7 +43,7 @@ import (
     loomclaudecode "github.com/masterkeysrd/loom/providers/claudecode"
 )
 
-provider, err := loomclaudecode.NewDefaultProvider()
+provider, err := loomclaudecode.New()
 if err != nil {
     // handle error
 }
@@ -83,11 +83,11 @@ Permissions depend on which tools are enabled:
 
 ### Provider Configuration (`Config` & `SpawnedStdio`)
 
-`Config` groups settings into four structs (`Runtime`, `Session`, `Proxy`, `Observability`), usable directly via `NewProvider(&Config{...})` or via `NewDefaultProvider(WithRuntime(...), WithSession(...), WithProxy(...), WithObservability(...))`:
+A provider is configured only through options passed to `New`. Provider-wide defaults for the per-request `Session` extension (permission mode, native tools, sync-on-write) are options too; a request-level `Session` always overrides them. `WithConfig(loomclaudecode.Config{...})` sets the whole configuration at once.
 
 ```go
-provider, err := loomclaudecode.NewProvider(&loomclaudecode.Config{
-    Runtime: loomclaudecode.SpawnedStdio{
+provider, err := loomclaudecode.New(
+    loomclaudecode.WithRuntime(loomclaudecode.SpawnedStdio{
         Path:             "/usr/local/bin/claude",
         ConfigDir:        "/path/to/claude-config",
         WorkingDirectory: "/path/to/repo",
@@ -99,18 +99,15 @@ provider, err := loomclaudecode.NewProvider(&loomclaudecode.Config{
             "PATH=/usr/local/bin:/usr/bin:/bin",
             "HOME=/path/to/sandbox-home",
         },
-    },
-    Session: loomclaudecode.SessionOptions{
-        AllowedNativeTools: []string{"Read", "Grep"},
-    },
-    Proxy: loomclaudecode.ProxyOptions{
-        IdleTTL: 10 * time.Minute,
-    },
-    Observability: loomclaudecode.ObservabilityOptions{
-        TraceWriter: os.Stderr, // debug raw stdin/stdout/stderr frames
-    },
-})
+    }),
+    loomclaudecode.WithAllowedNativeTools("Read", "Grep"),
+    loomclaudecode.WithPermissionMode("bypassPermissions"),
+    loomclaudecode.WithIdleTTL(10*time.Minute),
+    loomclaudecode.WithTraceWriter(os.Stderr), // debug raw stdin/stdout/stderr frames
+)
 ```
+
+Available options: `WithRuntime`, `WithPermissionMode`, `WithAllowedNativeTools`, `WithSyncOnWrite`, `WithIdleTTL`, `WithShutdownTimeout`, `WithMaxSnapshots`, `WithQuotaCacheTTL`, `WithIdleMessageHandler`, `WithTraceWriter` and `WithConfig`.
 
 ### Per-Request Extension (`claudecode.Session`)
 
@@ -143,14 +140,10 @@ if notifier, ok := provider.(llm.IdleMessageNotifier); ok {
 }
 ```
 
-Enable `SessionOptions{SyncOnWrite: true}` if you want `Stream()` to reject writes with `*llm.OutOfSyncError` (carrying `Messages message.MessageList`) whenever an idle compaction or out-of-band history edit diverges from the live CLI session, letting your graph rearrange `state.Messages` and resubmit on the same warm session:
+Enable `WithSyncOnWrite(true)` if you want `Stream()` to reject writes with `*llm.OutOfSyncError` (carrying `Messages message.MessageList`) whenever an idle compaction or out-of-band history edit diverges from the live CLI session, letting your graph rearrange `state.Messages` and resubmit on the same warm session:
 
 ```go
-provider, err := loomclaudecode.NewDefaultProvider(
-    loomclaudecode.WithSession(loomclaudecode.SessionOptions{
-        SyncOnWrite: true,
-    }),
-)
+provider, err := loomclaudecode.New(loomclaudecode.WithSyncOnWrite(true))
 
 resp, err := model.Invoke(ctx, state.Messages)
 var syncErr *llm.OutOfSyncError

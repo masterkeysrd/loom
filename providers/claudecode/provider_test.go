@@ -1033,18 +1033,16 @@ func newMockProvider(t *testing.T, extraEnv ...string) (*Provider, string) {
 	)
 	env = append(env, extraEnv...)
 
-	p, err := NewDefaultProvider(
+	p, err := New(
 		WithRuntime(SpawnedStdio{
 			Path: exe,
 			Env:  env,
 		}),
-		WithProxy(ProxyOptions{
-			IdleTTL:         30 * time.Second,
-			ShutdownTimeout: time.Second,
-		}),
+		WithIdleTTL(30*time.Second),
+		WithShutdownTimeout(time.Second),
 	)
 	if err != nil {
-		t.Fatalf("NewDefaultProvider: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 	return p, logFile
@@ -1384,7 +1382,7 @@ func TestProviderIsolatedConfigDirAuthSyncAndClose(t *testing.T) {
 		t.Fatalf("os.Executable: %v", err)
 	}
 
-	p, err := NewDefaultProvider(
+	p, err := New(
 		WithRuntime(SpawnedStdio{
 			Path:          exe,
 			SourceAuthDir: srcAuth,
@@ -1392,7 +1390,7 @@ func TestProviderIsolatedConfigDirAuthSyncAndClose(t *testing.T) {
 		}),
 	)
 	if err != nil {
-		t.Fatalf("NewDefaultProvider: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 
 	isolatedDir := p.proxy.configDir
@@ -1578,9 +1576,9 @@ func newMockProviderWithConfig(t *testing.T, customize func(*Config, *SpawnedStd
 		customize(&cfg, &rt)
 	}
 	cfg.Runtime = rt
-	p, err := NewProvider(&cfg)
+	p, err := New(WithConfig(cfg))
 	if err != nil {
-		t.Fatalf("NewProvider: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 	return p, logFile
@@ -2253,9 +2251,9 @@ func TestSpawnedStdioEnvIsolationAndNormalization(t *testing.T) {
 		t.Setenv("CLAUDE_CODE_ENTRYPOINT", "host-entry")
 		t.Setenv("CLAUDE_CODE_CLI_PATH", "/custom/host/claude")
 
-		p, err := NewDefaultProvider()
+		p, err := New()
 		if err != nil {
-			t.Fatalf("NewDefaultProvider: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 		defer func() { _ = p.Close() }()
 
@@ -2286,13 +2284,13 @@ func TestSpawnedStdioEnvIsolationAndNormalization(t *testing.T) {
 		t.Setenv("GH_TOKEN", "host-gh-token")
 		t.Setenv("CLAUDE_CODE_CLI_PATH", "/host/should-not-use")
 
-		p, err := NewProvider(&Config{
+		p, err := New(WithConfig(Config{
 			Runtime: SpawnedStdio{
 				Env: []string{},
 			},
-		})
+		}))
 		if err != nil {
-			t.Fatalf("NewProvider: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 		defer func() { _ = p.Close() }()
 
@@ -2325,7 +2323,7 @@ func TestSpawnedStdioEnvIsolationAndNormalization(t *testing.T) {
 
 	t.Run("explicit Env adopts CLAUDE_CONFIG_DIR and respects ConfigDir precedence and custom entrypoint", func(t *testing.T) {
 		envCfgDir := filepath.Join(t.TempDir(), "from-env")
-		p1, err := NewProvider(&Config{
+		p1, err := New(WithConfig(Config{
 			Runtime: &SpawnedStdio{
 				Env: []string{
 					"CLAUDE_CONFIG_DIR=" + envCfgDir,
@@ -2333,9 +2331,9 @@ func TestSpawnedStdioEnvIsolationAndNormalization(t *testing.T) {
 					"CLAUDE_CODE_CLI_PATH=/from/child/env/claude",
 				},
 			},
-		})
+		}))
 		if err != nil {
-			t.Fatalf("NewProvider p1: %v", err)
+			t.Fatalf("New p1: %v", err)
 		}
 		if p1.proxy.configDir != envCfgDir || p1.proxy.ownsConfigDir {
 			t.Fatalf("expected adopted configDir=%q owns=false, got %q owns=%v", envCfgDir, p1.proxy.configDir, p1.proxy.ownsConfigDir)
@@ -2353,7 +2351,7 @@ func TestSpawnedStdioEnvIsolationAndNormalization(t *testing.T) {
 		}
 
 		explicitCfgDir := filepath.Join(t.TempDir(), "explicit")
-		p2, err := NewProvider(&Config{
+		p2, err := New(WithConfig(Config{
 			Runtime: SpawnedStdio{
 				ConfigDir: explicitCfgDir,
 				Env: []string{
@@ -2361,9 +2359,9 @@ func TestSpawnedStdioEnvIsolationAndNormalization(t *testing.T) {
 					"FOO=bar",
 				},
 			},
-		})
+		}))
 		if err != nil {
-			t.Fatalf("NewProvider p2: %v", err)
+			t.Fatalf("New p2: %v", err)
 		}
 		defer func() { _ = p2.Close() }()
 
@@ -2384,9 +2382,9 @@ func TestSpawnedStdioEnvIsolationAndNormalization(t *testing.T) {
 
 	t.Run("typed nil *SpawnedStdio defaults safely", func(t *testing.T) {
 		var nilRT *SpawnedStdio
-		p, err := NewProvider(&Config{Runtime: nilRT})
+		p, err := New(WithConfig(Config{Runtime: nilRT}))
 		if err != nil {
-			t.Fatalf("NewProvider: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 		defer func() { _ = p.Close() }()
 		if p.proxy.runtime.Path == "" {
@@ -2409,13 +2407,13 @@ func TestSpawnedStdioAuthSyncDecoupling(t *testing.T) {
 		t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
 		t.Setenv("ANTHROPIC_API_KEY", "")
 
-		p, err := NewProvider(&Config{
+		p, err := New(WithConfig(Config{
 			Runtime: SpawnedStdio{
 				Env: []string{"HOME=/sandbox"},
 			},
-		})
+		}))
 		if err != nil {
-			t.Fatalf("NewProvider: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 		defer func() { _ = p.Close() }()
 
@@ -2434,14 +2432,14 @@ func TestSpawnedStdioAuthSyncDecoupling(t *testing.T) {
 		t.Setenv("ANTHROPIC_API_KEY", "host-api-key")
 		t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "host-oauth-token")
 
-		p1, err := NewProvider(&Config{
+		p1, err := New(WithConfig(Config{
 			Runtime: SpawnedStdio{
 				SourceAuthDir: srcAuth,
 				Env:           []string{"HOME=/sandbox"},
 			},
-		})
+		}))
 		if err != nil {
-			t.Fatalf("NewProvider p1: %v", err)
+			t.Fatalf("New p1: %v", err)
 		}
 		defer func() { _ = p1.Close() }()
 
@@ -2453,14 +2451,14 @@ func TestSpawnedStdioAuthSyncDecoupling(t *testing.T) {
 		t.Setenv("ANTHROPIC_API_KEY", "")
 		t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
 
-		p2, err := NewProvider(&Config{
+		p2, err := New(WithConfig(Config{
 			Runtime: SpawnedStdio{
 				SourceAuthDir: srcAuth,
 				Env:           []string{"ANTHROPIC_API_KEY=child-key"},
 			},
-		})
+		}))
 		if err != nil {
-			t.Fatalf("NewProvider p2: %v", err)
+			t.Fatalf("New p2: %v", err)
 		}
 		defer func() { _ = p2.Close() }()
 
@@ -2483,7 +2481,7 @@ func TestProviderScrubbedEnvEndToEnd(t *testing.T) {
 	logFile := filepath.Join(tmp, "mock.log")
 	envDump := filepath.Join(tmp, "child.env")
 
-	p, err := NewDefaultProvider(
+	p, err := New(
 		WithRuntime(SpawnedStdio{
 			Path: exe,
 			Env: []string{
@@ -2494,13 +2492,11 @@ func TestProviderScrubbedEnvEndToEnd(t *testing.T) {
 				"ALLOWED_VAR=ok",
 			},
 		}),
-		WithProxy(ProxyOptions{
-			IdleTTL:         30 * time.Second,
-			ShutdownTimeout: time.Second,
-		}),
+		WithIdleTTL(30*time.Second),
+		WithShutdownTimeout(time.Second),
 	)
 	if err != nil {
-		t.Fatalf("NewDefaultProvider: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	defer func() { _ = p.Close() }()
 

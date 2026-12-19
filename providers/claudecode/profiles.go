@@ -13,7 +13,7 @@ import (
 // claudeCodeCatalog is used strictly to enrich models discovered dynamically
 // from the Claude Code CLI with Anthropic metadata (context/output limits,
 // pricing, modalities). Unadvertised catalog models are never exposed.
-var claudeCodeCatalog = loomanthropic.NewProvider(nil)
+var claudeCodeCatalog = loomanthropic.New(nil)
 
 var defaultEffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 

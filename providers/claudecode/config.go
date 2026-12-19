@@ -280,28 +280,55 @@ type Config struct {
 	Observability ObservabilityOptions
 }
 
-// Option customizes [Config] in [NewDefaultProvider].
+// Option customizes [Config] when constructing a [Provider] with [New].
 type Option func(*Config)
 
+// WithConfig replaces the whole provider configuration.
+func WithConfig(cfg Config) Option { return func(c *Config) { *c = cfg } }
+
 // WithRuntime sets the [Runtime] used to launch Claude Code CLI subprocesses.
-func WithRuntime(r Runtime) Option {
-	return func(c *Config) { c.Runtime = r }
+func WithRuntime(r Runtime) Option { return func(c *Config) { c.Runtime = r } }
+
+// WithPermissionMode sets the default `--permission-mode` passed to the CLI.
+func WithPermissionMode(mode string) Option {
+	return func(c *Config) { c.Session.PermissionMode = mode }
 }
 
-// WithSession sets default per-session Claude Code CLI options.
-func WithSession(opts SessionOptions) Option {
-	return func(c *Config) { c.Session = opts }
+// WithAllowedNativeTools lists built-in Claude Code tools to leave enabled by default.
+func WithAllowedNativeTools(tools ...string) Option {
+	return func(c *Config) { c.Session.AllowedNativeTools = slices.Clone(tools) }
 }
 
-// WithProxy sets in-process mini-proxy lifecycle and caching options.
-func WithProxy(opts ProxyOptions) Option {
-	return func(c *Config) { c.Proxy = opts }
+// WithSyncOnWrite enables optimistic sync-on-write checks by default.
+func WithSyncOnWrite(enabled bool) Option {
+	return func(c *Config) { c.Session.SyncOnWrite = enabled }
 }
 
-// WithObservability sets idle notification and tracing options.
-func WithObservability(opts ObservabilityOptions) Option {
-	return func(c *Config) { c.Observability = opts }
+// WithIdleTTL sets how long idle or parked CLI subprocesses stay warm.
+// A negative value disables TTL reaping.
+func WithIdleTTL(ttl time.Duration) Option { return func(c *Config) { c.Proxy.IdleTTL = ttl } }
+
+// WithShutdownTimeout sets how long graceful shutdown waits before SIGTERM.
+func WithShutdownTimeout(d time.Duration) Option {
+	return func(c *Config) { c.Proxy.ShutdownTimeout = d }
 }
+
+// WithMaxSnapshots bounds how many pre-turn snapshots are cached.
+func WithMaxSnapshots(n int) Option { return func(c *Config) { c.Proxy.MaxSnapshots = n } }
+
+// WithQuotaCacheTTL sets how long `/usage` quota snapshots are cached.
+// A negative value disables caching.
+func WithQuotaCacheTTL(ttl time.Duration) Option {
+	return func(c *Config) { c.Proxy.QuotaCacheTTL = ttl }
+}
+
+// WithIdleMessageHandler registers an initial idle notification listener.
+func WithIdleMessageHandler(fn llm.IdleMessageHandler) Option {
+	return func(c *Config) { c.Observability.OnIdleMessage = fn }
+}
+
+// WithTraceWriter sets the writer that receives raw CLI protocol lines.
+func WithTraceWriter(w io.Writer) Option { return func(c *Config) { c.Observability.TraceWriter = w } }
 
 func resolveSpawnedStdio(rt Runtime) SpawnedStdio {
 	switch v := rt.(type) {

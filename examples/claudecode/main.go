@@ -59,22 +59,18 @@ func main() {
 			"ANTHROPIC_SMALL_FAST_MODEL="+*modelName,
 		)
 	}
-	obs := loomclaudecode.ObservabilityOptions{
-		OnIdleMessage: func(msg message.Message) {
+	opts := []loomclaudecode.Option{
+		loomclaudecode.WithRuntime(rt),
+		loomclaudecode.WithSyncOnWrite(*syncOnWrite),
+		loomclaudecode.WithIdleMessageHandler(func(msg message.Message) {
 			fmt.Printf("\n[Idle (%s)] %s\n", msg.Role(), msg.GetContent().Text())
-		},
+		}),
 	}
 	if *debug {
-		obs.TraceWriter = os.Stderr
+		opts = append(opts, loomclaudecode.WithTraceWriter(os.Stderr))
 	}
 
-	provider, err := loomclaudecode.NewProvider(&loomclaudecode.Config{
-		Runtime: rt,
-		Session: loomclaudecode.SessionOptions{
-			SyncOnWrite: *syncOnWrite,
-		},
-		Observability: obs,
-	})
+	provider, err := loomclaudecode.New(opts...)
 	if err != nil {
 		log.Fatalf("failed to create claudecode provider: %v", err)
 	}

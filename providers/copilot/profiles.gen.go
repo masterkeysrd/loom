@@ -624,6 +624,56 @@ var staticProfiles = map[string]profile.Profile{
 			CacheWrite: 0,
 		},
 	},
+	"gemini-helium": {
+		ID:          "gemini-helium",
+		Name:        "Gemini Helium",
+		Description: "Google's fast, efficient Gemini model for high-volume workloads, parallel subagents and everyday coding, with five thinking levels and a 1M-token context window",
+		Family:      "gemini",
+		ReleaseDate: "2026-12-18",
+		LastUpdated: "2026-12-18",
+		Capabilities: profile.Capabilities{
+			Completion:  true,
+			Decision:    false,
+			Embedding:   false,
+			Attachment:  true,
+			Reasoning:   true,
+			ToolCall:    true,
+			Temperature: false,
+			ReasoningOptions: []profile.ReasoningOption{
+				{
+					Type: "effort",
+					Values: []string{
+						"minimal",
+						"low",
+						"medium",
+						"high",
+						"xhigh",
+					},
+				},
+			},
+		},
+		Limits: profile.Limits{
+			Context: 1048576,
+			Output:  65536,
+		},
+		Modalities: profile.Modalities{
+			Inputs: []profile.Modality{
+				profile.ModalityText,
+				profile.ModalityImage,
+				profile.ModalityPDF,
+			},
+			Outputs: []profile.Modality{
+				profile.ModalityText,
+			},
+		},
+		OpenWeights: false,
+		Pricing: profile.Pricing{
+			Input:      1.5,
+			Output:     7.5,
+			CacheRead:  0.075,
+			CacheWrite: 0,
+		},
+	},
 	"gpt-5.3-codex": {
 		ID:          "gpt-5.3-codex",
 		Name:        "GPT-5.3 Codex",
@@ -1455,53 +1505,6 @@ var staticProfiles = map[string]profile.Profile{
 			},
 		},
 	},
-	"kimi-k3": {
-		ID:          "kimi-k3",
-		Name:        "Kimi K3",
-		Description: "Multimodal Kimi model with 1M context and always-on thinking for long-horizon agent work",
-		Family:      "kimi",
-		ReleaseDate: "2026-07-16",
-		LastUpdated: "2026-07-16",
-		Capabilities: profile.Capabilities{
-			Completion:  true,
-			Decision:    false,
-			Embedding:   false,
-			Attachment:  true,
-			Reasoning:   true,
-			ToolCall:    true,
-			Temperature: false,
-			ReasoningOptions: []profile.ReasoningOption{
-				{
-					Type: "effort",
-					Values: []string{
-						"low",
-						"high",
-						"max",
-					},
-				},
-			},
-		},
-		Limits: profile.Limits{
-			Context: 1048576,
-			Output:  1048576,
-		},
-		Modalities: profile.Modalities{
-			Inputs: []profile.Modality{
-				profile.ModalityText,
-				profile.ModalityImage,
-			},
-			Outputs: []profile.Modality{
-				profile.ModalityText,
-			},
-		},
-		OpenWeights: true,
-		Pricing: profile.Pricing{
-			Input:      3,
-			Output:     15,
-			CacheRead:  0.3,
-			CacheWrite: 0,
-		},
-	},
 	"kimi-k3.1-pro": {
 		ID:          "kimi-k3.1-pro",
 		Name:        "Kimi K3.1 Pro",
@@ -1546,54 +1549,6 @@ var staticProfiles = map[string]profile.Profile{
 			Input:      2,
 			Output:     10,
 			CacheRead:  0.2,
-			CacheWrite: 0,
-		},
-	},
-	"mai-code-1.1-flash": {
-		ID:          "mai-code-1.1-flash",
-		Name:        "MAI-Code-1.1-Flash",
-		Description: "Microsoft coding model with native vision support, optimized for fast and efficient software development",
-		Family:      "mai-code-flash",
-		ReleaseDate: "2026-08-11",
-		LastUpdated: "2026-08-11",
-		Capabilities: profile.Capabilities{
-			Completion:  true,
-			Decision:    false,
-			Embedding:   false,
-			Attachment:  true,
-			Reasoning:   true,
-			ToolCall:    true,
-			Temperature: false,
-			ReasoningOptions: []profile.ReasoningOption{
-				{
-					Type: "effort",
-					Values: []string{
-						"low",
-						"medium",
-						"high",
-					},
-				},
-			},
-		},
-		Limits: profile.Limits{
-			Context: 256000,
-			Output:  128000,
-		},
-		Modalities: profile.Modalities{
-			Inputs: []profile.Modality{
-				profile.ModalityText,
-				profile.ModalityImage,
-				profile.ModalityPDF,
-			},
-			Outputs: []profile.Modality{
-				profile.ModalityText,
-			},
-		},
-		OpenWeights: false,
-		Pricing: profile.Pricing{
-			Input:      0.2,
-			Output:     1.2,
-			CacheRead:  0.02,
 			CacheWrite: 0,
 		},
 	},

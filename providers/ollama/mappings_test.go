@@ -207,6 +207,26 @@ func TestToAPITool_DeferredToolFailFast(t *testing.T) {
 	}
 }
 
+func TestToChatRequestKeepsInlineImagesInToolResults(t *testing.T) {
+	req, err := toChatRequest(&llm.Request{
+		Model: "qwen3-vl",
+		Messages: []message.Message{
+			&message.Tool{
+				ToolCallID: "1",
+				Name:       "screenshot",
+				Content:    message.Content{&message.TextBlock{Text: "captured"}, &message.ImageBlock{Data: []byte("png")}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(req.Messages) != 1 || req.Messages[0].Role != "tool" || req.Messages[0].Content != "captured" ||
+		len(req.Messages[0].Images) != 1 || string(req.Messages[0].Images[0]) != "png" {
+		t.Fatalf("messages = %+v", req.Messages)
+	}
+}
+
 func TestOllamaChatModalityAndCapabilityValidation(t *testing.T) {
 	t.Run("wire rejects audio video document empty-image url-image and non-user image", func(t *testing.T) {
 		badMsgs := []message.Message{
@@ -214,7 +234,8 @@ func TestOllamaChatModalityAndCapabilityValidation(t *testing.T) {
 			message.NewUser(&message.ImageBlock{URL: "https://example.com/a.png"}),
 			&message.System{Content: message.Content{&message.ImageBlock{Data: []byte("png")}}},
 			&message.Assistant{Content: message.Content{&message.ImageBlock{Data: []byte("png")}}},
-			&message.Tool{ToolCallID: "1", Name: "t", Content: message.Content{&message.ImageBlock{Data: []byte("png")}}},
+			&message.Tool{ToolCallID: "1", Name: "t", Content: message.Content{&message.ImageBlock{URL: "https://example.com/a.png"}}},
+			&message.Tool{ToolCallID: "1", Name: "t", Content: message.Content{&message.AudioBlock{Data: []byte("wav")}}},
 			message.NewUser(&message.AudioBlock{Data: []byte("wav")}),
 			message.NewUser(&message.VideoBlock{Data: []byte("mp4")}),
 			message.NewUser(&message.DocumentBlock{Data: []byte("pdf")}),

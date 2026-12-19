@@ -155,7 +155,7 @@ func toAPIMessageWithModel(model string, msg message.Message) (api.Message, erro
 			if v == nil || (len(v.Data) == 0 && strings.TrimSpace(v.URL) == "") {
 				return api.Message{}, profile.NewUnsupportedModalityError("ollama", model, profile.ModalityImage, "image block is empty: missing both data and url")
 			}
-			if msg.Role() != message.RoleUser {
+			if msg.Role() != message.RoleUser && msg.Role() != message.RoleTool {
 				return api.Message{}, profile.NewUnsupportedModalityError("ollama", model, profile.ModalityImage, fmt.Sprintf("ollama provider does not support image blocks in %s messages", msg.Role()))
 			}
 			if len(v.Data) == 0 {

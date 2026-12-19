@@ -38,6 +38,8 @@ provider, err := loomollama.New("http://gpu-box:11434", loomollama.WithHTTPClien
 
 `NewDefault` reads `OLLAMA_HOST` with the same rules as the Ollama CLI (scheme and port optional, for example `localhost` or `0.0.0.0:8080`) and falls back to `http://127.0.0.1:11434`.
 
+Chat requests accept inline image data (not URLs) in user messages and in tool results (`message.Tool`); whether a model uses an image in a tool result depends on its template. Audio, video and documents are rejected with `profile.ErrUnsupportedModality`.
+
 ## 3. Local Model Discovery & Overrides
 
 Unlike cloud providers, Ollama's available models depend on what you have installed locally. `loomollama.Provider` implements [`llm.ModelLister`](../llm/discovery.md#list-available-models) using `/api/tags` (`ListModels`) and `/api/show` (`GetModel`), and also supports custom profile overrides:

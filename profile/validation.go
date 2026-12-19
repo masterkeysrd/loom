@@ -141,6 +141,10 @@ func (p Profile) ValidateContentModalities(provider, model string, content messa
 			if b != nil && b.Text != "" && !p.SupportsInputModality(ModalityText) {
 				return NewUnsupportedModalityError(provider, model, ModalityText, "model profile does not list text input modality")
 			}
+		case *message.StructuredBlock:
+			if b != nil && len(b.Value) > 0 && !p.SupportsInputModality(ModalityText) {
+				return NewUnsupportedModalityError(provider, model, ModalityText, "model profile does not list text input modality (structured data is sent as text)")
+			}
 		case *message.ImageBlock:
 			if !p.SupportsInputModality(ModalityImage) {
 				return NewUnsupportedModalityError(provider, model, ModalityImage, "model profile does not list image input modality")

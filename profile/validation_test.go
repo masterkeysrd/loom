@@ -160,3 +160,26 @@ func TestOutputModalityHelpers(t *testing.T) {
 		}
 	})
 }
+
+func TestValidateContentModalitiesStructuredBlock(t *testing.T) {
+	structured, err := message.NewStructured(map[string]int{"a": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := message.Content{structured}
+
+	imageOnly := Profile{ID: "image-only", Modalities: Modalities{Inputs: []Modality{ModalityImage}}}
+	if err := imageOnly.ValidateContentModalities("testprov", "image-only", content); !errors.Is(err, ErrUnsupportedModality) {
+		t.Fatalf("expected ErrUnsupportedModality for structured data without text input, got: %v", err)
+	}
+
+	textual := Profile{ID: "text", Modalities: Modalities{Inputs: []Modality{ModalityText}}}
+	if err := textual.ValidateContentModalities("testprov", "text", content); err != nil {
+		t.Fatalf("structured data must be accepted by text models, got: %v", err)
+	}
+
+	var empty Profile
+	if err := empty.ValidateContentModalities("testprov", "custom", content); err != nil {
+		t.Fatalf("unprofiled models skip validation, got: %v", err)
+	}
+}

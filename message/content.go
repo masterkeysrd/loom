@@ -1,6 +1,7 @@
 package message
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -117,6 +118,8 @@ func (c *Content) UnmarshalJSON(data []byte) error {
 			block = &VideoBlock{}
 		case BlockKindDocument:
 			block = &DocumentBlock{}
+		case BlockKindStructured:
+			block = &StructuredBlock{}
 		case BlockKindServerToolCall:
 			block = &ServerToolCall{}
 		case BlockKindServerToolCallChunk:
@@ -163,6 +166,7 @@ const (
 	BlockKindAudio               BlockKind = "audio"
 	BlockKindVideo               BlockKind = "video"
 	BlockKindDocument            BlockKind = "document"
+	BlockKindStructured          BlockKind = "structured"
 	BlockKindServerToolCall      BlockKind = "server_tool_call"
 	BlockKindServerToolCallChunk BlockKind = "server_tool_call_chunk"
 	BlockKindServerToolResult    BlockKind = "server_tool_result"
@@ -262,6 +266,97 @@ func (b *DocumentBlock) Kind() BlockKind {
 }
 
 func (b *DocumentBlock) isBlock() {}
+
+// ExtraNameKey is the [Block] Extras key used to label a block, so that
+// instructions can refer to it by name.
+const ExtraNameKey = "name"
+
+// StructuredBlock carries structured data as a JSON value. Unlike a
+// [TextBlock] holding serialized JSON, providers with native structured input
+// can send it as an object or array, and the value stays inspectable.
+type StructuredBlock struct {
+	// Value is the JSON encoding of the data.
+	Value  json.RawMessage `json:"value"`
+	Extras map[string]any  `json:"extras,omitempty"`
+}
+
+// NewStructured marshals v and returns a block holding it. It fails if v cannot
+// be encoded as JSON, so invalid data is reported where it is built.
+func NewStructured(v any) (*StructuredBlock, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, fmt.Errorf("message: failed to marshal structured value: %w", err)
+	}
+	return &StructuredBlock{Value: bytes.TrimSpace(buf.Bytes())}, nil
+}
+
+// Kind returns [BlockKindStructured], identifying this block in serialised content.
+func (b *StructuredBlock) Kind() BlockKind {
+	return BlockKindStructured
+}
+
+func (b *StructuredBlock) isBlock() {}
+
+// Decode unmarshals the value into v.
+func (b *StructuredBlock) Decode(v any) error {
+	return json.Unmarshal(b.Value, v)
+}
+
+// String renders the value as indented JSON, for providers and prompts that
+// only accept text.
+func (b *StructuredBlock) String() string {
+	if len(b.Value) == 0 {
+		return "null"
+	}
+	var buf bytes.Buffer
+	if err := json.Indent(&buf, b.Value, "", "  "); err != nil {
+		return string(b.Value)
+	}
+	return buf.String()
+}
+
+// InputBlock is a [Block] that can be given to a model as evaluation input:
+// text, structured data, media or a document. Tool calls, thinking and other
+// output-only blocks do not implement it, so APIs that take an InputBlock reject them at
+// compile time.
+//
+// It is sealed: only this package implements it.
+type InputBlock interface {
+	Block
+	isInput()
+}
+
+// MediaContent is an [InputBlock] holding media: an [ImageBlock], [AudioBlock]
+// or [VideoBlock]. Documents are not media.
+//
+// It is sealed: only this package implements it.
+type MediaContent interface {
+	InputBlock
+	isMedia()
+}
+
+func (*TextBlock) isInput()       {}
+func (*StructuredBlock) isInput() {}
+
+func (*ImageBlock) isInput()    {}
+func (*AudioBlock) isInput()    {}
+func (*VideoBlock) isInput()    {}
+func (*DocumentBlock) isInput() {}
+
+func (*ImageBlock) isMedia() {}
+func (*AudioBlock) isMedia() {}
+func (*VideoBlock) isMedia() {}
+
+var (
+	_ InputBlock   = (*TextBlock)(nil)
+	_ InputBlock   = (*StructuredBlock)(nil)
+	_ InputBlock   = (*DocumentBlock)(nil)
+	_ MediaContent = (*ImageBlock)(nil)
+	_ MediaContent = (*AudioBlock)(nil)
+	_ MediaContent = (*VideoBlock)(nil)
+)
 
 // ThinkingBlock carries the model's internal chain-of-thought reasoning.
 // It is produced by models that support extended thinking and is surfaced as a

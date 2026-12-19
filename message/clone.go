@@ -72,6 +72,11 @@ func CloneBlock(block Block) Block {
 			FileID:   current.FileID,
 			Extras:   maps.Clone(current.Extras),
 		}
+	case *StructuredBlock:
+		return &StructuredBlock{
+			Value:  slices.Clone(current.Value),
+			Extras: maps.Clone(current.Extras),
+		}
 	case *DocumentBlock:
 		return &DocumentBlock{
 			Data:     slices.Clone(current.Data),

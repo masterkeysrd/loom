@@ -77,6 +77,8 @@ func formatMessagesWithPrefix(messages MessageList, rolePrefixes map[Role]string
 			switch b := block.(type) {
 			case *TextBlock:
 				sb.WriteString(b.Text)
+			case *StructuredBlock:
+				sb.WriteString(b.String())
 			case *ThinkingBlock:
 				sb.WriteString("[Thinking: ")
 				sb.WriteString(b.Thinking)
@@ -171,6 +173,8 @@ func formatContentAsXML(sb *strings.Builder, content Content) {
 		switch b := block.(type) {
 		case *TextBlock:
 			sb.WriteString(html.EscapeString(b.Text))
+		case *StructuredBlock:
+			sb.WriteString(html.EscapeString(b.String()))
 		case *ThinkingBlock:
 			fmt.Fprintf(sb, "<thinking>%s</thinking>", html.EscapeString(b.Thinking))
 		case *ImageBlock:

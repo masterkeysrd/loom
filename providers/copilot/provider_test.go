@@ -630,9 +630,9 @@ func newTestProvider(t *testing.T, scenario string, opts ...Option) (*Provider, 
 		),
 	}
 	baseOpts = append(baseOpts, opts...)
-	p, err := NewDefaultProvider(baseOpts...)
+	p, err := New(baseOpts...)
 	if err != nil {
-		t.Fatalf("NewDefaultProvider: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 	return p, logPath
@@ -1050,7 +1050,7 @@ func TestCopilotManualCompactAndIdleSyncOnWrite(t *testing.T) {
 		idleCh := make(chan message.Message, 8)
 		p, logPath := newTestProvider(t, "idle_compaction",
 			WithSyncOnWrite(true),
-			WithOnIdleMessage(func(msg message.Message) {
+			WithIdleMessageHandler(func(msg message.Message) {
 				idleCh <- msg
 			}),
 		)
@@ -1109,7 +1109,7 @@ func TestCopilotManualCompactAndIdleSyncOnWrite(t *testing.T) {
 		idleCh := make(chan message.Message, 4)
 		p, _ := newTestProvider(t, "idle_shutdown",
 			WithSyncOnWrite(true),
-			WithOnIdleMessage(func(msg message.Message) {
+			WithIdleMessageHandler(func(msg message.Message) {
 				idleCh <- msg
 			}),
 		)

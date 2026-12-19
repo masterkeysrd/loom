@@ -65,11 +65,11 @@ func main() {
 	if *debug {
 		opts = append(opts, loomcopilot.WithTraceWriter(os.Stderr))
 	}
-	opts = append(opts, loomcopilot.WithOnIdleMessage(func(msg message.Message) {
+	opts = append(opts, loomcopilot.WithIdleMessageHandler(func(msg message.Message) {
 		fmt.Printf("\n[Idle (%s)] %s\n", msg.Role(), msg.GetContent().Text())
 	}))
 
-	provider, err := loomcopilot.NewDefaultProvider(opts...)
+	provider, err := loomcopilot.New(opts...)
 	if err != nil {
 		log.Fatalf("failed to create copilot provider: %v", err)
 	}

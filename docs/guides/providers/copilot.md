@@ -30,7 +30,7 @@ import (
     loomcopilot "github.com/masterkeysrd/loom/providers/copilot"
 )
 
-provider, err := loomcopilot.NewDefaultProvider()
+provider, err := loomcopilot.New()
 if err != nil {
     // handle error
 }
@@ -69,7 +69,7 @@ Model profiles are populated dynamically via `provider.ListModels(ctx)` (`models
 ### Provider Options
 
 ```go
-provider, err := loomcopilot.NewDefaultProvider(
+provider, err := loomcopilot.New(
     loomcopilot.WithCLIPath("/opt/homebrew/bin/copilot"),
     loomcopilot.WithBaseDirectory("/path/to/copilot-home"),
     loomcopilot.WithWorkingDir("/path/to/repo"),
@@ -83,7 +83,7 @@ provider, err := loomcopilot.NewDefaultProvider(
 )
 ```
 
-Additional provider options include `WithGitHubOAuth(clientID, clientSecret)` for custom GitHub OAuth apps and `WithServiceTier(...)` to configure a default service tier preference (such as `flex`).
+Additional provider options include `WithGitHubOAuth(clientID, clientSecret)` for custom GitHub OAuth apps, `WithServiceTier(...)` to configure a default service tier preference (such as `flex`), `WithReasoningSummary(...)`, `WithSkipLargeOutputProcessing(...)`, `WithClientInfo(...)`, `WithBYOKModels(...)` and `WithBYOKProviders(...)`. `WithConfig(loomcopilot.Config{...})` sets the whole configuration at once. A request-level `Session` extension always overrides the provider defaults.
 
 ### Per-Request Extension (`copilot.Session`) & Compaction
 
@@ -92,7 +92,7 @@ model = model.WithExtension(loomcopilot.Session{
     WorkingDir:                "/path/to/workspace",
     NativeTools:               []string{"view", "grep"},
     ForceFresh:                false,
-    SkipLargeOutputProcessing: true, // keep large Loom tool results inline instead of spilling to disk
+    SkipLargeOutputProcessing: new(true), // keep large Loom tool results inline instead of spilling to disk
     MaxToolTurns:              new(uint32(4)),
     EnableHostHooks:           new(false),
     ServiceTier:               &copilot.ServiceTierOptions{Tier: "flex"},
@@ -117,9 +117,9 @@ Copilot reports references on the final `assistant.message`, even when its text 
 ### Idle Notifications (`llm.IdleMessageNotifier`) & Sync-on-Write (`*llm.OutOfSyncError`)
 
 ```go
-provider, err := loomcopilot.NewDefaultProvider(
+provider, err := loomcopilot.New(
     loomcopilot.WithSyncOnWrite(true),
-    loomcopilot.WithOnIdleMessage(func(msg message.Message) {
+    loomcopilot.WithIdleMessageHandler(func(msg message.Message) {
         // Offload blocking I/O (e.g. webhooks) to your own goroutine/channel.
     }),
 )
@@ -138,7 +138,7 @@ When Copilot reports `AssistantUsageData`, `chunk.Metrics.Credits` (`message.Cre
 ### BYOK / Local Endpoints (e.g. Ollama)
 
 ```go
-provider, err := loomcopilot.NewDefaultProvider(
+provider, err := loomcopilot.New(
     loomcopilot.WithBYOKProvider(&copilot.ProviderConfig{
         Type:    "openai",
         BaseURL: "http://localhost:11434/v1",

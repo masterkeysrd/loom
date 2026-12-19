@@ -33,21 +33,16 @@ type Provider struct {
 	overrides  sync.Map
 }
 
-// NewDefaultProvider creates a [Provider] configured with defaults and optional
-// functional [Option] overrides.
-func NewDefaultProvider(opts ...Option) (*Provider, error) {
+// New creates a [Provider] customized with functional [Option] values. With no
+// options, defaults are used.
+func New(opts ...Option) (*Provider, error) {
 	var cfg Config
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
 		}
 	}
-	return NewProvider(&cfg)
-}
-
-// NewProvider creates a [Provider] from cfg (or defaults if cfg is nil).
-func NewProvider(cfg *Config) (*Provider, error) {
-	norm := normalizeConfig(cfg)
+	norm := normalizeConfig(&cfg)
 	mgr, err := newSessionManager(norm)
 	if err != nil {
 		return nil, err

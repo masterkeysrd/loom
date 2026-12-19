@@ -334,6 +334,13 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 	if ext.LifecycleMode == "" {
 		ext.LifecycleMode = m.cfg.SessionLifecycleMode
 	}
+	if ext.ReasoningSummary == "" {
+		ext.ReasoningSummary = m.cfg.ReasoningSummary
+	}
+	if ext.SkipLargeOutputProcessing == nil && m.cfg.SkipLargeOutputProcessing != nil {
+		ext.SkipLargeOutputProcessing = new(*m.cfg.SkipLargeOutputProcessing)
+	}
+	skipLargeOutput := ext.SkipLargeOutputProcessing != nil && *ext.SkipLargeOutputProcessing
 	syncOnWrite := m.cfg.SyncOnWrite
 	if ext.SyncOnWrite != nil {
 		syncOnWrite = *ext.SyncOnWrite
@@ -361,7 +368,7 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 			}
 			if sess != nil {
 				if toolMsgs, ok := areAllToolResults(deltaMsgs); ok && sess.hasParkedCalls() {
-					preparedResults, err := prepareToolResults(req.Model, toolMsgs, ext.SkipLargeOutputProcessing)
+					preparedResults, err := prepareToolResults(req.Model, toolMsgs, skipLargeOutput)
 					if err != nil {
 						m.retireSession(sess)
 						return nil, err
@@ -378,7 +385,7 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 						compact:       idleCS,
 						sendFn: func() (compactState, error) {
 							sess.tracef("[tool.deliver] session=%s count=%d", sess.id, len(toolMsgs))
-							return idleCS, sess.sendToolResults(toolMsgs, preparedResults, ext.SkipLargeOutputProcessing)
+							return idleCS, sess.sendToolResults(toolMsgs, preparedResults, skipLargeOutput)
 						},
 					}, nil
 				}

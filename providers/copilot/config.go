@@ -142,7 +142,7 @@ type Session struct {
 
 	// SkipLargeOutputProcessing opts out of Copilot CLI spilling large Loom
 	// tool results to temporary files on disk for this request.
-	SkipLargeOutputProcessing bool
+	SkipLargeOutputProcessing *bool
 
 	// MaxToolTurns overrides Config.MaxToolTurns for this session, bounding the
 	// default maximum logical model turns per request.
@@ -310,13 +310,25 @@ type Config struct {
 	// (`run_program` tool) on newly created sessions.
 	ProgrammaticToolCalling *copilot.ProgrammaticToolCallingConfig
 
+	// ReasoningSummary sets the default reasoning summary mode. A request-level
+	// [Session.ReasoningSummary] overrides it.
+	ReasoningSummary copilot.ReasoningSummary
+
+	// SkipLargeOutputProcessing sets the default for opting out of Copilot CLI
+	// spilling large Loom tool results to temporary files. A request-level
+	// [Session.SkipLargeOutputProcessing] overrides it.
+	SkipLargeOutputProcessing *bool
+
 	// SessionLifecycleMode controls when local session end hooks run on newly
 	// created sessions (empty inherits the SDK host default).
 	SessionLifecycleMode copilot.SessionLifecycleMode
 }
 
-// Option customizes [Config] in [NewDefaultProvider].
+// Option customizes [Config] when constructing a [Provider] with [New].
 type Option func(*Config)
+
+// WithConfig replaces the whole provider configuration.
+func WithConfig(cfg Config) Option { return func(c *Config) { *c = cfg } }
 
 func sameCitationSetting(a, b *bool) bool {
 	if a == nil || b == nil {
@@ -435,8 +447,8 @@ func WithSyncOnWrite(enabled bool) Option {
 	return func(c *Config) { c.SyncOnWrite = enabled }
 }
 
-// WithOnIdleMessage registers a handler for idle [message.Message] notifications.
-func WithOnIdleMessage(fn llm.IdleMessageHandler) Option {
+// WithIdleMessageHandler registers a handler for idle [message.Message] notifications.
+func WithIdleMessageHandler(fn llm.IdleMessageHandler) Option {
 	return func(c *Config) { c.OnIdleMessage = fn }
 }
 
@@ -482,6 +494,39 @@ func WithProgrammaticToolCalling(enabled bool) Option {
 	}
 }
 
+// WithClientInfo declares editor/integration attribution on connect.
+func WithClientInfo(info *copilot.ClientInfo) Option {
+	return func(c *Config) {
+		if info == nil {
+			c.ClientInfo = nil
+			return
+		}
+		cp := *info
+		c.ClientInfo = &cp
+	}
+}
+
+// WithBYOKModels registers named model definitions alongside BYOK providers.
+func WithBYOKModels(models ...copilot.ProviderModelConfig) Option {
+	return func(c *Config) { c.BYOKModels = append([]copilot.ProviderModelConfig(nil), models...) }
+}
+
+// WithBYOKProviders configures additive named BYOK provider definitions.
+func WithBYOKProviders(providers ...copilot.NamedProviderConfig) Option {
+	return func(c *Config) { c.BYOKProviders = append([]copilot.NamedProviderConfig(nil), providers...) }
+}
+
+// WithReasoningSummary sets the default reasoning summary mode.
+func WithReasoningSummary(mode copilot.ReasoningSummary) Option {
+	return func(c *Config) { c.ReasoningSummary = mode }
+}
+
+// WithSkipLargeOutputProcessing sets whether Copilot CLI skips spilling large
+// Loom tool results to temporary files by default.
+func WithSkipLargeOutputProcessing(skip bool) Option {
+	return func(c *Config) { c.SkipLargeOutputProcessing = new(skip) }
+}
+
 // WithSessionLifecycleMode controls when local session end hooks run.
 func WithSessionLifecycleMode(mode copilot.SessionLifecycleMode) Option {
 	return func(c *Config) { c.SessionLifecycleMode = mode }
@@ -502,6 +547,13 @@ func normalizeConfig(cfg *Config) Config {
 		}
 		if cfg.MaxToolTurns != nil {
 			out.MaxToolTurns = new(*cfg.MaxToolTurns)
+		}
+		if cfg.SkipLargeOutputProcessing != nil {
+			out.SkipLargeOutputProcessing = new(*cfg.SkipLargeOutputProcessing)
+		}
+		if cfg.ClientInfo != nil {
+			cp := *cfg.ClientInfo
+			out.ClientInfo = &cp
 		}
 		if cfg.EnableHostHooks != nil {
 			out.EnableHostHooks = new(*cfg.EnableHostHooks)

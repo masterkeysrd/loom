@@ -65,4 +65,9 @@ Check whether the model:
 * In `providers/antigravity`, continue rejecting Claude assistant image/audio blocks with `profile.ErrUnsupportedModality`.
 * Update live model profile inference (`providers/genai/models.go`, `providers/antigravity/provider.go`) whenever adding new output-modality model families (e.g., `-image`, `-tts`, `lyria-*`).
 
+### TypeSafe Provider Rules
+
+* Whenever a new TypeSafe model is released, check the official models page (https://docs.typesafe.ai/models) and update the profile overrides in `providers/typesafe/` if the generated profiles (`profiles.gen.go`, from models.dev) are missing or differ from it (modalities, limits, capabilities such as Box support, new model constants).
+* Re-check `MissingProfiles` after the update, then run `go test ./providers/typesafe/`.
+
 ---

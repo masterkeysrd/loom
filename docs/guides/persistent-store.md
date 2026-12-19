@@ -117,7 +117,7 @@ import (
     "github.com/masterkeysrd/loom/store/memorydb"
 )
 
-provider, _ := loomopenai.NewDefaultProvider()
+provider, _ := loomopenai.NewDefault()
 embedModel, _ := embedding.NewModel(provider, "text-embedding-3-small", nil)
 
 // Initialize the store with semantic search

@@ -23,7 +23,7 @@ import (
 )
 
 func main() {
-    provider, err := loomopenai.NewDefaultProvider()
+    provider, err := loomopenai.NewDefault()
     if err != nil {
         log.Fatal(err)
     }

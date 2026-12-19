@@ -29,11 +29,11 @@ Loom ships with support for major LLM providers. Each can be configured with def
 import "github.com/masterkeysrd/loom/providers/openai"
 
 // Use defaults (reads OPENAI_API_KEY)
-p, _ := loomopenai.NewDefaultProvider()
+p, _ := loomopenai.NewDefault()
 
 // Or provide a custom client
 client := openai.NewClient(option.WithAPIKey("custom-key"))
-p := loomopenai.NewProvider(client)
+p := loomopenai.New(client)
 ```
 
 ### Anthropic
@@ -43,7 +43,7 @@ p := loomopenai.NewProvider(client)
 ```go
 import "github.com/masterkeysrd/loom/providers/anthropic"
 
-p, _ := loomanthropic.NewDefaultProvider()
+p, _ := loomanthropic.NewDefault()
 ```
 
 ### Google Gemini
@@ -53,7 +53,7 @@ p, _ := loomanthropic.NewDefaultProvider()
 ```go
 import "github.com/masterkeysrd/loom/providers/genai"
 
-p, _ := loomgenai.NewDefaultProvider(ctx)
+p, _ := loomgenai.NewDefault(ctx)
 ```
 
 ### Google Antigravity (Cloud Code)
@@ -69,9 +69,7 @@ import (
 
 // Environment variable token source or persistent OAuth2 loopback login
 tokenSource := auth.EnvTokenSource("ANTIGRAVITY_TOKEN", "GOOGLE_ACCESS_TOKEN")
-p, _ := loomantigravity.NewProvider(&loomantigravity.Config{
-    TokenSource: tokenSource,
-})
+p, _ := loomantigravity.New(tokenSource)
 ```
 
 ### Ollama (Local)
@@ -81,7 +79,7 @@ p, _ := loomantigravity.NewProvider(&loomantigravity.Config{
 ```go
 import "github.com/masterkeysrd/loom/providers/ollama"
 
-p, _ := loomollama.NewDefaultProvider()
+p, _ := loomollama.NewDefault()
 ```
 
 ### Claude Code
@@ -92,7 +90,7 @@ p, _ := loomollama.NewDefaultProvider()
 ```go
 import loomclaudecode "github.com/masterkeysrd/loom/providers/claudecode"
 
-p, _ := loomclaudecode.NewDefaultProvider()
+p, _ := loomclaudecode.New()
 defer p.Close()
 ```
 
@@ -104,7 +102,7 @@ defer p.Close()
 ```go
 import loomcopilot "github.com/masterkeysrd/loom/providers/copilot"
 
-p, _ := loomcopilot.NewDefaultProvider()
+p, _ := loomcopilot.New()
 defer p.Close()
 ```
 

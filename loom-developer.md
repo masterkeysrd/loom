@@ -159,7 +159,7 @@ The `Registry` provides a decoupled way to instantiate providers.
 ```go
 registry := llm.NewRegistry()
 registry.Register("openai", func() (llm.Provider, error) {
-    return loomopenai.NewDefaultProvider()
+    return loomopenai.NewDefault()
 })
 provider, _ := registry.Get("openai")
 ```

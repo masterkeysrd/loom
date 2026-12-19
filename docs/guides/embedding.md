@@ -30,7 +30,7 @@ import (
 )
 
 // Uses OPENAI_API_KEY from environment
-provider, err := loomopenai.NewDefaultProvider()
+provider, err := loomopenai.NewDefault()
 if err != nil {
     log.Fatal(err)
 }
@@ -49,7 +49,7 @@ import (
 )
 
 // Uses GOOGLE_API_KEY from environment
-provider, err := loomgenai.NewDefaultProvider(context.Background())
+provider, err := loomgenai.NewDefault(context.Background())
 if err != nil {
     log.Fatal(err)
 }
@@ -67,7 +67,7 @@ import (
 )
 
 // Connects to http://127.0.0.1:11434 by default
-provider, err := loomollama.NewDefaultProvider()
+provider, err := loomollama.NewDefault()
 if err != nil {
     log.Fatal(err)
 }

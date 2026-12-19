@@ -52,7 +52,7 @@ import (
     "github.com/masterkeysrd/loom/vectorstore/memory"
 )
 
-provider, _ := loomopenai.NewDefaultProvider()
+provider, _ := loomopenai.NewDefault()
 embedModel, _ := embedding.NewModel(provider, "text-embedding-3-small", nil)
 
 vs := memory.New(embedModel)

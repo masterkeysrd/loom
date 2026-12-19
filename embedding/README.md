@@ -32,7 +32,7 @@ import (
     loomopenai "github.com/masterkeysrd/loom/providers/openai"
 )
 
-provider, err := loomopenai.NewDefaultProvider()
+provider, err := loomopenai.NewDefault()
 if err != nil {
     log.Fatal(err)
 }
@@ -52,7 +52,7 @@ import (
     loomgenai "github.com/masterkeysrd/loom/providers/genai"
 )
 
-provider, err := loomgenai.NewDefaultProvider(context.Background())
+provider, err := loomgenai.NewDefault(context.Background())
 if err != nil {
     log.Fatal(err)
 }
@@ -72,7 +72,7 @@ import (
     loomollama "github.com/masterkeysrd/loom/providers/ollama"
 )
 
-provider, err := loomollama.NewDefaultProvider()
+provider, err := loomollama.NewDefault()
 if err != nil {
     log.Fatal(err)
 }

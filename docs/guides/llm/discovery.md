@@ -35,7 +35,7 @@ The `Registry` is useful for decoupling your application from specific provider 
 ```go
 registry := llm.NewRegistry()
 registry.Register("openai", func() (llm.Provider, error) {
-    return loomopenai.NewDefaultProvider()
+    return loomopenai.NewDefault()
 })
 provider, err := registry.Get("openai")
 if err != nil {

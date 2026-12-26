@@ -257,8 +257,8 @@ var staticProfiles = map[string]profile.Profile{
 		Description: "Speech generation model for controllable voice, narration, and audio delivery",
 		Family:      "gemini-tts-flash",
 		Knowledge:   "2025-01",
-		ReleaseDate: "2025-05-01",
-		LastUpdated: "2025-05-01",
+		ReleaseDate: "2025-05-20",
+		LastUpdated: "2025-05-20",
 		Capabilities: profile.Capabilities{
 			Completion:  false,
 			Decision:    false,
@@ -330,9 +330,9 @@ var staticProfiles = map[string]profile.Profile{
 		},
 		OpenWeights: false,
 		Pricing: profile.Pricing{
-			Input:      0.75,
-			Output:     3.75,
-			CacheRead:  0.075,
+			Input:      1.5,
+			Output:     7.5,
+			CacheRead:  0.15,
 			CacheWrite: 0,
 		},
 	},
@@ -342,8 +342,8 @@ var staticProfiles = map[string]profile.Profile{
 		Description: "Speech generation model for controllable voice, narration, and audio delivery",
 		Family:      "gemini-tts-pro",
 		Knowledge:   "2025-01",
-		ReleaseDate: "2025-05-01",
-		LastUpdated: "2025-05-01",
+		ReleaseDate: "2025-05-20",
+		LastUpdated: "2025-05-20",
 		Capabilities: profile.Capabilities{
 			Completion:  false,
 			Decision:    false,
@@ -589,7 +589,7 @@ var staticProfiles = map[string]profile.Profile{
 			Embedding:   false,
 			Attachment:  true,
 			Reasoning:   true,
-			ToolCall:    true,
+			ToolCall:    false,
 			Temperature: true,
 			ReasoningOptions: []profile.ReasoningOption{
 				{
@@ -690,7 +690,7 @@ var staticProfiles = map[string]profile.Profile{
 			Decision:    false,
 			Embedding:   false,
 			Attachment:  false,
-			Reasoning:   true,
+			Reasoning:   false,
 			ToolCall:    false,
 			Temperature: true,
 		},
@@ -883,7 +883,7 @@ var staticProfiles = map[string]profile.Profile{
 		OpenWeights: false,
 		Pricing: profile.Pricing{
 			Input:      1.5,
-			Output:     9,
+			Output:     7.5,
 			CacheRead:  0.15,
 			CacheWrite: 0,
 		},
@@ -1024,9 +1024,9 @@ var staticProfiles = map[string]profile.Profile{
 		},
 		OpenWeights: false,
 		Pricing: profile.Pricing{
-			Input:      0.75,
-			Output:     3.75,
-			CacheRead:  0.075,
+			Input:      1.5,
+			Output:     7.5,
+			CacheRead:  0.15,
 			CacheWrite: 0,
 		},
 	},
@@ -1075,9 +1075,9 @@ var staticProfiles = map[string]profile.Profile{
 		},
 		OpenWeights: false,
 		Pricing: profile.Pricing{
-			Input:      0.75,
-			Output:     3.75,
-			CacheRead:  0.075,
+			Input:      1.5,
+			Output:     7.5,
+			CacheRead:  0.15,
 			CacheWrite: 0,
 		},
 	},
@@ -1086,6 +1086,7 @@ var staticProfiles = map[string]profile.Profile{
 		Name:        "Gemini 3.8 Flash",
 		Description: "Google's most intelligent Flash model, engineered for long-horizon software engineering, autonomous agents, and complex enterprise workflows",
 		Family:      "gemini-flash",
+		Knowledge:   "2026-03",
 		ReleaseDate: "2026-09-02",
 		LastUpdated: "2026-09-02",
 		Capabilities: profile.Capabilities{
@@ -1125,9 +1126,9 @@ var staticProfiles = map[string]profile.Profile{
 		},
 		OpenWeights: false,
 		Pricing: profile.Pricing{
-			Input:      0.75,
-			Output:     3.75,
-			CacheRead:  0.075,
+			Input:      1.5,
+			Output:     7.5,
+			CacheRead:  0.15,
 			CacheWrite: 0,
 		},
 	},
@@ -1160,7 +1161,7 @@ var staticProfiles = map[string]profile.Profile{
 		},
 		Limits: profile.Limits{
 			Context: 1048576,
-			Output:  32768,
+			Output:  65536,
 		},
 		Modalities: profile.Modalities{
 			Inputs: []profile.Modality{
@@ -1211,7 +1212,7 @@ var staticProfiles = map[string]profile.Profile{
 		},
 		Limits: profile.Limits{
 			Context: 1048576,
-			Output:  32768,
+			Output:  65536,
 		},
 		Modalities: profile.Modalities{
 			Inputs: []profile.Modality{
@@ -1420,6 +1421,7 @@ var staticProfiles = map[string]profile.Profile{
 		Name:        "Gemini Flash Latest",
 		Description: "Google's most intelligent Flash model, engineered for long-horizon software engineering, autonomous agents, and complex enterprise workflows",
 		Family:      "gemini-flash",
+		Knowledge:   "2026-03",
 		ReleaseDate: "2026-09-02",
 		LastUpdated: "2026-09-02",
 		Capabilities: profile.Capabilities{
@@ -1459,9 +1461,9 @@ var staticProfiles = map[string]profile.Profile{
 		},
 		OpenWeights: false,
 		Pricing: profile.Pricing{
-			Input:      0.75,
-			Output:     3.75,
-			CacheRead:  0.075,
+			Input:      1.5,
+			Output:     7.5,
+			CacheRead:  0.15,
 			CacheWrite: 0,
 		},
 	},
@@ -1522,6 +1524,7 @@ var staticProfiles = map[string]profile.Profile{
 		Name:        "Gemini Helium",
 		Description: "Google's fast, efficient Gemini model for high-volume workloads, parallel subagents and everyday coding, with five thinking levels and a 1M-token context window",
 		Family:      "gemini",
+		Knowledge:   "2026-03",
 		ReleaseDate: "2026-12-18",
 		LastUpdated: "2026-12-18",
 		Capabilities: profile.Capabilities{
@@ -1635,6 +1638,7 @@ var staticProfiles = map[string]profile.Profile{
 		Name:        "Gemma 4 26B A4B IT",
 		Description: "Open Gemma instruction model for efficient chat and self-hosted deployments",
 		Family:      "gemma",
+		Knowledge:   "2025-01",
 		ReleaseDate: "2026-04-02",
 		LastUpdated: "2026-04-02",
 		Capabilities: profile.Capabilities{
@@ -1677,6 +1681,7 @@ var staticProfiles = map[string]profile.Profile{
 		Name:        "Gemma 4 31B IT",
 		Description: "Largest Gemma 4 instruction model for open, self-hosted chat and reasoning",
 		Family:      "gemma",
+		Knowledge:   "2025-01",
 		ReleaseDate: "2026-04-02",
 		LastUpdated: "2026-04-02",
 		Capabilities: profile.Capabilities{

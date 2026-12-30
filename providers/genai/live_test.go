@@ -22,9 +22,9 @@ import (
 	"github.com/masterkeysrd/loom/profile"
 	"github.com/masterkeysrd/loom/stream"
 	"github.com/masterkeysrd/loom/tool"
+	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
-	"go.opentelemetry.io/otel"
 	"google.golang.org/genai"
 )
 
@@ -759,6 +759,44 @@ func TestLiveTransport_ServerErrorPropagation(t *testing.T) {
 	}
 	if gotErr == nil || !strings.Contains(gotErr.Error(), "bad live frame") {
 		t.Fatalf("expected server error containing 'bad live frame', got %v", gotErr)
+	}
+}
+
+func TestLiveTransport_HandshakeErrorPreservesAPIError(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":{"code":403,"message":"invalid live key","status":"PERMISSION_DENIED"}}`))
+	}))
+	t.Cleanup(ts.Close)
+
+	p, err := New(context.Background(), &genai.ClientConfig{
+		Backend:    genai.BackendGeminiAPI,
+		APIKey:     "test-api-key",
+		HTTPClient: ts.Client(),
+		HTTPOptions: genai.HTTPOptions{
+			BaseURL: strings.Replace(ts.URL, "http", "ws", 1),
+		},
+	})
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+
+	_, err = p.ConnectLive(context.Background(), &live.ConnectRequest{
+		Model: "gemini-3.1-flash-live-preview",
+	})
+	if err == nil {
+		t.Fatal("expected handshake error, got nil")
+	}
+	if !errors.Is(err, websocket.ErrBadHandshake) {
+		t.Fatalf("expected error matching websocket.ErrBadHandshake, got %v", err)
+	}
+	var apiErr genai.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("expected error matching genai.APIError via errors.As, got %T (%v)", err, err)
+	}
+	if apiErr.Code != http.StatusForbidden {
+		t.Fatalf("expected APIError.Code=%d, got %d (%+v)", http.StatusForbidden, apiErr.Code, apiErr)
 	}
 }
 

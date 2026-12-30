@@ -27,8 +27,10 @@ const (
 // VideoMetadata configures how Gemini reads a video input.
 type VideoMetadata struct {
 	// Processing selects how the model processes the video: [genai.MediaProcessingStatic]
-	// extracts frames at a fixed rate, while [genai.MediaProcessingAgentic] lets the
-	// model navigate the video on demand. When empty, the model default applies.
+	// extracts frames at a fixed rate, [genai.MediaProcessingAgentic] lets the
+	// model navigate the video on demand, and [genai.MediaProcessingAuto] lets the
+	// server choose automatically based on video duration. When empty, the model
+	// default applies.
 	Processing genai.MediaProcessing
 	// StartOffset skips video before this offset from the start.
 	StartOffset time.Duration

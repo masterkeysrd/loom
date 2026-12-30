@@ -186,6 +186,23 @@ func TestVideoBlockToPartProcessingAndLayers(t *testing.T) {
 		}
 	})
 
+	t.Run("auto processing", func(t *testing.T) {
+		part, err := videoBlockToPart(&message.VideoBlock{
+			Data:     []byte("vid"),
+			MIMEType: "video/mp4",
+			Extras:   map[string]any{VideoMetadataKey: VideoMetadata{Processing: genai.MediaProcessingAuto}},
+		})
+		if err != nil {
+			t.Fatalf("videoBlockToPart: %v", err)
+		}
+		if part.MediaProcessing != genai.MediaProcessingAuto {
+			t.Errorf("expected auto processing, got %q", part.MediaProcessing)
+		}
+		if part.VideoMetadata != nil {
+			t.Errorf("expected no video metadata, got %+v", part.VideoMetadata)
+		}
+	})
+
 	t.Run("content layers are copied", func(t *testing.T) {
 		layers := []genai.VideoMetadataContentLayer{
 			genai.VideoMetadataContentLayerFrames,

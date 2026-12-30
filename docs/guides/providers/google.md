@@ -417,7 +417,7 @@ fmt.Printf("is_cancellation probability: %.2f\n", ans.Probability)
 
 ## 7. Live Bidirectional Sessions (`live`)
 
-`loomgenai.Provider` implements the [`live.Provider`](../live.md) interface over Gemini's WebSocket Live API (`client.Live.Connect`) for full-duplex audio, image/video, text, and tool-calling sessions with models such as `gemini-3.1-flash-live-preview`. Use `loomgenai.LiveOptions` to configure Gemini-specific options like session resumption (`ResumptionHandle`), affective dialog (`EnableAffectiveDialog`), proactive audio (`ProactiveAudio`), context window compression (`ContextWindowCompression`), thinking, media resolution, language code, and sampling parameters:
+`loomgenai.Provider` implements the [`live.Provider`](../live.md) interface over Gemini's WebSocket Live API (`client.Live.Connect`) for full-duplex audio, image/video, text, and tool-calling sessions with models such as `gemini-3.1-flash-live-preview`. Use `loomgenai.LiveOptions` to configure Gemini-specific options like session resumption (`ResumptionHandle`), affective dialog (`EnableAffectiveDialog`), proactive audio (`ProactiveAudio`), context window compression (`ContextWindowCompression`), multi-speaker voices (`MultiSpeaker`), thinking, media resolution, language code, and sampling parameters:
 
 ```go
 import (

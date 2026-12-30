@@ -46,6 +46,7 @@ type LiveOptions struct {
 	TopK                     *float32
 	MaxOutputTokens          int32
 	LanguageCode             string
+	MultiSpeaker             []SpeakerVoice
 	ExplicitVADSignal        *bool
 }
 
@@ -164,11 +165,29 @@ func buildLiveConnectConfig(req *live.ConnectRequest, opts LiveOptions) (*genai.
 		cfg.Tools = []*genai.Tool{gt}
 	}
 
-	if req.Config.Voice != "" || opts.LanguageCode != "" {
+	if req.Config.Voice != "" && len(opts.MultiSpeaker) > 0 {
+		return nil, fmt.Errorf("genai: live Voice and MultiSpeaker cannot both be set")
+	}
+	if req.Config.Voice != "" || len(opts.MultiSpeaker) > 0 || opts.LanguageCode != "" {
 		speechCfg := &genai.SpeechConfig{
 			LanguageCode: opts.LanguageCode,
 		}
-		if req.Config.Voice != "" {
+		if len(opts.MultiSpeaker) > 0 {
+			speakerCfgs := make([]*genai.SpeakerVoiceConfig, 0, len(opts.MultiSpeaker))
+			for _, sv := range opts.MultiSpeaker {
+				speakerCfgs = append(speakerCfgs, &genai.SpeakerVoiceConfig{
+					Speaker: sv.Speaker,
+					VoiceConfig: &genai.VoiceConfig{
+						PrebuiltVoiceConfig: &genai.PrebuiltVoiceConfig{
+							VoiceName: sv.Voice,
+						},
+					},
+				})
+			}
+			speechCfg.MultiSpeakerVoiceConfig = &genai.MultiSpeakerVoiceConfig{
+				SpeakerVoiceConfigs: speakerCfgs,
+			}
+		} else if req.Config.Voice != "" {
 			speechCfg.VoiceConfig = &genai.VoiceConfig{
 				PrebuiltVoiceConfig: &genai.PrebuiltVoiceConfig{
 					VoiceName: req.Config.Voice,

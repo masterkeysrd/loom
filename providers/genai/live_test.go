@@ -800,6 +800,78 @@ func TestLiveTransport_HandshakeErrorPreservesAPIError(t *testing.T) {
 	}
 }
 
+func TestLiveTransport_MultiSpeakerVoiceConfig(t *testing.T) {
+	t.Run("serializes multiSpeakerVoiceConfig in setup frame", func(t *testing.T) {
+		var setupFrame map[string]any
+		done := make(chan struct{})
+		_, p := newLiveTestServer(t, func(t *testing.T, conn *websocket.Conn) {
+			defer close(done)
+			setupFrame = readJSONFrame(t, conn)
+			writeJSONFrame(t, conn, `{"setupComplete":{}}`)
+		})
+
+		tr, err := p.ConnectLive(context.Background(), &live.ConnectRequest{
+			Model: "gemini-3.1-flash-live-preview",
+			Config: live.SessionConfig{
+				Modalities: []profile.Modality{profile.ModalityAudio},
+			},
+			Extensions: map[string]live.Extension{
+				LiveExtensionID: LiveOptions{
+					LanguageCode: "en-US",
+					MultiSpeaker: []SpeakerVoice{
+						{Speaker: "Joe", Voice: "Puck"},
+						{Speaker: "Jane", Voice: "Zephyr"},
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("ConnectLive failed: %v", err)
+		}
+		defer func() { _ = tr.Close() }()
+		<-done
+
+		setup, _ := setupFrame["setup"].(map[string]any)
+		genCfg, _ := setup["generationConfig"].(map[string]any)
+		speechCfg, _ := genCfg["speechConfig"].(map[string]any)
+		if speechCfg["languageCode"] != "en-US" {
+			t.Fatalf("languageCode = %v, want en-US", speechCfg["languageCode"])
+		}
+		if speechCfg["voiceConfig"] != nil {
+			t.Fatalf("expected voiceConfig omitted when MultiSpeaker is set, got %v", speechCfg["voiceConfig"])
+		}
+		multi, _ := speechCfg["multiSpeakerVoiceConfig"].(map[string]any)
+		speakers, _ := multi["speakerVoiceConfigs"].([]any)
+		if len(speakers) != 2 {
+			t.Fatalf("expected 2 speakerVoiceConfigs, got %#v", speechCfg)
+		}
+		first, _ := speakers[0].(map[string]any)
+		firstVoice, _ := first["voiceConfig"].(map[string]any)
+		firstPrebuilt, _ := firstVoice["prebuiltVoiceConfig"].(map[string]any)
+		if first["speaker"] != "Joe" || firstPrebuilt["voiceName"] != "Puck" {
+			t.Fatalf("unexpected first speaker config: %#v", first)
+		}
+	})
+
+	t.Run("rejects Voice and MultiSpeaker together", func(t *testing.T) {
+		_, p := newLiveTestServer(t, func(t *testing.T, conn *websocket.Conn) {})
+		_, err := p.ConnectLive(context.Background(), &live.ConnectRequest{
+			Model: "gemini-3.1-flash-live-preview",
+			Config: live.SessionConfig{
+				Voice: "Kore",
+			},
+			Extensions: map[string]live.Extension{
+				LiveExtensionID: LiveOptions{
+					MultiSpeaker: []SpeakerVoice{{Speaker: "Joe", Voice: "Puck"}},
+				},
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "Voice and MultiSpeaker") {
+			t.Fatalf("expected mutual-exclusivity error, got %v", err)
+		}
+	})
+}
+
 type recordingStreamWriter struct {
 	mu    sync.Mutex
 	items []recordedStreamItem

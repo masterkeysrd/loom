@@ -479,6 +479,9 @@ func cloneServiceTier(tier *copilot.ServiceTierOptions) *copilot.ServiceTierOpti
 		return nil
 	}
 	cp := *tier
+	if cp.FallbackTier != nil {
+		cp.FallbackTier = new(*cp.FallbackTier)
+	}
 	if cp.TimeoutSeconds != nil {
 		cp.TimeoutSeconds = new(*cp.TimeoutSeconds)
 	}

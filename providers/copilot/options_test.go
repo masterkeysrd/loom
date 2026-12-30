@@ -49,13 +49,34 @@ func TestWithConfigReplacesAll(t *testing.T) {
 
 func TestNormalizeConfigClonesNewFields(t *testing.T) {
 	skip := true
-	in := Config{SkipLargeOutputProcessing: &skip, ClientInfo: &copilot.ClientInfo{}}
+	timeout := int64(45)
+	fallback := copilot.ServiceTier("default")
+	in := Config{
+		SkipLargeOutputProcessing: &skip,
+		ClientInfo:                &copilot.ClientInfo{},
+		ServiceTier: &copilot.ServiceTierOptions{
+			Tier:           copilot.ServiceTier("flex"),
+			FallbackTier:   &fallback,
+			TimeoutSeconds: &timeout,
+		},
+	}
 	out := normalizeConfig(&in)
 	skip = false
+	timeout = 99
+	fallback = copilot.ServiceTier("flex")
 	if out.SkipLargeOutputProcessing == nil || !*out.SkipLargeOutputProcessing {
 		t.Fatal("SkipLargeOutputProcessing must be cloned")
 	}
 	if out.ClientInfo == in.ClientInfo {
 		t.Fatal("ClientInfo must be cloned")
+	}
+	if out.ServiceTier == nil || out.ServiceTier == in.ServiceTier {
+		t.Fatal("ServiceTier must be cloned")
+	}
+	if out.ServiceTier.FallbackTier == nil || *out.ServiceTier.FallbackTier != copilot.ServiceTier("default") {
+		t.Fatalf("ServiceTier.FallbackTier must be cloned, got %v", out.ServiceTier.FallbackTier)
+	}
+	if out.ServiceTier.TimeoutSeconds == nil || *out.ServiceTier.TimeoutSeconds != 45 {
+		t.Fatalf("ServiceTier.TimeoutSeconds must be cloned, got %v", out.ServiceTier.TimeoutSeconds)
 	}
 }

@@ -702,6 +702,57 @@ var staticProfiles = map[string]profile.Profile{
 			CacheWrite: 5,
 		},
 	},
+	"claude-opus-5-6": {
+		ID:          "claude-opus-5-6",
+		Name:        "Claude Opus 5.6",
+		Description: "Claude model for long-running agentic coding and knowledge work",
+		Family:      "claude-opus",
+		Knowledge:   "2026-10",
+		ReleaseDate: "2026-12-21",
+		LastUpdated: "2026-12-21",
+		Capabilities: profile.Capabilities{
+			Completion:  true,
+			Decision:    false,
+			Embedding:   false,
+			Attachment:  true,
+			Reasoning:   true,
+			ToolCall:    true,
+			Temperature: false,
+			ReasoningOptions: []profile.ReasoningOption{
+				{
+					Type: "effort",
+					Values: []string{
+						"low",
+						"medium",
+						"high",
+						"xhigh",
+						"max",
+					},
+				},
+			},
+		},
+		Limits: profile.Limits{
+			Context: 1000000,
+			Output:  128000,
+		},
+		Modalities: profile.Modalities{
+			Inputs: []profile.Modality{
+				profile.ModalityText,
+				profile.ModalityImage,
+				profile.ModalityPDF,
+			},
+			Outputs: []profile.Modality{
+				profile.ModalityText,
+			},
+		},
+		OpenWeights: false,
+		Pricing: profile.Pricing{
+			Input:      4,
+			Output:     20,
+			CacheRead:  0.2,
+			CacheWrite: 5,
+		},
+	},
 	"claude-sonnet-4-6": {
 		ID:          "claude-sonnet-4-6",
 		Name:        "Claude Sonnet 4.6",
@@ -821,6 +872,57 @@ var staticProfiles = map[string]profile.Profile{
 		Knowledge:   "2026-06",
 		ReleaseDate: "2026-09-28",
 		LastUpdated: "2026-09-28",
+		Capabilities: profile.Capabilities{
+			Completion:  true,
+			Decision:    false,
+			Embedding:   false,
+			Attachment:  true,
+			Reasoning:   true,
+			ToolCall:    true,
+			Temperature: false,
+			ReasoningOptions: []profile.ReasoningOption{
+				{
+					Type: "effort",
+					Values: []string{
+						"low",
+						"medium",
+						"high",
+						"xhigh",
+						"max",
+					},
+				},
+			},
+		},
+		Limits: profile.Limits{
+			Context: 1000000,
+			Output:  128000,
+		},
+		Modalities: profile.Modalities{
+			Inputs: []profile.Modality{
+				profile.ModalityText,
+				profile.ModalityImage,
+				profile.ModalityPDF,
+			},
+			Outputs: []profile.Modality{
+				profile.ModalityText,
+			},
+		},
+		OpenWeights: false,
+		Pricing: profile.Pricing{
+			Input:      2,
+			Output:     10,
+			CacheRead:  0.1,
+			CacheWrite: 2.5,
+		},
+	},
+	"claude-sonnet-5-6": {
+		ID:          "claude-sonnet-5-6",
+		Name:        "Claude Sonnet 5.6",
+		Description: "Fast Claude model for well-scoped coding, agent, and enterprise workloads",
+		Family:      "claude-sonnet",
+		Knowledge:   "2026-10",
+		ReleaseDate: "2026-12-21",
+		LastUpdated: "2026-12-21",
 		Capabilities: profile.Capabilities{
 			Completion:  true,
 			Decision:    false,

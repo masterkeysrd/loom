@@ -132,7 +132,7 @@ msg := message.NewUser(
 
 #### Model Support
 - **Native Tool Search & Deferred Tools**: Claude 4.5+ and Claude 5 families (`claude-sonnet-4-6`, `claude-opus-4-6`, `claude-haiku-4-5`, `claude-opus-4-8`, `claude-sonnet-5`, `claude-fable-5`, etc.).
-- **Native Mid-Conversation Inline Tool Additions**: Claude 4.8 (`claude-opus-4-8`, `claude-opus-4.8`), Claude 5 (`claude-opus-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5`, `claude-mythos-5`).
+- **Native Mid-Conversation Inline Tool Additions**: Claude 4.8 (`claude-opus-4-8`, `claude-opus-4.8`), Claude 5 (`claude-opus-5`, `claude-sonnet-5-5`, `claude-sonnet-5-6`, `claude-haiku-5-5`, `claude-fable-5`, `claude-mythos-5`).
 - **Fallback for Older Models**: For Claude 3.5 Sonnet, Claude 4.6, or other earlier models, attach `llm.DeferredToolsMiddleware(nil)` and/or `llm.InlineToolsMiddleware(nil)` to your model. The middlewares handle client-side filtering, schema injection, and type coercion.
 
 ## 4. Model Catalog & Live Discovery

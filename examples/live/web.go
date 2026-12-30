@@ -158,11 +158,9 @@ func handleLiveWebSocket(
 	}
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		forwardLiveEvents(wsCtx, wsCancel, session, wc, outputRate)
-	}()
+	})
 
 	readBrowserMessages(wsCtx, ws, session, wc, inputRate)
 	wsCancel()

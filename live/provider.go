@@ -110,8 +110,8 @@ type TurnDetection struct {
 type SessionConfig struct {
 	Modalities    []profile.Modality `json:"modalities,omitempty"` // e.g. [ModalityAudio] or [ModalityText, ModalityAudio]
 	Voice         string             `json:"voice,omitempty"`      // e.g. "Kore", "Puck", "alloy", "marin"
-	InputFormat   AudioFormat        `json:"input_format,omitempty"`
-	OutputFormat  AudioFormat        `json:"output_format,omitempty"`
+	InputFormat   AudioFormat        `json:"input_format"`
+	OutputFormat  AudioFormat        `json:"output_format"`
 	TranscribeIn  bool               `json:"transcribe_in,omitempty"`
 	TranscribeOut bool               `json:"transcribe_out,omitempty"`
 	TurnDetection *TurnDetection     `json:"turn_detection,omitempty"`

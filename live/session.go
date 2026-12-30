@@ -552,9 +552,7 @@ func (s *Session) dispatchAutoTools(chunkEv *ChunkEvent, loopCtx context.Context
 	}
 	s.inFlightMu.Unlock()
 
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
+	s.wg.Go(func() {
 
 		slotResults := make([]*message.Tool, len(batch))
 		var batchWG sync.WaitGroup
@@ -615,7 +613,7 @@ func (s *Session) dispatchAutoTools(chunkEv *ChunkEvent, loopCtx context.Context
 		case <-loopCtx.Done():
 		case <-s.ctx.Done():
 		}
-	}()
+	})
 }
 
 func (s *Session) removeInFlight(key string, entry *inFlightCall) {

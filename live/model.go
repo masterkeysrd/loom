@@ -18,7 +18,7 @@ type ModelConfig struct {
 	Instructions string `json:"instructions,omitempty"`
 
 	// Config specifies default portable session settings.
-	Config SessionConfig `json:"config,omitempty"`
+	Config SessionConfig `json:"config"`
 
 	// Extensions captures provider-specific configurations.
 	Extensions map[string]Extension `json:"extensions,omitempty"`

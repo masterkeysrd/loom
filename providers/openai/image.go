@@ -26,18 +26,23 @@ var (
 // ImageExtensionID is the unique extension ID for [ImageOptions].
 const ImageExtensionID = "openai.image"
 
+// ImageEncryptedEditStateKey is the key stored in [image.Generated.Metadata]
+// when OpenAI returns encrypted edit state for multi-turn image editing.
+const ImageEncryptedEditStateKey = "encrypted_edit_state"
+
 // ImageOptions configures OpenAI-specific parameters for image generation and
 // editing requests via [image.Request.Extensions] or [image.Model.WithExtension].
 type ImageOptions struct {
-	Compression      *int   `json:"compression,omitempty"`
-	Moderation       string `json:"moderation,omitempty"`
-	InputFidelity    string `json:"input_fidelity,omitempty"`
-	Complexity       string `json:"complexity,omitempty"`
-	ResponseFormat   string `json:"response_format,omitempty"` // "b64_json" or "url" (for dall-e models)
-	Style            string `json:"style,omitempty"`           // "vivid" or "natural" (dall-e-3)
-	SafetyIdentifier string `json:"safety_identifier,omitempty"`
-	FrameCount       *int   `json:"frame_count,omitempty"`
-	FrameDurationMs  *int   `json:"frame_duration_ms,omitempty"`
+	Compression        *int   `json:"compression,omitempty"`
+	Moderation         string `json:"moderation,omitempty"`
+	InputFidelity      string `json:"input_fidelity,omitempty"`
+	Complexity         string `json:"complexity,omitempty"`
+	ResponseFormat     string `json:"response_format,omitempty"` // "b64_json" or "url" (for dall-e models)
+	Style              string `json:"style,omitempty"`           // "vivid" or "natural" (dall-e-3)
+	SafetyIdentifier   string `json:"safety_identifier,omitempty"`
+	EncryptedEditState string `json:"encrypted_edit_state,omitempty"`
+	FrameCount         *int   `json:"frame_count,omitempty"`
+	FrameDurationMs    *int   `json:"frame_duration_ms,omitempty"`
 }
 
 // ExtensionID returns [ImageExtensionID].
@@ -287,6 +292,9 @@ func toImageEditParams(req *image.Request, opts ImageOptions) openai.ImageEditPa
 	if opts.SafetyIdentifier != "" {
 		params.SafetyIdentifier = openai.String(opts.SafetyIdentifier)
 	}
+	if opts.EncryptedEditState != "" {
+		params.EncryptedEditState = openai.String(opts.EncryptedEditState)
+	}
 	if opts.FrameCount != nil {
 		params.FrameCount = openai.Int(int64(*opts.FrameCount))
 	}
@@ -388,6 +396,11 @@ func toImageResponse(req *image.Request, res *openai.ImagesResponse) (*image.Res
 			}
 			gen.Data = decoded
 			gen.MIMEType = imageFormatToMIMEType(format, decoded)
+		}
+		if item.EncryptedEditState != "" {
+			gen.Metadata = map[string]any{
+				ImageEncryptedEditStateKey: item.EncryptedEditState,
+			}
 		}
 		images[i] = gen
 	}

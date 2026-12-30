@@ -378,7 +378,10 @@ func TestProvider_GenerateImages_EditSingleAndMask(t *testing.T) {
 			"created":       1710000123,
 			"output_format": "png",
 			"data": []map[string]any{
-				{"b64_json": base64.StdEncoding.EncodeToString(outBytes)},
+				{
+					"b64_json":             base64.StdEncoding.EncodeToString(outBytes),
+					"encrypted_edit_state": "enc_state_out",
+				},
 			},
 			"usage": map[string]any{
 				"input_tokens":  30,
@@ -414,11 +417,12 @@ func TestProvider_GenerateImages_EditSingleAndMask(t *testing.T) {
 		},
 		Extensions: map[string]image.Extension{
 			ImageExtensionID: ImageOptions{
-				Compression:      &compression,
-				Moderation:       "auto",
-				InputFidelity:    "high",
-				Complexity:       "medium",
-				SafetyIdentifier: "safety-2",
+				Compression:        &compression,
+				Moderation:         "auto",
+				InputFidelity:      "high",
+				Complexity:         "medium",
+				SafetyIdentifier:   "safety-2",
+				EncryptedEditState: "enc_state_in",
 			},
 		},
 	})
@@ -429,23 +433,27 @@ func TestProvider_GenerateImages_EditSingleAndMask(t *testing.T) {
 	}
 
 	wantFields := map[string]string{
-		"model":              "gpt-image-2",
-		"prompt":             "replace the sky with aurora",
-		"n":                  "1",
-		"size":               "1024x1536",
-		"quality":            "high",
-		"output_format":      "png",
-		"background":         "opaque",
-		"output_compression": "90",
-		"moderation":         "auto",
-		"input_fidelity":     "high",
-		"complexity":         "medium",
-		"safety_identifier":  "safety-2",
+		"model":                "gpt-image-2",
+		"prompt":               "replace the sky with aurora",
+		"n":                    "1",
+		"size":                 "1024x1536",
+		"quality":              "high",
+		"output_format":        "png",
+		"background":           "opaque",
+		"output_compression":   "90",
+		"moderation":           "auto",
+		"input_fidelity":       "high",
+		"complexity":           "medium",
+		"safety_identifier":    "safety-2",
+		"encrypted_edit_state": "enc_state_in",
 	}
 	for k, want := range wantFields {
 		if vals := gotFields[k]; len(vals) != 1 || vals[0] != want {
 			t.Errorf("field %q = %v, want [%q]", k, vals, want)
 		}
+	}
+	if len(resp.Images) != 1 || resp.Images[0].Metadata[ImageEncryptedEditStateKey] != "enc_state_out" {
+		t.Errorf("expected encrypted_edit_state metadata %q, got %#v", "enc_state_out", resp.Images)
 	}
 
 	if imgParts := gotFiles["image"]; len(imgParts) != 1 {

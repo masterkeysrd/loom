@@ -162,6 +162,60 @@ func TestListModels_EnrichesStaticAndPreservesCatalog(t *testing.T) {
 	}
 }
 
+func TestListModels_PaginatesMultiplePages(t *testing.T) {
+	var seenAfter []string
+	p := newTestOpenAIProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/models" {
+			http.NotFound(w, r)
+			return
+		}
+		after := r.URL.Query().Get("after")
+		seenAfter = append(seenAfter, after)
+		w.Header().Set("Content-Type", "application/json")
+
+		switch after {
+		case "":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"object":   "list",
+				"has_more": true,
+				"first_id": "custom-page1-a",
+				"last_id":  "custom-page1-b",
+				"data": []map[string]any{
+					{"id": "custom-page1-a", "object": "model", "created": 1735689600, "owned_by": "openai"},
+					{"id": "custom-page1-b", "object": "model", "created": 1735689600, "owned_by": "openai"},
+				},
+			})
+		case "custom-page1-b":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"object":   "list",
+				"has_more": false,
+				"first_id": "custom-page2-c",
+				"last_id":  "custom-page2-c",
+				"data": []map[string]any{
+					{"id": "custom-page2-c", "object": "model", "created": 1735689600, "owned_by": "openai"},
+				},
+			})
+		default:
+			t.Errorf("unexpected after cursor %q", after)
+			http.Error(w, "unexpected cursor", http.StatusBadRequest)
+		}
+	})
+
+	models, err := p.ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels failed: %v", err)
+	}
+	if len(models) != 3 {
+		t.Fatalf("expected 3 models across 2 pages, got %d", len(models))
+	}
+	if len(seenAfter) != 2 || seenAfter[0] != "" || seenAfter[1] != "custom-page1-b" {
+		t.Fatalf("unexpected pagination cursors: %v", seenAfter)
+	}
+	if models[0].ID != "custom-page1-a" || models[1].ID != "custom-page1-b" || models[2].ID != "custom-page2-c" {
+		t.Fatalf("unexpected model IDs: %q, %q, %q", models[0].ID, models[1].ID, models[2].ID)
+	}
+}
+
 func TestGetModel(t *testing.T) {
 	p := newTestOpenAIProvider(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

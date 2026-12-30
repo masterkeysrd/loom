@@ -537,6 +537,7 @@ func TestShouldUseResponsesAPI(t *testing.T) {
 		"o4-mini-deep-research",
 		"computer-use-preview",
 		"gpt-5.6-cyber",
+		"gpt-6.2-cyber",
 		"gpt-rosalind-research",
 		"gpt-6-astra-healthcare",
 		"gpt-6-luna-healthcare",

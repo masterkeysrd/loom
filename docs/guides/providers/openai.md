@@ -295,7 +295,7 @@ Loom automatically routes the request to `/v1/responses`, sends the video as an 
 
 ### Media in Tool Results
 
-On the Responses API, a tool result (`message.Tool`) can carry images and documents next to its text: they are sent as an ordered list of text, image and file parts in the `function_call_output`, by inline data, URL or file ID. Audio and video in a tool result fail with `profile.ErrUnsupportedModality`, and the Chat Completions API only accepts text in tool messages, so any media there fails the same way.
+On the Responses API, a tool result (`message.Tool`) can carry images, documents, and audio next to its text: they are sent as an ordered list of text, image, file, and audio parts in the `function_call_output`. Images and documents accept inline data, URLs, or file IDs; audio accepts inline data, a base64 `data:` URL, or a file ID (remote audio URLs fail with `profile.ErrUnsupportedModality`). Video in a tool result fails with `profile.ErrUnsupportedModality`, and the Chat Completions API only accepts text in tool messages, so any media there fails the same way.
 
 ### Uploaded File IDs
 

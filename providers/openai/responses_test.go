@@ -1561,7 +1561,7 @@ func TestModalityValidation_ResponsesAPIWire(t *testing.T) {
 			}
 		})
 
-		if tc.name == "image" || tc.name == "document" {
+		if tc.name == "image" || tc.name == "document" || tc.name == "audio" {
 			continue
 		}
 		t.Run("tool/"+tc.name, func(t *testing.T) {
@@ -2186,10 +2186,65 @@ func TestEncodeResponsesRequestToolResultTextStaysString(t *testing.T) {
 	}
 }
 
-func TestEncodeResponsesRequestToolResultRejectsEmptyMediaAndAudio(t *testing.T) {
+func TestEncodeResponsesRequestToolResultAudio(t *testing.T) {
+	dataURL := "data:audio/mpeg;base64," + base64.StdEncoding.EncodeToString([]byte("mp3"))
+	params, err := EncodeResponsesRequest(&llm.Request{
+		Model: "gpt-5",
+		Messages: []message.Message{
+			message.NewUserText("listen"),
+			&message.Tool{
+				ToolCallID: "call_audio",
+				Content: message.Content{
+					&message.TextBlock{Text: "clip"},
+					&message.AudioBlock{Data: []byte("wav"), MIMEType: "audio/wav"},
+					&message.AudioBlock{Data: []byte("raw")},
+					&message.AudioBlock{FileID: "file_aud"},
+					&message.AudioBlock{URL: dataURL},
+				},
+			},
+		},
+	}, ResponsesOptions{}, responses.EasyInputMessageRoleSystem)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out *responses.ResponseInputItemFunctionCallOutputParam
+	for _, item := range params.Input.OfInputItemList {
+		if item.OfFunctionCallOutput != nil {
+			out = item.OfFunctionCallOutput
+		}
+	}
+	if out == nil {
+		t.Fatal("no function_call_output item")
+	}
+	items := out.Output.OfResponseFunctionCallOutputItemArray
+	if len(items) != 5 {
+		t.Fatalf("expected 5 output parts, got %d", len(items))
+	}
+	if items[0].OfInputText == nil || items[0].OfInputText.Text != "clip" {
+		t.Errorf("text part = %+v", items[0])
+	}
+	if items[1].OfInputAudio == nil || items[1].OfInputAudio.AudioURL.Value != "data:audio/wav;base64,"+base64.StdEncoding.EncodeToString([]byte("wav")) || items[1].OfInputAudio.FileID.Valid() {
+		t.Errorf("inline wav part = %+v", items[1].OfInputAudio)
+	}
+	if items[2].OfInputAudio == nil || items[2].OfInputAudio.AudioURL.Value != "data:audio/wav;base64,"+base64.StdEncoding.EncodeToString([]byte("raw")) {
+		t.Errorf("default mime audio part = %+v", items[2].OfInputAudio)
+	}
+	if items[3].OfInputAudio == nil || items[3].OfInputAudio.FileID.Value != "file_aud" || items[3].OfInputAudio.AudioURL.Valid() {
+		t.Errorf("file audio part = %+v", items[3].OfInputAudio)
+	}
+	if items[4].OfInputAudio == nil || items[4].OfInputAudio.AudioURL.Value != dataURL || items[4].OfInputAudio.FileID.Valid() {
+		t.Errorf("data URL audio part = %+v", items[4].OfInputAudio)
+	}
+}
+
+func TestEncodeResponsesRequestToolResultRejectsUnsupportedMedia(t *testing.T) {
 	for name, block := range map[string]message.Block{
-		"empty image":    &message.ImageBlock{},
-		"empty document": &message.DocumentBlock{},
+		"empty image":      &message.ImageBlock{},
+		"empty document":   &message.DocumentBlock{},
+		"empty audio":      &message.AudioBlock{},
+		"remote audio url": &message.AudioBlock{URL: "https://example.com/a.wav"},
+		"video":            &message.VideoBlock{FileID: "file_vid"},
 	} {
 		_, err := EncodeResponsesRequest(&llm.Request{
 			Model: "gpt-5",

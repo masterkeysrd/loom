@@ -626,11 +626,11 @@ func TestOpenAILiveTransport_OutboundAndInboundEvents(t *testing.T) {
 			"session":  map[string]any{"id": "sess_abc", "type": "realtime", "model": "gpt-realtime"},
 		},
 		map[string]any{
-			"type":           "conversation.item.input_audio_transcription.delta",
-			"event_id":       "evt_2",
-			"item_id":        "item_u1",
-			"content_index":  0,
-			"delta":          "Hi ",
+			"type":          "conversation.item.input_audio_transcription.delta",
+			"event_id":      "evt_2",
+			"item_id":       "item_u1",
+			"content_index": 0,
+			"delta":         "Hi ",
 		},
 		map[string]any{
 			"type":          "conversation.item.input_audio_transcription.completed",
@@ -753,8 +753,7 @@ func TestOpenAILiveTransport_OutboundAndInboundEvents(t *testing.T) {
 	if len(errs) != 1 {
 		t.Fatalf("expected 1 error event, got %d: %v", len(errs), errs)
 	}
-	var overflowErr *llm.ContextOverflowError
-	if !errors.As(errs[0], &overflowErr) {
+	if _, ok := errors.AsType[*llm.ContextOverflowError](errs[0]); !ok {
 		t.Fatalf("expected ContextOverflowError, got %T: %v", errs[0], errs[0])
 	}
 

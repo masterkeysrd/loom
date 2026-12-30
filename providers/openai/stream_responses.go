@@ -1192,19 +1192,17 @@ func imageFormatToMIMEType(format string, data []byte) string {
 }
 
 // toFunctionCallOutput builds the output of a function call from a tool
-// message. Text-only results stay a plain string. Results holding images or
-// documents become an ordered list of text, image and file parts, which the
-// Responses API accepts. Audio and video are rejected: the API has no output
-// part for them.
+// message. Text-only results stay a plain string. Results holding images,
+// documents, or audio become an ordered list of text, image, file, and audio
+// parts, which the Responses API accepts. Video is rejected: the API has no
+// output part for it.
 func toFunctionCallOutput(model string, m *message.Tool) (responses.ResponseInputItemFunctionCallOutputOutputUnionParam, error) {
 	var out responses.ResponseInputItemFunctionCallOutputOutputUnionParam
 	hasMedia := false
 	for _, block := range m.Content {
 		switch block.(type) {
-		case *message.ImageBlock, *message.DocumentBlock:
+		case *message.ImageBlock, *message.DocumentBlock, *message.AudioBlock:
 			hasMedia = true
-		case *message.AudioBlock:
-			return out, profile.NewUnsupportedModalityError("openai", model, profile.ModalityAudio, "openai tool messages do not support audio blocks")
 		case *message.VideoBlock:
 			return out, profile.NewUnsupportedModalityError("openai", model, profile.ModalityVideo, "openai tool messages do not support video blocks")
 		}
@@ -1265,6 +1263,27 @@ func toFunctionCallOutput(model string, m *message.Tool) (responses.ResponseInpu
 				file.FileData = openai.String(base64.StdEncoding.EncodeToString(b.Data))
 			}
 			items = append(items, responses.ResponseFunctionCallOutputItemUnionParam{OfInputFile: &file})
+		case *message.AudioBlock:
+			if b == nil || (b.FileID == "" && len(b.Data) == 0 && b.URL == "") {
+				return out, profile.NewUnsupportedModalityError("openai", model, profile.ModalityAudio, "audio block is empty: missing data, url and file id")
+			}
+			audioPart := responses.ResponseToolAudioParam{}
+			switch {
+			case b.FileID != "":
+				audioPart.FileID = openai.String(b.FileID)
+			case len(b.Data) > 0:
+				mime := b.MIMEType
+				if mime == "" {
+					mime = "audio/wav"
+				}
+				audioPart.AudioURL = openai.String("data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(b.Data))
+			default:
+				if !strings.HasPrefix(b.URL, "data:") {
+					return out, profile.NewUnsupportedModalityError("openai", model, profile.ModalityAudio, "openai tool audio requires FileID, inline data, or a base64 data URL")
+				}
+				audioPart.AudioURL = openai.String(b.URL)
+			}
+			items = append(items, responses.ResponseFunctionCallOutputItemUnionParam{OfInputAudio: &audioPart})
 		}
 	}
 	out.OfResponseFunctionCallOutputItemArray = items

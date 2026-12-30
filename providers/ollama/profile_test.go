@@ -248,6 +248,30 @@ func TestToModelProfileThinkingOptions(t *testing.T) {
 				{Type: "effort", Values: []string{"low", "medium", "xhigh"}, Default: "medium"},
 			},
 		},
+		{
+			name:          "publisher off level defaults toggle to false",
+			thinking:      &model.Thinking{Values: []any{false, "off", "low", "medium", "high"}, Default: "off"},
+			wantReasoning: true,
+			wantOptions: []profile.ReasoningOption{
+				{Type: "toggle", Default: "false"},
+				{Type: "effort", Values: []string{"off", "low", "medium", "high"}, Default: "off"},
+			},
+		},
+		{
+			name:          "explicit Disabled level defaults toggle to false",
+			thinking:      &model.Thinking{Values: []any{false, "none", "low", "high"}, Default: "none", Disabled: []string{"none"}},
+			wantReasoning: true,
+			wantOptions: []profile.ReasoningOption{
+				{Type: "toggle", Default: "false"},
+				{Type: "effort", Values: []string{"none", "low", "high"}, Default: "none"},
+			},
+		},
+		{
+			name:          "disabled levels only is non-thinking",
+			thinking:      &model.Thinking{Values: []any{false, "off"}, Default: "off", Disabled: []string{"off"}},
+			wantReasoning: false,
+			wantOptions:   nil,
+		},
 	}
 
 	for _, tt := range tests {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -97,18 +98,19 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 	span.SetAttributes(attrs...)
 
 	return func(yield func(message.AssistantChunk, error) bool) {
+		errStopped := errors.New("ollama: streaming stopped by consumer")
 		callback := func(resp api.ChatResponse) error {
 			chunk, err := toAssistantChunk(resp)
 			if err != nil {
 				return fmt.Errorf("failed to convert chat response: %w", err)
 			}
 			if !yield(chunk, nil) {
-				return fmt.Errorf("streaming stopped by consumer")
+				return errStopped
 			}
 			return nil
 		}
 
-		if err := p.client.Chat(ctx, ollamaRequest, callback); err != nil {
+		if err := p.client.Chat(ctx, ollamaRequest, callback); err != nil && !errors.Is(err, errStopped) {
 			yield(message.AssistantChunk{}, fmt.Errorf("failed to start chat stream: %w", err))
 		}
 	}, nil
@@ -432,9 +434,24 @@ func toReasoningOptions(t *model.Thinking) []profile.ReasoningOption {
 		}
 	}
 
+	isDisabledLevel := func(level string) bool {
+		if slices.Contains(t.Disabled, level) {
+			return true
+		}
+		return hasFalse && strings.EqualFold(level, "off")
+	}
+
+	hasEnabledEffort := false
+	for _, level := range efforts {
+		if !isDisabledLevel(level) {
+			hasEnabledEffort = true
+			break
+		}
+	}
+
 	var opts []profile.ReasoningOption
 
-	if len(efforts) == 0 {
+	if !hasEnabledEffort {
 		if hasTrue {
 			def := "false"
 			if b, ok := t.Default.(bool); ok && b {
@@ -452,8 +469,15 @@ func toReasoningOptions(t *model.Thinking) []profile.ReasoningOption {
 	// toggling thinking on/off in addition to selecting an effort level.
 	if hasFalse || hasTrue {
 		toggleDef := "true"
-		if b, ok := t.Default.(bool); ok && !b {
-			toggleDef = "false"
+		switch d := t.Default.(type) {
+		case bool:
+			if !d {
+				toggleDef = "false"
+			}
+		case string:
+			if isDisabledLevel(d) {
+				toggleDef = "false"
+			}
 		}
 		opts = append(opts, profile.ReasoningOption{
 			Type:    "toggle",

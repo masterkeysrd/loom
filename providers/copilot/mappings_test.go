@@ -251,6 +251,9 @@ func TestMapModelInfoAndQuota(t *testing.T) {
 		DefaultReasoningEffort:    new("medium"),
 	})
 
+	if prof.Capabilities.Decision {
+		t.Fatal("expected Decision capability false for Copilot chat models")
+	}
 	if prof.Capabilities.Temperature {
 		t.Fatal("expected Temperature capability false for Copilot SDK")
 	}

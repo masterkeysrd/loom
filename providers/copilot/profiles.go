@@ -51,7 +51,7 @@ func mapModelInfoToProfile(m copilot.Model) profile.Profile {
 
 	caps := profile.Capabilities{
 		Completion:  true,
-		Decision:    true,
+		Decision:    false,
 		ToolCall:    toolCall,
 		Temperature: false, // Copilot SDK sessions do not expose sampling temperature.
 		Reasoning:   supportsReasoningEffort || supportsThinking || len(m.SupportedReasoningEfforts) > 0,

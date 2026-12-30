@@ -240,6 +240,15 @@ func computePrefixDigest(
 	if ext.LifecycleMode != "" {
 		writeStr("lifecycle:" + string(ext.LifecycleMode))
 	}
+	if ext.MaxImagesRetained != nil {
+		writeStr(fmt.Sprintf("max_images_retained:%d", *ext.MaxImagesRetained))
+	}
+	if ext.IncludeAdditionalDirectoryInstructions != nil {
+		writeStr(fmt.Sprintf("include_additional_dir_instructions:%t", *ext.IncludeAdditionalDirectoryInstructions))
+	}
+	if ext.RequireRepositoryTrust != nil {
+		writeStr(fmt.Sprintf("require_repo_trust:%t", *ext.RequireRepositoryTrust))
+	}
 
 	for _, m := range prefixMsgs {
 		writeStr("role:" + string(m.Role()))

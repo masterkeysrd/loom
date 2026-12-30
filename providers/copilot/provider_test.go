@@ -1532,6 +1532,57 @@ func TestCopilotV2011SessionAndClientOptions(t *testing.T) {
 		}
 	})
 
+	t.Run("wires MaxImagesRetained, IncludeAdditionalDirectoryInstructions, and RequireRepositoryTrust", func(t *testing.T) {
+		p, logPath := newTestProvider(
+			t,
+			"basic",
+			WithMaxImagesRetained(6),
+			WithIncludeAdditionalDirectoryInstructions(true),
+			WithRequireRepositoryTrust(true),
+		)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		m, err := llm.NewModel(p, "gpt-5", nil)
+		if err != nil {
+			t.Fatalf("NewModel: %v", err)
+		}
+
+		r1, err := m.Invoke(ctx, []message.Message{message.NewUser(&message.TextBlock{Text: "turn 1"})})
+		if err != nil {
+			t.Fatalf("Invoke turn 1: %v", err)
+		}
+
+		// Overriding MaxImagesRetained on a follow-up turn must invalidate warm
+		// reuse and issue a fresh session.create with the updated option.
+		_, err = m.Invoke(ctx, []message.Message{
+			message.NewUser(&message.TextBlock{Text: "turn 1"}),
+			r1,
+			message.NewUser(&message.TextBlock{Text: "turn 2"}),
+		}, llm.WithExtensionOption(Session{
+			MaxImagesRetained: new(2),
+		}))
+		if err != nil {
+			t.Fatalf("Invoke turn 2: %v", err)
+		}
+
+		log := readMockLog(t, logPath)
+		if cnt := countLogPrefix(log, "CREATE:"); cnt != 2 {
+			t.Fatalf("expected 2 session creates when MaxImagesRetained changes, got %d:\n%s", cnt, log)
+		}
+		for _, want := range []string{
+			`"maxImagesRetained":6`,
+			`"maxImagesRetained":2`,
+			`"includeAdditionalDirectories":true`,
+			`"requireRepositoryTrust":true`,
+		} {
+			if !strings.Contains(log, want) {
+				t.Errorf("expected %s in mock log:\n%s", want, log)
+			}
+		}
+	})
+
 	t.Run("rejects blank GitHub OAuth client ID without panicking", func(t *testing.T) {
 		p, _ := newTestProvider(t, "basic", WithGitHubOAuth("   ", "secret"))
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

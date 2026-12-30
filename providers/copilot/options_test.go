@@ -51,9 +51,15 @@ func TestNormalizeConfigClonesNewFields(t *testing.T) {
 	skip := true
 	timeout := int64(45)
 	fallback := copilot.ServiceTier("default")
+	maxImages := 8
+	includeAddDirs := true
+	requireTrust := true
 	in := Config{
-		SkipLargeOutputProcessing: &skip,
-		ClientInfo:                &copilot.ClientInfo{},
+		SkipLargeOutputProcessing:              &skip,
+		ClientInfo:                             &copilot.ClientInfo{},
+		MaxImagesRetained:                      &maxImages,
+		IncludeAdditionalDirectoryInstructions: &includeAddDirs,
+		RequireRepositoryTrust:                 &requireTrust,
 		ServiceTier: &copilot.ServiceTierOptions{
 			Tier:           copilot.ServiceTier("flex"),
 			FallbackTier:   &fallback,
@@ -64,11 +70,23 @@ func TestNormalizeConfigClonesNewFields(t *testing.T) {
 	skip = false
 	timeout = 99
 	fallback = copilot.ServiceTier("flex")
+	maxImages = 2
+	includeAddDirs = false
+	requireTrust = false
 	if out.SkipLargeOutputProcessing == nil || !*out.SkipLargeOutputProcessing {
 		t.Fatal("SkipLargeOutputProcessing must be cloned")
 	}
 	if out.ClientInfo == in.ClientInfo {
 		t.Fatal("ClientInfo must be cloned")
+	}
+	if out.MaxImagesRetained == nil || *out.MaxImagesRetained != 8 {
+		t.Fatalf("MaxImagesRetained must be cloned, got %v", out.MaxImagesRetained)
+	}
+	if out.IncludeAdditionalDirectoryInstructions == nil || !*out.IncludeAdditionalDirectoryInstructions {
+		t.Fatal("IncludeAdditionalDirectoryInstructions must be cloned")
+	}
+	if out.RequireRepositoryTrust == nil || !*out.RequireRepositoryTrust {
+		t.Fatal("RequireRepositoryTrust must be cloned")
 	}
 	if out.ServiceTier == nil || out.ServiceTier == in.ServiceTier {
 		t.Fatal("ServiceTier must be cloned")

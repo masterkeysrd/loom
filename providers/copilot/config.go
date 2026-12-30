@@ -162,6 +162,18 @@ type Session struct {
 	// LifecycleMode overrides Config.SessionLifecycleMode for fresh sessions
 	// (e.g., SessionLifecycleModeInteractive or SessionLifecycleModePerTurn).
 	LifecycleMode copilot.SessionLifecycleMode
+
+	// MaxImagesRetained overrides Config.MaxImagesRetained for this session,
+	// capping how many images remain in memory (must be >= 1 when non-nil).
+	MaxImagesRetained *int
+
+	// IncludeAdditionalDirectoryInstructions overrides
+	// Config.IncludeAdditionalDirectoryInstructions for this session.
+	IncludeAdditionalDirectoryInstructions *bool
+
+	// RequireRepositoryTrust overrides Config.RequireRepositoryTrust for this
+	// session, gating repository-configured extensions on workspace trust.
+	RequireRepositoryTrust *bool
 }
 
 // ExtensionID returns [SessionExtensionID].
@@ -326,6 +338,18 @@ type Config struct {
 	// SessionLifecycleMode controls when local session end hooks run on newly
 	// created sessions (empty inherits the SDK host default).
 	SessionLifecycleMode copilot.SessionLifecycleMode
+
+	// MaxImagesRetained caps how many images (user attachments and image tool
+	// results) newly created sessions keep in memory (must be >= 1 when non-nil).
+	MaxImagesRetained *int
+
+	// IncludeAdditionalDirectoryInstructions controls whether newly created
+	// sessions load always-on instructions from additional session directories.
+	IncludeAdditionalDirectoryInstructions *bool
+
+	// RequireRepositoryTrust requires repository trust before loading extensions
+	// authorized by repository configuration on newly created sessions.
+	RequireRepositoryTrust *bool
 }
 
 // Option customizes [Config] when constructing a [Provider] with [New].
@@ -539,6 +563,24 @@ func WithSessionLifecycleMode(mode copilot.SessionLifecycleMode) Option {
 	return func(c *Config) { c.SessionLifecycleMode = mode }
 }
 
+// WithMaxImagesRetained sets the default maximum number of images kept in
+// memory per session (must be >= 1).
+func WithMaxImagesRetained(maxImages int) Option {
+	return func(c *Config) { c.MaxImagesRetained = new(maxImages) }
+}
+
+// WithIncludeAdditionalDirectoryInstructions sets whether sessions load
+// always-on instructions from additional session directories by default.
+func WithIncludeAdditionalDirectoryInstructions(include bool) Option {
+	return func(c *Config) { c.IncludeAdditionalDirectoryInstructions = new(include) }
+}
+
+// WithRequireRepositoryTrust sets whether sessions require repository trust
+// before loading repository-configured extensions by default.
+func WithRequireRepositoryTrust(required bool) Option {
+	return func(c *Config) { c.RequireRepositoryTrust = new(required) }
+}
+
 func normalizeConfig(cfg *Config) Config {
 	var out Config
 	if cfg != nil {
@@ -574,6 +616,15 @@ func normalizeConfig(cfg *Config) Config {
 				cp.Enabled = new(*cp.Enabled)
 			}
 			out.ProgrammaticToolCalling = &cp
+		}
+		if cfg.MaxImagesRetained != nil {
+			out.MaxImagesRetained = new(*cfg.MaxImagesRetained)
+		}
+		if cfg.IncludeAdditionalDirectoryInstructions != nil {
+			out.IncludeAdditionalDirectoryInstructions = new(*cfg.IncludeAdditionalDirectoryInstructions)
+		}
+		if cfg.RequireRepositoryTrust != nil {
+			out.RequireRepositoryTrust = new(*cfg.RequireRepositoryTrust)
 		}
 	}
 

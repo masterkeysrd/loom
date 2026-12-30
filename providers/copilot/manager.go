@@ -357,6 +357,15 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 	if ext.SkipLargeOutputProcessing == nil && m.cfg.SkipLargeOutputProcessing != nil {
 		ext.SkipLargeOutputProcessing = new(*m.cfg.SkipLargeOutputProcessing)
 	}
+	if ext.MaxImagesRetained == nil && m.cfg.MaxImagesRetained != nil {
+		ext.MaxImagesRetained = new(*m.cfg.MaxImagesRetained)
+	}
+	if ext.IncludeAdditionalDirectoryInstructions == nil && m.cfg.IncludeAdditionalDirectoryInstructions != nil {
+		ext.IncludeAdditionalDirectoryInstructions = new(*m.cfg.IncludeAdditionalDirectoryInstructions)
+	}
+	if ext.RequireRepositoryTrust == nil && m.cfg.RequireRepositoryTrust != nil {
+		ext.RequireRepositoryTrust = new(*m.cfg.RequireRepositoryTrust)
+	}
 	skipLargeOutput := ext.SkipLargeOutputProcessing != nil && *ext.SkipLargeOutputProcessing
 	syncOnWrite := m.cfg.SyncOnWrite
 	if ext.SyncOnWrite != nil {
@@ -527,6 +536,15 @@ func (m *sessionManager) prepareAndDispatch(ctx context.Context, req *llm.Reques
 		},
 		Hooks: copilot.SessionHookOptions{
 			EnableHostHooks: ext.EnableHostHooks,
+		},
+		State: copilot.SessionStateOptions{
+			MaxImagesRetained: ext.MaxImagesRetained,
+		},
+		Instructions: copilot.CreateSessionInstructionOptions{
+			IncludeAdditionalDirectories: ext.IncludeAdditionalDirectoryInstructions,
+		},
+		Extensions: copilot.SessionExtensionOptions{
+			RequireRepositoryTrust: ext.RequireRepositoryTrust,
 		},
 		Execution: copilot.SessionExecutionOptions{
 			MaxToolTurns: ext.MaxToolTurns,

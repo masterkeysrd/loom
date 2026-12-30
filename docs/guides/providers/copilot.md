@@ -42,7 +42,7 @@ if err != nil {
 }
 ```
 
-Model profiles are populated dynamically via `provider.ListModels(ctx)` (`models.list` or custom `WithOnListModels`) with `OverrideProfile` support. Discovered model IDs that match generated `models.dev` metadata (`providers/copilot/profiles.gen.go`, refreshed via `go generate ./providers/copilot`) are automatically enriched with family, release dates, descriptions, wire-supported input modalities (`Image`/`PDF`; `Audio`/`Video` claims are filtered out because the SDK has no attachment path for them), attachment support, USD reference pricing/tiers, and fallback context/reasoning metadata—while keeping live `models.list` limits/efforts authoritative, enforcing `Capabilities.Temperature = false`, and never exposing unadvertised static catalog entries in `ListProfiles()` or `GetProfile()`. Inline user-message images must be PNG, JPEG, WebP, or GIF (the only formats the Copilot runtime forwards to models); document attachments must be inline `application/pdf` bytes (sent as blob attachments, which Anthropic-backed sessions receive as citable `document` blocks). URL-only media is rejected. Always call `defer provider.Close()` so active/parked sessions and the SDK runtime stop cleanly.
+Model profiles are populated dynamically via `provider.ListModels(ctx)` (`models.list` or custom `WithOnListModels`) with `OverrideProfile` support. Discovered model IDs that match generated `models.dev` metadata (`providers/copilot/profiles.gen.go`, refreshed via `go generate ./providers/copilot`) are automatically enriched with family, release dates, descriptions, wire-supported input modalities (`Image`/`PDF`; `Audio`/`Video` claims are filtered out because the SDK has no attachment path for them), attachment support, USD reference pricing/tiers, and fallback context/reasoning metadata—while keeping live `models.list` limits/efforts authoritative, enforcing `Capabilities.Temperature = false` and `Capabilities.Decision = false` on chat models, and never exposing unadvertised static catalog entries in `ListProfiles()` or `GetProfile()`. Inline user-message images must be PNG, JPEG, WebP, or GIF (the only formats the Copilot runtime forwards to models); document attachments must be inline `application/pdf` bytes (sent as blob attachments, which Anthropic-backed sessions receive as citable `document` blocks). URL-only media is rejected. Always call `defer provider.Close()` so active/parked sessions and the SDK runtime stop cleanly.
 
 ## 3. How Loops, Retries & History Work
 
@@ -58,10 +58,10 @@ Model profiles are populated dynamically via `provider.ListModels(ctx)` (`models
 ## 4. Permissions
 
 - **Loom-bound tools (`model.BindTools(...)`, default):** Built-in Copilot CLI tools (`builtin:*`) and built-in subagents are disabled by default so Loom owns tool execution and permissions in its `Tools` node.
-- **Runtime permission requests:** To prevent pending-permission deadlocks, `providers/copilot` always installs an `OnPermissionRequest` callback:
-  - Custom `WithPermissionHandler(fn)` if provided;
+- **Runtime permission requests:** `providers/copilot` always installs an `OnPermissionRequest` callback:
+  - Custom `WithPermissionHandler(fn)` if provided — handlers can inspect `PermissionInvocation` policy helpers (`HostAutoApprovalAllowed()`, `CanAcceptAssistedApproval()`, `RequiresHumanApproval()`) or return `copilot.AcceptAssistedApproval()`;
   - `copilot.PermissionHandler.ApproveAll` if `WithAllowAllPermissions(true)` is set;
-  - Otherwise an explicit rejection (`*rpc.PermissionDecisionReject`).
+  - Otherwise an explicit rejection (`*rpc.PermissionDecisionReject`) with a descriptive feedback message (Copilot SDK v2.0.16 also denies unhandled requests with `user-not-available`).
 - **Native Copilot tools (`WithAllowedNativeTools` / `Session.NativeTools`):** Enable specific built-in tools such as `"view"` or `"grep"` alongside a `WithPermissionHandler` or `WithAllowAllPermissions(true)`. Native tools execute inside the Copilot runtime turn rather than yielding `*message.ToolCall` to Loom.
 
 ## 5. Configuration, Compaction, Quotas & BYOK
@@ -167,6 +167,6 @@ go run ./examples/copilot --debug --endpoint http://localhost:11434/v1 --model q
 ## 7. Limitations
 
 - Sampling and context parameters not exposed by the Copilot SDK (`Temperature`, `TopP`, `TopK`, `PresencePenalty`, `FrequencyPenalty`, `Stop`, `MaxTokens`, `ContextWindow`) are ignored (except BYOK `ProviderConfig.MaxPromptTokens` / `MaxOutputTokens`).
-- Inline `ImageBlock` data (`len(Data) > 0`) is supported on the active `User` prompt (via `AttachmentBlob`) and `Tool` results (via `ToolBinaryResult`); URL-only/empty images, historical transcript media, and `AudioBlock`/`VideoBlock`/`DocumentBlock` inputs fail fast with `profile.ErrUnsupportedModality`.
+- Inline `ImageBlock` data (`len(Data) > 0`, PNG/JPEG/WebP/GIF) is supported on the active `User` prompt (via `AttachmentBlob`) and `Tool` results (via `ToolBinaryResult`), and inline `application/pdf` `DocumentBlock` data is supported on the active `User` prompt (via `AttachmentBlob`); URL-only/empty media, non-PDF documents, historical transcript media, and `AudioBlock`/`VideoBlock` inputs fail fast with `profile.ErrUnsupportedModality`.
 - `ResponseSchema` and `ThinkingConfig` (`ReasoningEffort`) are forwarded when supported.
 - Dynamic `Model` entries report billing multipliers and AI-credit prices rather than USD token pricing; `Profile.Pricing` and long-context tiers are filled from generated `models.dev` reference data (`profiles.gen.go`) when the model ID matches, and remain zero for custom/BYOK or uncatalogued IDs unless overridden via `OverrideProfile`.

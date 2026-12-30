@@ -136,22 +136,11 @@ func (p *Provider) Stream(ctx context.Context, request *llm.Request) (llm.Stream
 			}
 		}()
 
-		plan.session.streamTurn(
-			ctx,
-			plan.turnQueue,
-			request,
-			plan.systemPrompt,
-			plan.priorMessages,
-			plan.ext,
-			plan.workingDir,
-			plan.compact,
-			plan.sendFn,
-			func(res turnResult) {
-				finished = true
-				p.mgr.completeTurn(plan.session, res)
-			},
-			yield,
-		)
+		plan.onDone = func(res turnResult) {
+			finished = true
+			p.mgr.completeTurn(plan.session, res)
+		}
+		plan.session.streamTurn(ctx, request, plan)(yield)
 	}, nil
 }
 

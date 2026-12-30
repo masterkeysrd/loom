@@ -283,6 +283,7 @@ type routePlan struct {
 	compact       compactState
 	compactOnly   bool
 	sendFn        func() (compactState, error)
+	onDone        func(turnResult)
 }
 
 func (m *sessionManager) buildPermissionHandler() copilot.PermissionHandlerFunc {

@@ -240,8 +240,12 @@ type Config struct {
 	SystemMessageMode string
 
 	// PermissionHandler handles Copilot CLI permission requests for native tools
-	// or MCP servers. When nil, requests are rejected unless AllowAllPermissions
-	// is true (preventing interactive hangs).
+	// or MCP servers. Handlers can inspect PermissionInvocation policy helpers
+	// (HostAutoApprovalAllowed, CanAcceptAssistedApproval, RequiresHumanApproval)
+	// or return copilot.AcceptAssistedApproval(). When nil, requests are rejected
+	// unless AllowAllPermissions is true (Copilot SDK v2.0.16 also denies
+	// unhandled requests with user-not-available, while Loom's default handler
+	// returns an explicit feedback message).
 	PermissionHandler copilot.PermissionHandlerFunc
 
 	// AllowAllPermissions uses copilot.PermissionHandler.ApproveAll when

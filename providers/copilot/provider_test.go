@@ -745,12 +745,14 @@ func (s testAgentState) Copy() testAgentState {
 type testStreamWriter struct {
 	mu     sync.Mutex
 	events []string
+	full   []stream.Event
 }
 
 func (w *testStreamWriter) Write(_ context.Context, data any) error {
 	if ev, ok := data.(stream.Event); ok {
 		w.mu.Lock()
 		w.events = append(w.events, ev.Name)
+		w.full = append(w.full, ev)
 		w.mu.Unlock()
 	}
 	return nil
@@ -1436,4 +1438,92 @@ func TestCopilotV2011SessionAndClientOptions(t *testing.T) {
 			t.Fatalf("expected non-blank client ID error, got %v", err)
 		}
 	})
+}
+
+func TestStreamTurnDegradedRoutingEvents(t *testing.T) {
+	s := &copilotSession{id: "sess-routing-1"}
+	q := newTurnQueue()
+	s.activeQueue = q
+
+	sw := &testStreamWriter{}
+	ctx := stream.WithWriter(context.Background(), sw)
+
+	fallback := true
+	reason := "static_context_budget"
+	notice := "Fell back to gpt-5.4 due to static context budget"
+	finalModel := "gpt-5.4"
+
+	q.push(turnItem{event: &copilot.SessionEvent{
+		Data: &copilot.SessionAutoModeResolvedData{
+			ChosenModel:     "gpt-5.4",
+			Fallback:        &fallback,
+			FallbackReason:  &reason,
+			SelectionReason: &notice,
+		},
+	}})
+	q.push(turnItem{event: &copilot.SessionEvent{
+		Data: &copilot.AssistantMessageData{
+			MessageID: "msg-1",
+			Content:   "hello",
+		},
+	}})
+	q.push(turnItem{event: &copilot.SessionEvent{
+		Data: &copilot.SessionFusionCompletedData{
+			Outcome:          "degraded",
+			Pattern:          "single",
+			SyntheticModel:   "auto",
+			FinalSourceModel: &finalModel,
+			DegradedReason:   &reason,
+		},
+	}})
+	q.push(turnItem{event: &copilot.SessionEvent{
+		Data: &copilot.SessionIdleData{},
+	}})
+
+	req := &llm.Request{
+		Model:    "auto",
+		Messages: []message.Message{message.NewUser(&message.TextBlock{Text: "hi"})},
+	}
+
+	var chunks []message.AssistantChunk
+	for ch, err := range s.streamTurn(ctx, req, &routePlan{
+		turnQueue:     q,
+		priorMessages: req.Messages,
+	}) {
+		if err != nil {
+			t.Fatalf("unexpected stream error: %v", err)
+		}
+		chunks = append(chunks, ch)
+	}
+	if len(chunks) == 0 {
+		t.Fatal("expected assistant chunks")
+	}
+	if chunks[0].Model != "gpt-5.4" {
+		t.Fatalf("expected resolved model gpt-5.4 on first chunk, got %q", chunks[0].Model)
+	}
+
+	var resolvedEv, fusionEv *stream.Event
+	for i := range sw.full {
+		ev := &sw.full[i]
+		switch ev.Name {
+		case "on_llm_model_resolved":
+			resolvedEv = ev
+		case "on_llm_fusion_completed":
+			fusionEv = ev
+		}
+	}
+	if resolvedEv == nil {
+		t.Fatalf("expected on_llm_model_resolved event, got %v", sw.events)
+	}
+	rm, ok := resolvedEv.Data.(map[string]any)
+	if !ok || rm["chosen_model"] != "gpt-5.4" || rm["fallback"] != true || rm["fallback_reason"] != "static_context_budget" || rm["selection_reason"] != notice {
+		t.Fatalf("unexpected on_llm_model_resolved payload: %#v", resolvedEv.Data)
+	}
+	if fusionEv == nil {
+		t.Fatalf("expected on_llm_fusion_completed event, got %v", sw.events)
+	}
+	fm, ok := fusionEv.Data.(map[string]any)
+	if !ok || fm["outcome"] != "degraded" || fm["degraded_reason"] != "static_context_budget" || fm["final_source_model"] != "gpt-5.4" {
+		t.Fatalf("unexpected on_llm_fusion_completed payload: %#v", fusionEv.Data)
+	}
 }

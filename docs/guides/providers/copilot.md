@@ -146,7 +146,33 @@ provider, err := loomcopilot.New(
 )
 ```
 
-## 6. Running the Example
+## 6. Decision Models (`decision`)
+
+`providers/copilot` also implements [`decision.Provider`](../decision.md) via the Copilot SDK's sessionless `decisions.ask` RPC (`Client.Decisions().Ask`) and discovers available decision models via `provider.ListDecisionModels(ctx)` (`Completion: false, Decision: true`):
+
+```go
+decModels, err := provider.ListDecisionModels(ctx)
+if err != nil {
+    // handle error
+}
+
+dm, err := decision.NewModel(provider, decModels[0].ID, nil)
+resp, err := dm.EvaluateWithOptions(ctx, decision.Text("Please refund invoice #42"), []decision.Question{
+    decision.Predicate("is_refund", "Is this a refund request?").
+        WithCriteria("Customer asks for money back", "General inquiry"),
+    decision.Choice("dept", "Route to department",
+        decision.Option{Value: "billing", Description: "Invoices and refunds"},
+        decision.Option{Value: "support", Description: "Technical support"},
+    ),
+}, decision.WithExtensionOption(loomcopilot.DecisionOptions{
+    Purpose: "myapp.route",
+}))
+```
+
+- Supports `PredicateQuestion`, `ChoiceQuestion` (`Option.Value` must match `[A-Za-z0-9._:/@-]{1,64}`), and `ScoreQuestion` over text or JSON object/array-of-objects context; `BoxQuestion` and media blocks fail fast.
+- Runtime rejections preserve `*copilot.DecisionError` (`Kind`, `Data.RetryAfterMs`, `Data.Violations`) via `errors.As`.
+
+## 7. Running the Example
 
 See [`examples/copilot`](https://github.com/masterkeysrd/loom/blob/main/examples/copilot/main.go) for a streaming interactive REPL + `Agent -> Tools -> Agent` demo:
 
@@ -164,7 +190,7 @@ go run ./examples/copilot --quota
 go run ./examples/copilot --debug --endpoint http://localhost:11434/v1 --model qwen3-coder
 ```
 
-## 7. Limitations
+## 8. Limitations
 
 - Sampling and context parameters not exposed by the Copilot SDK (`Temperature`, `TopP`, `TopK`, `PresencePenalty`, `FrequencyPenalty`, `Stop`, `MaxTokens`, `ContextWindow`) are ignored (except BYOK `ProviderConfig.MaxPromptTokens` / `MaxOutputTokens`).
 - Inline `ImageBlock` data (`len(Data) > 0`, PNG/JPEG/WebP/GIF) is supported on the active `User` prompt (via `AttachmentBlob`) and `Tool` results (via `ToolBinaryResult`), and inline `application/pdf` `DocumentBlock` data is supported on the active `User` prompt (via `AttachmentBlob`); URL-only/empty media, non-PDF documents, historical transcript media, and `AudioBlock`/`VideoBlock` inputs fail fast with `profile.ErrUnsupportedModality`.

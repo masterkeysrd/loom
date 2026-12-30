@@ -8,6 +8,7 @@ import (
 
 	"github.com/masterkeysrd/loom/profile"
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/copilot-sdk/go/v2/rpc"
 )
 
 // wireSupportedInputModalities lists the input modalities the Copilot SDK can
@@ -177,6 +178,60 @@ func (p *Provider) ListModels(ctx context.Context) ([]profile.Profile, error) {
 		p.discovered.Store(m.ID, mapModelInfoToProfile(m))
 	}
 	return p.ListProfiles(), nil
+}
+
+func mapDecisionModelInfoToProfile(m rpc.DecisionModelInfo) profile.Profile {
+	name := m.Name
+	if name == "" {
+		name = m.ID
+	}
+	var limits profile.Limits
+	if m.Limits.ContextPlusQuestionTokens != nil {
+		limits.Context = int(*m.Limits.ContextPlusQuestionTokens)
+	}
+	return profile.Profile{
+		ID:   m.ID,
+		Name: name,
+		Capabilities: profile.Capabilities{
+			Completion:  false,
+			Decision:    true,
+			ToolCall:    false,
+			Temperature: false,
+		},
+		Limits: limits,
+		Modalities: profile.Modalities{
+			Inputs:  []profile.Modality{profile.ModalityText},
+			Outputs: []profile.Modality{profile.ModalityText},
+		},
+	}
+}
+
+// ListDecisionModels queries the Copilot SDK runtime (`models.list`
+// `decisionModels`) for available decision models, caches their profiles
+// (`Completion: false, Decision: true`), and returns the discovered decision
+// profiles (with any [Provider.OverrideProfile] entries applied).
+func (p *Provider) ListDecisionModels(ctx context.Context) ([]profile.Profile, error) {
+	if p.mgr == nil {
+		return nil, fmt.Errorf("copilot: provider has nil session manager")
+	}
+	models, err := p.mgr.listDecisionModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]profile.Profile, 0, len(models))
+	for _, m := range models {
+		prof := mapDecisionModelInfoToProfile(m)
+		p.discovered.Store(m.ID, prof)
+		if override, ok := p.overrides.Load(m.ID); ok {
+			out = append(out, override.(profile.Profile))
+		} else {
+			out = append(out, prof)
+		}
+	}
+	slices.SortFunc(out, func(a, b profile.Profile) int {
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return out, nil
 }
 
 // GetModel retrieves a single model profile by ID, querying [Provider.ListModels]

@@ -154,6 +154,22 @@ func (m *sessionManager) listModels(ctx context.Context) ([]copilot.Model, error
 	return client.ListModels(ctx)
 }
 
+func (m *sessionManager) listDecisionModels(ctx context.Context) ([]rpc.DecisionModelInfo, error) {
+	client, err := m.ensureClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.ListDecisionModels(ctx)
+}
+
+func (m *sessionManager) askDecision(ctx context.Context, req *rpc.DecisionsAskRequest) (*rpc.DecisionsAskResult, error) {
+	client, err := m.ensureClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.Decisions().Ask(ctx, req)
+}
+
 func (m *sessionManager) getQuotas(ctx context.Context) (*rpc.AccountGetQuotaResult, error) {
 	client, err := m.ensureClient(ctx)
 	if err != nil {

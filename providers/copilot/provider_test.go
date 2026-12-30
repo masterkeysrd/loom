@@ -174,6 +174,113 @@ func runMockCopilotCLI() {
 							"defaultReasoningEffort":    "medium",
 						},
 					},
+					"decisionModels": []map[string]any{
+						{
+							"id":               "gpt-6-luna-decisions",
+							"name":             "GPT-6 Luna Decisions",
+							"isDefault":        true,
+							"supportsRefusals": true,
+							"limits": map[string]any{
+								"contextPlusQuestionTokens": 32768,
+								"maxJsonDepth":              16,
+								"maxLevels":                 10,
+								"maxOptions":                20,
+								"maxQuestions":              32,
+								"maxRequestBytes":           262144,
+								"minLevels":                 2,
+								"minOptions":                2,
+							},
+						},
+					},
+				},
+			})
+
+		case "decisions.ask":
+			appendLog("DECISIONS_ASK:" + string(req.Params))
+			if scenario == "decision_error" {
+				writeFrame(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"error": map[string]any{
+						"code":    -32000,
+						"message": "decision rate limit exceeded",
+						"data": map[string]any{
+							"kind":         "rateLimited",
+							"retryAfterMs": 1500,
+							"statusCode":   429,
+						},
+					},
+				})
+				continue
+			}
+			var dp struct {
+				Model     string `json:"model"`
+				Questions []struct {
+					Kind string `json:"kind"`
+					Name string `json:"name"`
+				} `json:"questions"`
+			}
+			_ = json.Unmarshal(req.Params, &dp)
+			resModel := dp.Model
+			if resModel == "" {
+				resModel = "gpt-6-luna-decisions"
+			}
+			var answers []map[string]any
+			for _, q := range dp.Questions {
+				switch {
+				case q.Name == "refused_q":
+					answers = append(answers, map[string]any{
+						"kind": "refused",
+						"name": q.Name,
+					})
+				case q.Kind == "boolean":
+					answers = append(answers, map[string]any{
+						"kind":        "boolean",
+						"name":        q.Name,
+						"probability": 0.91,
+					})
+				case q.Kind == "choice":
+					answers = append(answers, map[string]any{
+						"kind":       "choice",
+						"name":       q.Name,
+						"value":      "billing",
+						"confidence": 0.84,
+						"tied":       false,
+						"probabilities": []map[string]any{
+							{"value": "billing", "probability": 0.92},
+							{"value": "support", "probability": 0.08},
+						},
+					})
+				case q.Kind == "score":
+					answers = append(answers, map[string]any{
+						"kind":       "score",
+						"name":       q.Name,
+						"level":      "High",
+						"score":      1.8,
+						"confidence": 0.78,
+						"tied":       false,
+						"probabilities": []map[string]any{
+							{"label": "Low", "probability": 0.05},
+							{"label": "Medium", "probability": 0.10},
+							{"label": "High", "probability": 0.85},
+						},
+					})
+				}
+			}
+			writeFrame(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result": map[string]any{
+					"model":     resModel,
+					"latencyMs": 42,
+					"answers":   answers,
+					"usage": map[string]any{
+						"inputTokens":       120,
+						"outputTokens":      18,
+						"cachedInputTokens": 40,
+						"cacheWriteTokens":  10,
+						"reasoningTokens":   6,
+					},
 				},
 			})
 

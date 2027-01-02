@@ -864,6 +864,7 @@ var staticProfiles = map[string]profile.Profile{
 			Inputs: []profile.Modality{
 				profile.ModalityText,
 				profile.ModalityImage,
+				profile.ModalityPDF,
 			},
 			Outputs: []profile.Modality{
 				profile.ModalityText,
@@ -1634,6 +1635,7 @@ var staticProfiles = map[string]profile.Profile{
 			Inputs: []profile.Modality{
 				profile.ModalityText,
 				profile.ModalityImage,
+				profile.ModalityPDF,
 			},
 			Outputs: []profile.Modality{
 				profile.ModalityText,
@@ -1683,6 +1685,7 @@ var staticProfiles = map[string]profile.Profile{
 			Inputs: []profile.Modality{
 				profile.ModalityText,
 				profile.ModalityImage,
+				profile.ModalityPDF,
 			},
 			Outputs: []profile.Modality{
 				profile.ModalityText,
